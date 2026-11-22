@@ -1,94 +1,93 @@
 # SparkHelper
 
-A lightweight G-Helper-style control tool for **NVIDIA RTX Spark (N1X)** laptops on **Windows on ARM**.
-Native ARM64, no kernel driver, no admin rights, no background services.
+**Lightweight control tool for NVIDIA RTX Spark (N1X) laptops on Windows on Arm** — in the spirit of
+[G-Helper](https://github.com/seerge/g-helper): one small native app instead of heavy vendor software.
 
-Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-core CPU / 6144-core GPU, 128 GB).
+Native ARM64 · no kernel driver · no background service besides an optional tiny task · no telemetry · vendor-neutral
+(only NVIDIA driver and Windows interfaces, so it works across RTX Spark laptops).
 
-## What it does
+![SparkHelper](docs/images/screenshot.png)
 
-| Area | Feature | How |
-|---|---|---|
-| Profiles | **Performance**, **Efficient** (default), **Battery Saver** + custom profiles (JSON) | Windows power mode, CPU max state, boost, EPP, CPU frequency cap, GPU clock cap, cooling policy |
-| Auto-apply | GPU cap re-applied at logon, on resume and on every profile switch — no UAC after a one-time install | Scheduled task (highest privileges) running `C:\Program Files\SparkHelper\spark.exe apply-tuning` |
-| Auto-switch | Plugged in → Efficient, battery → Battery Saver; picking a profile remembers it for the current power source | Same task, triggered by Kernel-Power event 105 (works without the tray app); tray refreshes on `PowerModeChanged` |
-| Fan | Active cooling policy in Turbo, Passive in Silent | ACPI `SYSCOOLPOL` power setting |
-| Tuning | GPU clock cap (UAC), CPU frequency cap and EPP per mode, capability report (`spark tune`) | NVML `SetGpuLockedClocks`, NVAPI Pstates20 (read), Windows CPPC |
-| CPU | Max processor state (AC / battery), boost policy | `powrprof.dll` power-scheme values |
-| Sensors | CPU util (P vs E cores), clock, GPU/NPU power, clocks, P-state, clock-limit reasons, SoC thermal zones, system draw | PDH counters, NVML, CPU-set API, battery fuel gauge |
-| Memory | Unified-memory split: GPU dedicated carve-out, what the GPU may borrow, CPU-only RAM, DXGI budgets, what-if table | DXGI + NVML + NVIDIA's published split rule |
-| NVIDIA | Battery Boost on/off | NVIDIA app's local MCP server |
-| System | Keep running with lid closed, CSV sensor logging, restore Windows defaults | power scheme, local files |
-| Diagnostics | `spark probe`, `spark stress`, `spark powertest` (per-cluster CPU watts on battery) | see `docs/RESEARCH.md` |
+> SparkHelper is an independent community project. It is **not affiliated with, endorsed by or supported by NVIDIA,
+> Microsoft or any laptop manufacturer.** "NVIDIA" and "RTX" are trademarks of NVIDIA Corporation.
 
-### Not (yet) possible on this platform — honestly reported in the UI
+## Features
 
-* **Package power limit / TDP override, GPU undervolt/overclock** — the N1X driver reports power limits and VF offsets as `NotSupported` (NVML) and an offset range of 0..0 with no voltage domains (NVAPI); the firmware owns the shared package budget. SparkHelper offers the levers that do work (GPU clock cap, CPU frequency cap, EPP) and re-checks on every run in case a later driver unlocks more.
-* **Fan curve** — EC-managed. Windows only sees a generic ACPI fan; NVML has no fan.
-* **Changing the RAM/VRAM split** — only via the NVIDIA app (System › Advanced › GPU Memory Allocation, applied at restart). SparkHelper shows the live split, the firmware's allowed range/step and any pending restart (read from the NVIDIA app's log), and opens the app. A direct bridge was investigated and is not possible through a supported route — see `docs/RESEARCH.md`.
+| | |
+|---|---|
+| **Profiles** | **Performance**, **Efficient** (default) and **Battery Saver**, each tuning Windows power mode, CPU energy preference, CPU and GPU clock caps and cooling policy. Add your own in `config.json`. |
+| **Auto-switch** | Plugged in → Efficient, battery → Battery Saver. Picking a profile remembers it for the current power source. |
+| **GPU clock cap** | The practical "undervolt" on N1X: lower clock → lower voltage point → ~25–30 % more work per watt. Applied without UAC prompts by the optional tuning helper. |
+| **Sensors** | CPU load (performance vs efficiency cores), GPU/NPU power, clocks and throttle reasons, SoC temperature, whole-system draw on battery, live graphs, CSV logging. |
+| **Unified memory** | Shows the RAM/VRAM split, the firmware's allowed range and pending restarts, and a **memory planner** that recommends a split for a workload (e.g. "70B LLM at 4-bit"). |
+| **Extras** | NVIDIA Battery Boost toggle, keep running with the lid closed, start with Windows, profile hotkey (Ctrl+Alt+Shift+P), on-screen notice, full CLI (`spark`). |
+
+### What is *not* possible (yet)
+
+On current drivers the N1X does not expose package power limits (TDP), GPU voltage/frequency offsets or fan curves to
+Windows — power and cooling are owned by firmware. SparkHelper checks this on every start (`spark tune`) and will light
+up more controls if a future driver allows them. Changing the RAM/VRAM split is done in the NVIDIA app; SparkHelper plans
+it and shows the result. Details: [docs/RESEARCH.md](docs/RESEARCH.md).
+
+## Install
+
+1. Download `SparkHelper-<version>-win-arm64.zip` from [Releases](../../releases) (or the tiny `-fx` zip if you have the
+   [.NET 10 Desktop Runtime for Arm64](https://dotnet.microsoft.com/download/dotnet/10.0)).
+2. Extract to a folder you keep, e.g. `%LOCALAPPDATA%\Programs\SparkHelper`, and run `SparkHelper.exe`.
+3. Optional, recommended: **Tuning › Install helper** (one UAC prompt) so GPU caps and auto-switch apply at logon, on
+   resume and on AC/battery change without further prompts.
+4. Optional: **System › Start with Windows**.
+
+Uninstall: Tuning › Remove (or `spark service uninstall`), untick Start with Windows, delete the folder and
+`%APPDATA%\SparkHelper`. **System › Restore Windows defaults** puts every changed power setting back first.
 
 ## Profiles
 
-| Profile | Power mode | EPP (AC/bat) | CPU cap (AC/bat) | GPU cap | Cooling | Measured (AC) |
+| Profile | Power mode | EPP (AC/bat) | CPU cap (AC/bat) | GPU cap | Cooling | Measured on AC |
 |---|---|---|---|---|---|---|
 | Performance | Best performance | 0 / 10 | none | none | Active | top throughput, SoC to 98 °C |
-| **Efficient** (default) | Best performance | 25 / 40 | 3000 / 2600 MHz | 1500 MHz | Active | CPU −17 % at −24 °C; GPU ~+30 % TFLOPS/W vs untuned |
-| Battery Saver | Best efficiency | 80 / 100 | 2000 / 1800 MHz | 900 MHz | Passive | GPU ~22 W under full load |
+| **Efficient** | Best performance | 25 / 40 | 3000 / 2600 MHz | 1500 MHz | Active | CPU −17 % at −24 °C; GPU ~+30 % TFLOPS/W |
+| Battery Saver | Best efficiency | 80 / 100 | 2000 / 1800 MHz | 900 MHz | Passive | GPU ~22 W at full load |
 
-The old Silent / Balanced / Turbo modes were removed: the sweep (docs/RESEARCH.md) showed untuned Balanced matched Performance's
-throughput at worse efficiency and heat, and the tuned profiles dominate the rest. "Restore Windows defaults" gives untuned behaviour.
-GPU caps need the tuning helper: `spark service install` (one UAC prompt) or Tuning › Install helper.
+Numbers from an HP OmniBook X 14 (N1X, 128 GB); see [docs/RESEARCH.md](docs/RESEARCH.md). Run `spark perftest` to measure
+your own machine.
 
-## Usage
-
-Tray app: run `SparkHelper.exe` (left-click the tray icon to toggle the window, right-click for modes). `--tray` starts hidden.
-
-CLI:
+## CLI
 
 ```
-spark status                       one-shot overview
-spark monitor --csv log.csv        live sensors (1 Hz)
-spark mode efficient               apply a profile (performance | efficient | "battery saver" | custom)
-spark service install              one-time: auto-apply GPU caps at logon/resume/profile switch (UAC once)
+spark status                        one-shot overview
+spark monitor --csv log.csv         live sensors (1 Hz)
+spark mode efficient                apply a profile (performance | efficient | "battery saver" | custom)
 spark auto on --ac efficient --battery "battery saver"
-                                   auto-switch profiles on AC/battery change
-spark cpu --max 80 --dc 60         cap CPU max state
-spark cpu --freq-max 2600 --epp 20 CPU frequency cap (MHz, 0 = none) and energy/performance preference
-spark gpu-clock --max 1500         cap GPU clock (UAC, until reboot); --reset to undo
-spark tune                         what this driver/CPU allows (power limit, offsets, voltage, caps)
-spark lid nothing                  keep running when the lid closes
-spark battery-boost on
-spark memory                       unified-memory split + what-if table
-spark probe                        what this machine exposes
-spark powertest --seconds 30       on battery: idle / E / P / all-core system watts
-spark perftest --modes turbo,balanced --seconds 30
-                                   throughput per mode (CPU-only, GPU-only, both); each phase starts below 60 C
-                                   GPU load = tools/gpu_load.py in WSL (CUDA PyTorch venv at /opt/bench)
-spark restore                      undo everything (values captured on first run)
-spark selftest                     parser / memory-rule checks
+spark memory                        RAM/VRAM split, firmware range, what-if table
+spark memory plan --llm 70 --bits 4 --ctx 32
+spark tune                          what this driver/CPU allows
+spark cpu --freq-max 2600 --epp 20  CPU frequency cap / energy preference
+spark gpu-clock --max 1500          GPU clock cap (UAC unless the helper is installed); --reset
+spark service install|uninstall|status
+spark probe                         which hardware interfaces this machine exposes
+spark perftest --modes performance,efficient
+spark restore                       undo every Windows setting SparkHelper changed
+spark selftest
 ```
 
-Config and logs: `%APPDATA%\SparkHelper\` (`config.json` holds modes and the captured Windows defaults).
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [FAQ](docs/FAQ.md) · [Research notes](docs/RESEARCH.md)
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Build
 
-Requires the .NET 10 SDK (arm64).
+Requires the .NET 10 SDK (Arm64) on Windows on Arm.
 
 ```
-dotnet build SparkHelper.slnx -c Release
-dotnet publish src/SparkHelper.App -c Release -p:PublishSingleFile=true --self-contained   # runs without .NET installed
-dotnet publish src/SparkHelper.Cli -c Release -p:PublishSingleFile=true --self-contained
+dotnet build SparkHelper.slnx
+dotnet run --project src/SparkHelper.Cli -- status
+./build/release.ps1          # dist/SparkHelper-<ver>-win-arm64(.zip|-fx.zip) + SHA256SUMS.txt
 ```
 
-Build output goes to `%LOCALAPPDATA%\shb\SparkHelper` (see `Directory.Build.props`; long paths are disabled on the dev machine).
+If long paths are disabled on your machine, set `SPARKHELPER_ARTIFACTS` to a short folder (e.g. `C:\shb`) before building.
 
-## Layout
+## License
 
-```
-src/SparkHelper.Core   hardware access (no UI): Native/, Sensors/, Power/, Memory/, NvApp/, Fan/, Diagnostics/, Config/
-src/SparkHelper.Cli    `spark` command-line tool
-src/SparkHelper.App    WinForms tray app
-docs/RESEARCH.md       platform findings and case studies (G-Helper, all-smi, wattop, gputaskman, rtx-spark-ai-control)
-```
-
-Private project — not published.
+To be decided before the first public release.

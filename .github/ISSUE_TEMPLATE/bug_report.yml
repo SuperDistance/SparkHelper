@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Laptop model
+      placeholder: e.g. HP OmniBook X 14 (N1X, 128 GB)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: SparkHelper version / NVIDIA driver / Windows build
+      placeholder: 0.2.0 / 621.24 / 28000
+    validations:
+      required: true
+  - type: textarea
+    id: probe
+    attributes:
+      label: Output of `spark probe` and `spark tune`
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: '%APPDATA%\SparkHelper\logs\tuning-helper.log, CLI output, screenshots'
+      render: text

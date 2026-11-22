@@ -124,6 +124,15 @@ public sealed class AppConfig
 
     public string ProfileFor(bool onAc) => onAc ? AcProfile : BatteryProfile;
 
+    /// <summary>Last firmware GPU-memory allocation info seen (persisted so it survives NVIDIA app log resets).</summary>
+    public NvApp.GpuAllocationInfo? LastAllocation { get; set; }
+    public DateTime? LastAllocationSeen { get; set; }
+
+    /// <summary>Global hotkey that cycles profiles, e.g. "Ctrl+Alt+Shift+P". Empty = off.</summary>
+    public string CycleHotkey { get; set; } = "Ctrl+Alt+Shift+P";
+    /// <summary>Show a short on-screen notice when the profile changes.</summary>
+    public bool ShowOsd { get; set; } = true;
+
     static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,

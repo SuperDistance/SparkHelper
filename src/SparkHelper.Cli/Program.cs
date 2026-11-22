@@ -60,6 +60,8 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark lid [nothing|sleep|hibernate|shutdown] [--ac-only]
   spark battery-boost [on|off]         NVIDIA Battery Boost (via the NVIDIA app MCP server)
   spark memory                         unified memory split + what-if table
+  spark memory plan --preset llm-70b | --llm 70 --bits 4 --ctx 32 | --gpu-gb 40 [--os-gb 16]
+                                       recommend a GPU/RAM split for a workload
   spark probe                          which hardware interfaces this machine exposes
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
@@ -99,17 +101,16 @@ static void Status()
 static void PrintMemory(MemoryReport m, bool table)
 {
     Console.WriteLine($"Memory   installed {m.InstalledGB:0} GB | GPU dedicated {F(m.CarveoutGB)} GB (used {F(m.CarveoutUsedGB)}) | OS RAM {m.OsVisibleGB:0.0} GB (free {m.OsAvailableGB:0.0}) | GPU may borrow {F(m.SharedGpuGB)} GB | CPU-only {F(m.CpuOnlyGB)} GB");
-    var fw = NvAppAllocationLog.TryRead();
-    if (fw is not null)
-        Console.WriteLine($"Firmware active {fw.ActiveMiB} MiB, requested {fw.CurrentMiB} MiB{(fw.RestartPending ? "  ** RESTART PENDING **" : "")} | range {fw.MinMiB}-{fw.MaxMiB} MiB step {fw.StepMiB} | default {fw.DefaultMiB} | Intelligent Carveout {(fw.IntelligentCarveoutSupported ? (fw.IntelligentCarveoutActive ? "on" : "off") : "n/a")}  (NVIDIA app, {fw.LoggedAt:g})");
-    else if (table)
-        Console.WriteLine("Firmware (not seen yet: open NVIDIA app > System > Advanced once so SparkHelper can read min/max/step)");
+    var view = AllocationStore.Get(AppConfig.Load(), m);
+    var fw = view.Info;
+    Console.WriteLine($"Firmware active {fw.ActiveMiB} MiB, requested {fw.CurrentMiB} MiB{(fw.RestartPending ? "  ** RESTART PENDING **" : "")} | range {fw.MinMiB}-{fw.MaxMiB} MiB step {fw.StepMiB} | default {fw.DefaultMiB}" +
+        (view.Source == AllocationSource.Estimated ? "" : $" | Intelligent Carveout {(fw.IntelligentCarveoutSupported ? (fw.IntelligentCarveoutActive ? "on" : "off") : "n/a")}") + $"  [{view.SourceText}]");
     if (!table) return;
     Console.WriteLine($"DXGI     local budget {F(m.LocalBudgetGB)} GB (usage {F(m.LocalUsageGB, "0.00")}) | non-local budget {F(m.NonLocalBudgetGB)} GB (usage {F(m.NonLocalUsageGB, "0.00")})");
     Console.WriteLine();
     Console.WriteLine("What-if (NVIDIA rule: shared = clamp(post-carveout - 16 GB, 50%..80%)):");
     Console.WriteLine("  GPU dedicated (MiB)   | OS RAM | GPU can borrow | CPU-only | GPU total");
-    Console.WriteLine($"  (firmware-reserved {m.FirmwareReservedGB:0.0} GB assumed constant; {(fw is null ? "16 GB steps shown, real steps come from the NVIDIA app" : $"firmware allows {fw.StepMiB} MiB steps, round values shown")})");
+    Console.WriteLine($"  (firmware-reserved {m.FirmwareReservedGB:0.0} GB assumed constant; {fw.StepMiB} MiB steps, round values shown)");
     foreach (var p in UnifiedMemory.ProjectOptions(m, fw))
     {
         int mib = (int)Math.Round(p.CarveoutGB * 1024);
@@ -122,6 +123,7 @@ static void PrintMemory(MemoryReport m, bool table)
 
 void MemoryCmd()
 {
+    if (a.Count >= 2 && a[1] == "plan") { MemoryPlanCmd(); return; }
     PrintMemory(UnifiedMemory.Read(), true);
     if (Flag("--open")) Console.WriteLine(UnifiedMemory.OpenNvidiaApp() ? "Opened NVIDIA app." : "NVIDIA app not found.");
 }
@@ -266,6 +268,36 @@ static void Tune()
     Console.WriteLine("Package power (TDP)        : firmware-owned; not adjustable from Windows on this platform.");
 }
 
+void MemoryPlanCmd()
+{
+    var m = UnifiedMemory.Read();
+    var fw = AllocationStore.Get(AppConfig.Load(), m).Info;
+    double osGB = double.TryParse(Opt("--os-gb"), NumberStyles.Float, CultureInfo.InvariantCulture, out var o) ? o : 16;
+    double need;
+    string label;
+    if (Opt("--gpu-gb") is string g) { need = double.Parse(g, CultureInfo.InvariantCulture); label = $"{need:0.#} GB GPU"; }
+    else if (Opt("--llm") is string llm)   // e.g. --llm 70 --bits 4 --ctx 32
+    {
+        double bits = double.TryParse(Opt("--bits"), NumberStyles.Float, CultureInfo.InvariantCulture, out var b) ? b : 4;
+        double ctx = double.TryParse(Opt("--ctx"), NumberStyles.Float, CultureInfo.InvariantCulture, out var c) ? c : 8;
+        need = MemoryPlanner.EstimateLlmGB(double.Parse(llm, CultureInfo.InvariantCulture), bits, ctx);
+        label = $"LLM {llm}B @ {bits}-bit, {ctx}k context ≈ {need:0.#} GB";
+    }
+    else if (Opt("--preset") is string id && MemoryPlanner.Presets.FirstOrDefault(p => p.Id == id) is { } preset) { need = preset.GpuGB; label = preset.Name; }
+    else
+    {
+        Console.WriteLine("usage: spark memory plan --preset <id> | --gpu-gb N | --llm <billions> [--bits 4] [--ctx 8]  [--os-gb 16]");
+        foreach (var p in MemoryPlanner.Presets) Console.WriteLine($"  {p.Id,-9} {p.Name} ({(p.GpuGB >= 999 ? "max" : $"{p.GpuGB:0} GB")}, {p.Note})");
+        return;
+    }
+    var plan = MemoryPlanner.Plan(m, fw, need, osGB);
+    var s = plan.Split;
+    Console.WriteLine($"Workload : {label}");
+    Console.WriteLine($"Plan     : GPU dedicated {plan.RecommendedMiB} MiB ({s.CarveoutGB:0.#} GB) | Windows RAM {s.OsVisibleGB:0.#} GB | GPU may borrow {s.SharedGB:0.#} GB | CPU-only {s.CpuOnlyGB:0.#} GB{(plan.Fits ? "" : "  (does not fully fit)")}");
+    Console.WriteLine($"Current  : {fw.ActiveMiB} MiB ({fw.ActiveMiB / 1024.0:0.#} GB)");
+    foreach (var n in plan.Notes) Console.WriteLine($"  - {n}");
+}
+
 async Task Auto()
 {
     var cfg = AppConfig.Load();
@@ -392,5 +424,14 @@ static int SelfTest()
 
     var p = UnifiedMemory.Project(128, 62.5, 1.6);
     Check("NVIDIA split rule matches DXGI on this laptop (47.9 GB shared)", Math.Abs(p.SharedGB - 47.9) < 0.05);
+
+    // Planner: keep the current allocation when it already fits; otherwise smallest firmware step that fits.
+    var mrep = new MemoryReport(128, 63.9, 40, 62.5, 1, 47.9, null, null, null, null);
+    Check("planner keeps current when it fits (70B Q4, 48 GB)", MemoryPlanner.Plan(mrep, rf!, 48).RecommendedMiB == 64000);
+    Check("planner picks smallest step that fits (70 GB)", MemoryPlanner.Plan(mrep, rf!, 70).RecommendedMiB == 71680);
+    Check("planner caps at OS minimum (max preset)", MemoryPlanner.Plan(mrep, rf!, 1000) is { Fits: false, RecommendedMiB: 98304 });
+    var est = AllocationStore.Estimate(mrep);
+    Check("estimate for 128 GB SKU matches measured firmware limits", est is { MinMiB: 4096, MaxMiB: 98304, StepMiB: 512, DefaultMiB: 64000 });
+    Check("LLM estimate 70B Q4 8k ~ 39.5 GB", Math.Abs(MemoryPlanner.EstimateLlmGB(70, 4) - 39.5) < 0.1);
     return fails == 0 ? 0 : 1;
 }

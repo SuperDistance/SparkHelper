@@ -30,14 +30,15 @@ public static class UnifiedMemory
 {
     const double GiB = 1024.0 * 1024 * 1024;
 
-    public static MemoryReport Read()
+    public static MemoryReport Read() => ReadCore(Nvml.Read().FirstOrDefault(g => !g.IsNpu));
+
+    static MemoryReport ReadCore(GpuReading? gpu)
     {
         Win32.GetPhysicallyInstalledSystemMemory(out ulong kb);
         var ms = new Win32.MemoryStatusEx { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Win32.MemoryStatusEx>() };
         Win32.GlobalMemoryStatusEx(ref ms);
 
         var nv = Dxgi.GetAdapters().FirstOrDefault(a => a.VendorId == 0x10DE && a.DedicatedVideoMemory > 0);
-        var gpu = Nvml.Read().FirstOrDefault(g => !g.IsNpu);
 
         double? carve = nv is not null ? nv.DedicatedVideoMemory / GiB : gpu?.MemTotal / GiB;
         return new MemoryReport(
@@ -67,6 +68,9 @@ public static class UnifiedMemory
     /// Projections for the exact values the firmware allows (from the NVIDIA app's allocation info),
     /// falling back to 16 GB steps when that info has not been seen yet.
     /// </summary>
+    /// <summary>Overload that reuses an already-read GPU reading (avoids a second NVML pass every refresh).</summary>
+    public static MemoryReport Read(Sensors.GpuReading? gpu) => ReadCore(gpu);
+
     public static IEnumerable<SplitProjection> ProjectOptions(MemoryReport m, NvApp.GpuAllocationInfo? fw)
     {
         double installed = Math.Round(m.InstalledGB);

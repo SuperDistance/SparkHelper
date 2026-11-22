@@ -35,7 +35,11 @@ internal sealed class MainForm : Form
     Label _modeDesc = null!, _helperLbl = null!;
     readonly ToolTip _tips = new();
     ComboBox _boost = null!;
-    CheckBox _lid = null!, _batteryBoost = null!, _log = null!, _auto = null!;
+    CheckBox _lid = null!, _batteryBoost = null!, _log = null!, _auto = null!, _startup = null!;
+    Sparklines? _spark;
+    DateTime _memRefreshed;
+    OsdForm? _osd;
+    const int HotkeyId = 0x5348;
     bool _loading;
 
     public MainForm(bool startHidden)
@@ -107,6 +111,8 @@ internal sealed class MainForm : Form
         // Sensors
         var sensors = Section(root, "Sensors", w);
         _cpu = Value(sensors, w); _gpu = Value(sensors, w); _npu = Value(sensors, w); _therm = Value(sensors, w); _bat = Value(sensors, w);
+        _spark = new Sparklines { Width = w - 20, BackColor = Card, ForeColor = Fg, Margin = new Padding(0, 6, 0, 0) };
+        sensors.Controls.Add(_spark);
 
         // CPU
         var cpu = Section(root, "CPU limits", w);
@@ -146,7 +152,7 @@ internal sealed class MainForm : Form
             if (UnifiedMemory.OpenNvidiaApp()) Status("Opened NVIDIA app: System > Advanced > GPU Memory Allocation (applies after restart)");
             else Status("NVIDIA app not found");
         }, 260));
-        memRow.Controls.Add(ButtonX("What-if table", (_, _) => ShowWhatIf(), 130));
+        memRow.Controls.Add(ButtonX("Plan split…", (_, _) => { using var f = new MemoryPlannerForm(_cfg); f.ShowDialog(this); }, 130));
 
         // Fan
         var fan = Section(root, "Fan", w);
@@ -195,6 +201,14 @@ internal sealed class MainForm : Form
             var act = _lid.Checked ? LidAction.DoNothing : LidAction.Sleep;
             Status(PowerControl.SetLid(true, act) == 0 && PowerControl.SetLid(false, act) == 0 ? $"Lid action -> {act}" : "Lid change failed");
         };
+        _startup = Check(sys, "Start with Windows (in the tray)", w);
+        _startup.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            try { Startup.Set(_startup.Checked); Status($"Start with Windows {(_startup.Checked ? "on" : "off")}"); }
+            catch (Exception ex) { Status($"Startup: {ex.Message}"); }
+        };
+        sys.Controls.Add(Note(string.IsNullOrEmpty(_cfg.CycleHotkey) ? "" : $"Hotkey {_cfg.CycleHotkey} cycles profiles (change CycleHotkey in config.json).", w));
         _log = Check(sys, "Log sensors to CSV", w);
         _log.CheckedChanged += (_, _) => { if (!_loading) ToggleCsv(_log.Checked); };
         var sysRow = Row(sys, w);
@@ -331,6 +345,8 @@ internal sealed class MainForm : Form
     {
         if (!_exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
         _timer.Stop();
+        if (IsHandleCreated) UnregisterHotKey(Handle, HotkeyId);
+        _osd?.Dispose();
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _csv?.Dispose();
         _tray.Visible = false;
@@ -352,6 +368,7 @@ internal sealed class MainForm : Form
             _lid.Checked = PowerControl.GetLid(true) == LidAction.DoNothing && PowerControl.GetLid(false) == LidAction.DoNothing;
             _cooling.Text = $"Cooling policy  AC {PowerControl.GetCooling(true)} · battery {PowerControl.GetCooling(false)}";
             _cpuFreq.Value = Math.Min(_cpuFreq.Maximum, PowerControl.GetCpuFreqMax(true) ?? 0);
+            _startup.Checked = Startup.IsEnabled;
             _auto.Checked = _cfg.AutoSwitch;
             _auto.Text = $"Auto-switch: plugged in → {_cfg.AcProfile}, battery → {_cfg.BatteryProfile}";
             var cur = _cfg.Find(_cfg.CurrentMode);
@@ -379,7 +396,62 @@ internal sealed class MainForm : Form
         UpdateTrayIcon();
         var problems = log.Where(l => l.Contains("failed") || l.Contains("skipped")).ToList();
         Status($"{m.Name}: {(problems.Count == 0 ? "applied" : string.Join(" | ", problems))}");
-        if (!Visible) _tray.ShowBalloonTip(1500, "SparkHelper", $"{m.Name} mode", ToolTipIcon.None);
+        ShowOsd(m.Name, m.Description ?? "");
+    }
+
+    void ShowOsd(string title, string subtitle)
+    {
+        if (!_cfg.ShowOsd) return;
+        _osd ??= new OsdForm();
+        _osd.ShowMessage(title, subtitle, ModeColor(title));
+    }
+
+    static Color ModeColor(string mode) => mode.ToLowerInvariant() switch
+    {
+        "battery saver" => Color.FromArgb(80, 160, 255),
+        "performance" => Color.FromArgb(255, 90, 60),
+        "windows" => Dim,
+        _ => Accent,
+    };
+
+    // ---- global hotkey: cycle profiles (like G-Helper's Fn+F5)
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (ParseHotkey(_cfg.CycleHotkey) is (uint mods, uint vk) && !RegisterHotKey(Handle, HotkeyId, mods | 0x4000 /* MOD_NOREPEAT */, vk))
+            BeginInvoke(() => Status($"Hotkey {_cfg.CycleHotkey} is in use by another app"));
+    }
+
+    static (uint, uint)? ParseHotkey(string? spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec)) return null;
+        uint mods = 0; Keys key = Keys.None;
+        foreach (var part in spec.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            switch (part.ToLowerInvariant())
+            {
+                case "ctrl": case "control": mods |= 0x2; break;
+                case "alt": mods |= 0x1; break;
+                case "shift": mods |= 0x4; break;
+                case "win": mods |= 0x8; break;
+                default: if (!Enum.TryParse(part, true, out key)) return null; break;
+            }
+        }
+        return key == Keys.None ? null : (mods, (uint)key);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0312 /* WM_HOTKEY */ && (int)m.WParam == HotkeyId)
+        {
+            int i = _cfg.Modes.FindIndex(x => x.Name.Equals(_cfg.CurrentMode, StringComparison.OrdinalIgnoreCase));
+            var next = _cfg.Modes[(i + 1) % _cfg.Modes.Count];
+            _ = ApplyModeAsync(next);
+        }
+        base.WndProc(ref m);
     }
 
     void ApplyCpuMax(bool ac, int value)
@@ -400,10 +472,13 @@ internal sealed class MainForm : Form
             if (Core.Service.TuningHelper.IsInstalled) await Task.Delay(5000);
             else if (_cfg.AutoSwitch && _cfg.Find(_cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != _cfg.CurrentMode)
                 await ModeManager.ApplyAsync(_cfg, target, remember: false);
+            string before = _cfg.CurrentMode;
             _cfg = AppConfig.Load();
             LoadControls();
             UpdateTrayIcon();
             Status($"Power source: {(ModeManager.OnAc() ? "AC" : "battery")} → {_cfg.CurrentMode}");
+            if (_cfg.CurrentMode != before)
+                ShowOsd(_cfg.CurrentMode, ModeManager.OnAc() ? "Plugged in" : "On battery");
         });
     }
 
@@ -456,24 +531,6 @@ internal sealed class MainForm : Form
         await RefreshBatteryBoostAsync();
     }
 
-    void ShowWhatIf()
-    {
-        var m = UnifiedMemory.Read();
-        var lines = new List<string>
-        {
-            $"Installed {m.InstalledGB:0} GB, firmware-reserved {m.FirmwareReservedGB:0.0} GB.",
-            "NVIDIA rule: GPU may borrow (OS RAM - 16 GB), clamped to 50-80% of OS RAM.", "",
-            "GPU dedicated   OS RAM   GPU can borrow   CPU-only   GPU total",
-        };
-        var fw = NvAppAllocationLog.TryRead();
-        foreach (var p in UnifiedMemory.ProjectOptions(m, fw))
-            lines.Add($"{p.CarveoutGB,8:0.#} GB   {p.OsVisibleGB,6:0} GB   {p.SharedGB,9:0.0} GB   {p.CpuOnlyGB,7:0.0} GB   {p.GpuTotalGB,6:0.0} GB");
-        lines.Add(fw is null ? "(16 GB steps; open NVIDIA app › System › Advanced once for the firmware's real steps)"
-                             : $"(firmware-allowed values, {fw.StepMiB / 1024.0:0.#} GB steps)");
-        lines.Add(""); lines.Add("Apply in NVIDIA app > System > Advanced > GPU Memory Allocation, then restart.");
-        MessageBox.Show(this, string.Join(Environment.NewLine, lines), "Unified memory what-if", MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
-
     void ToggleCsv(bool on)
     {
         _csv?.Dispose(); _csv = null;
@@ -492,6 +549,12 @@ internal sealed class MainForm : Form
         SensorSnapshot s;
         try { s = _hub.Sample(); } catch (Exception e) { Status(e.Message); return; }
         var c = s.Cpu; var g = s.Gpu; var n = s.Npu; var b = s.Battery;
+        _spark?.Add(g?.PowerW, s.MaxThermalC, c.UtilPct, b?.SystemDrawW);
+        var tip = $"SparkHelper · {_cfg.CurrentMode}\nGPU {F(g?.PowerW, "0.0")} W {g?.TempC}°C · SoC {F(s.MaxThermalC)}°C" + (b?.SystemDrawW is double w ? $"\nSystem {w:0.0} W" : "");
+        _tray.Text = tip.Length > 127 ? tip[..127] : tip;
+        WriteCsv(s);
+        if (!Visible) return;   // hidden: no label/layout work (the expensive part of a tick)
+
         _cpu.Text = $"CPU  {F(c.UtilPct),3}%  (P {F(c.PCoreUtilPct)}% · E {F(c.ECoreUtilPct)}%)  {F(c.FreqMHz)} MHz";
         _gpu.Text = g is null ? "GPU  n/a" : $"GPU  {F(g.PowerW, "0.0")} W  {g.TempC}°C  {g.ClockMHz} MHz  {g.UtilPct}%  P{g.PState}  [{g.ReasonsText}]";
         _npu.Text = n is null ? "NPU  n/a" : $"NPU  {F(n.PowerW, "0.00")} W  {n.TempC}°C";
@@ -500,25 +563,36 @@ internal sealed class MainForm : Form
         _bat.Text = b is null ? "Battery n/a" :
             $"BAT  {b.Percent:0}%  {(b.AcOnline ? (b.Charging ? $"charging {b.RateW:0.0} W" : "on AC") : $"system draw {b.SystemDrawW:0.0} W")}";
 
-        if (DateTime.Now.Second % 5 == 0 || _mem.Text == "…")
+        if (DateTime.Now - _memRefreshed > TimeSpan.FromSeconds(15) || _mem.Text == "…")
         {
-            var m = UnifiedMemory.Read();
+            _memRefreshed = DateTime.Now;
+            var m = UnifiedMemory.Read(g);
             _mem.Text = $"GPU {F(m.CarveoutGB, "0.0")} GB dedicated  |  OS RAM {m.OsVisibleGB:0.0} GB";
-            var fw = NvAppAllocationLog.TryRead();
-            string fwText = fw is null
-                ? "Firmware range: open NVIDIA app › System › Advanced once to load it."
-                : $"Firmware: active {fw.ActiveMiB / 1024.0:0.#} GB, range {fw.MinMiB / 1024.0:0.#}–{fw.MaxMiB / 1024.0:0.#} GB in {fw.StepMiB / 1024.0:0.#} GB steps" +
-                  (fw.RestartPending ? $" · RESTART PENDING → {fw.CurrentMiB / 1024.0:0.#} GB" : "");
+            var view = AllocationStore.Get(_cfg, m);
+            var fw = view.Info;
+            string fwText = $"Firmware: {fw.MinMiB / 1024.0:0.#}–{fw.MaxMiB / 1024.0:0.#} GB in {fw.StepMiB} MiB steps" +
+                            (fw.RestartPending ? $" · RESTART PENDING → {fw.CurrentMiB / 1024.0:0.#} GB" : "") +
+                            (view.Source == AllocationSource.Estimated ? " (estimated)" : "");
             _memDetail.Text = $"GPU used {F(m.CarveoutUsedGB, "0.0")} GB · GPU may also borrow {F(m.SharedGpuGB, "0.0")} GB of OS RAM · CPU-only {F(m.CpuOnlyGB, "0.0")} GB · RAM free {m.OsAvailableGB:0.0} GB · installed {m.InstalledGB:0} GB\n{fwText}";
-            _memDetail.ForeColor = fw?.RestartPending == true ? Warn : Dim;
+            _memDetail.ForeColor = fw.RestartPending ? Warn : Dim;
         }
+    }
 
-        var tip = $"SparkHelper · {_cfg.CurrentMode}\nGPU {F(g?.PowerW, "0.0")} W {g?.TempC}°C · SoC {F(s.MaxThermalC)}°C" + (b?.SystemDrawW is double w ? $"\nSystem {w:0.0} W" : "");
-        _tray.Text = tip.Length > 127 ? tip[..127] : tip;
-
-        _csv?.WriteLine(string.Join(",", s.Time.ToString("o"), F(c.UtilPct, "0.0"), F(c.PCoreUtilPct, "0.0"), F(c.ECoreUtilPct, "0.0"), F(c.FreqMHz),
+    void WriteCsv(SensorSnapshot s)
+    {
+        if (_csv is null) return;
+        var c = s.Cpu; var g = s.Gpu; var n = s.Npu; var b = s.Battery;
+        _csv.WriteLine(string.Join(",", s.Time.ToString("o"), F(c.UtilPct, "0.0"), F(c.PCoreUtilPct, "0.0"), F(c.ECoreUtilPct, "0.0"), F(c.FreqMHz),
             F(g?.PowerW, "0.000"), g?.TempC, g?.ClockMHz, g?.UtilPct, F(n?.PowerW, "0.000"), F(b?.SystemDrawW, "0.000"), F(s.MaxThermalC, "0.0"), _cfg.CurrentMode));
-        _csv?.Flush();
+        _csv.Flush();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        // Poll at 1 s while the window is open, 3 s in the tray (tooltip, graph history, CSV only).
+        _timer.Interval = Visible ? Math.Max(500, _cfg.RefreshMs) : Math.Max(3000, _cfg.RefreshMs * 3);
+        if (Visible) { _memRefreshed = DateTime.MinValue; Tick(); }
     }
 
     void Status(string text) => _status.Text = $"{DateTime.Now:HH:mm:ss}  {text}";
