@@ -36,7 +36,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   DPI size, readable on light and dark taskbars. `SparkHelper.exe --export-brand <dir>` regenerates all assets.
 
 ### Changed
-- **Exit cleans up**: Exit from the tray (and `SparkHelper.exe --exit`) puts Windows power settings and the lid action back, and has the tuning helper uncap the GPU and return the firmware fan mode to Adaptive. The profile choice is kept and re-applied on the next start. Windows shutdown/sign-out leaves settings in place.
+- **Exit cleans up**: Exit from the tray (and `SparkHelper.exe --exit`) puts Windows power settings, the lid action and (with Auto refresh rate on) the display's full refresh rate back, closes the FrameView session, hover ball and tray icon, and has the tuning helper uncap the GPU and return the firmware fan mode to Adaptive. The profile choice is kept and re-applied on the next start. Windows shutdown/sign-out leaves settings in place.
 
 ### Fixed
 - Settings could be lost when the tray app, the CLI and the tuning helper wrote `config.json` at the same time (each saved its own full copy). Changes are now locked read-modify-writes, and the helper's own state moved to `helper-state.json`. This also fixes re-capping the GPU after Uncap being skipped as "already active".

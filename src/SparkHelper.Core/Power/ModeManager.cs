@@ -200,10 +200,15 @@ public static class ModeManager
         string? fan = !Platform.HpThermalProfile.IsPresent ? null
                     : Elevation.IsElevated ? Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive)
                     : Service.TuningHelper.IsInstalled ? "Fan mode -> Adaptive: OK (via tuning helper)" : "Fan mode: unchanged (no helper)";
+        // Auto refresh rate may have left the panel at 60 Hz (Battery Saver); give it its full rate back. Only from the
+        // user's session: the helper task runs in session 0, where display modes are not the user's.
+        string? display = cfg.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId != 0
+            ? DisplayRefresh.Apply("max") : null;
         return new List<string?>
         {
             gpu,
             fan,
+            display,
             Step($"Power mode -> {o.Overlay}", PowerControl.SetOverlay(PowerControl.ParseOverlay(o.Overlay))),
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),
             Step($"CPU boost -> {o.BoostAc}/{o.BoostDc}", PowerControl.SetBoost(true, o.BoostAc) | PowerControl.SetBoost(false, o.BoostDc)),
