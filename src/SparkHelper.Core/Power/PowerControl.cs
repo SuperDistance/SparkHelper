@@ -1,0 +1,119 @@
+using System.Runtime.InteropServices;
+using SparkHelper.Core.Native;
+
+namespace SparkHelper.Core.Power;
+
+public enum PowerOverlay { Efficiency, Balanced, Performance, Unknown }
+
+public enum BoostMode : uint
+{
+    Disabled = 0, Enabled = 1, Aggressive = 2, EfficientEnabled = 3, EfficientAggressive = 4,
+    AggressiveAtGuaranteed = 5, EfficientAggressiveAtGuaranteed = 6,
+}
+
+public enum LidAction : uint { DoNothing = 0, Sleep = 1, Hibernate = 2, ShutDown = 3 }
+
+/// <summary>
+/// Everything Windows itself lets a normal user tune. On RTX Spark the firmware owns the
+/// package power limit (45-80 W class) and the fan curve; these are the levers on top of it.
+/// </summary>
+public static class PowerControl
+{
+    public static readonly Guid OverlayEfficiency = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
+    public static readonly Guid OverlayBalanced = Guid.Empty;
+    public static readonly Guid OverlayPerformance = new("ded574b5-45a0-4f42-8737-46345c09c238");
+
+    static readonly Guid SubProcessor = new("54533251-82be-4824-96c1-47b60b740d00");
+    static readonly Guid ProcThrottleMax = new("bc5038f7-23e0-4960-96da-33abaf5935ec");   // all cores / class 0
+    static readonly Guid ProcThrottleMax1 = new("bc5038f7-23e0-4960-96da-33abaf5935ed");  // efficiency class 1 (P cores)
+    static readonly Guid PerfBoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
+    static readonly Guid SubButtons = new("4f971e89-eebd-4455-a8de-9e59040e7347");
+    static readonly Guid LidActionSetting = new("5ca83367-6e45-459f-a27b-476b1d01c936");
+
+    public static Guid ActiveScheme()
+    {
+        if (Win32.PowerGetActiveScheme(IntPtr.Zero, out var ptr) != 0) return Guid.Empty;
+        try { return Marshal.PtrToStructure<Guid>(ptr); } finally { Win32.LocalFree(ptr); }
+    }
+
+    // ---- Power mode slider (overlay)
+    public static PowerOverlay GetOverlay()
+    {
+        if (Win32.PowerGetEffectiveOverlayScheme(out var g) != 0) return PowerOverlay.Unknown;
+        if (g == OverlayEfficiency) return PowerOverlay.Efficiency;
+        if (g == OverlayPerformance) return PowerOverlay.Performance;
+        if (g == OverlayBalanced) return PowerOverlay.Balanced;
+        return PowerOverlay.Unknown;
+    }
+
+    /// <summary>Windows Energy Saver pins the power mode to Efficiency and silently ignores overlay changes.</summary>
+    public static bool EnergySaverOn
+    {
+        get
+        {
+            try
+            {
+                return Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Power", "EnergySaverState", 0) is int v && v == 1;
+            }
+            catch { return false; }
+        }
+    }
+
+    public const uint StatusEnergySaver = 0xE5E5;
+
+    public static uint SetOverlay(PowerOverlay mode)
+    {
+        if (EnergySaverOn && mode != PowerOverlay.Efficiency) return StatusEnergySaver;
+        var g = mode switch
+        {
+            PowerOverlay.Efficiency => OverlayEfficiency,
+            PowerOverlay.Performance => OverlayPerformance,
+            _ => OverlayBalanced,
+        };
+        return Win32.PowerSetActiveOverlayScheme(ref g);
+    }
+
+    public static PowerOverlay ParseOverlay(string s) => s.ToLowerInvariant() switch
+    {
+        "efficiency" or "silent" or "battery" => PowerOverlay.Efficiency,
+        "performance" or "turbo" or "best" => PowerOverlay.Performance,
+        _ => PowerOverlay.Balanced,
+    };
+
+    // ---- Generic scheme values
+    static uint? Read(Guid sub, Guid setting, bool ac)
+    {
+        var scheme = ActiveScheme();
+        uint st = ac ? Win32.PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, out uint v)
+                     : Win32.PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, out v);
+        return st == 0 ? v : null;
+    }
+
+    static uint Write(Guid sub, Guid setting, bool ac, uint value)
+    {
+        var scheme = ActiveScheme();
+        uint st = ac ? Win32.PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, value)
+                     : Win32.PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, value);
+        if (st == 0) Win32.PowerSetActiveScheme(IntPtr.Zero, ref scheme);   // re-apply so the change takes effect now
+        return st;
+    }
+
+    // ---- CPU cap (the only CPU power lever Windows exposes on this platform)
+    public static uint? GetCpuMax(bool ac) => Read(SubProcessor, ProcThrottleMax, ac);
+    public static uint? GetCpuMaxPCores(bool ac) => Read(SubProcessor, ProcThrottleMax1, ac);
+
+    /// <summary>Caps maximum processor state for all cores (and the P-core class setting) in percent.</summary>
+    public static uint SetCpuMax(bool ac, uint percent)
+    {
+        percent = Math.Clamp(percent, 5u, 100u);
+        uint a = Write(SubProcessor, ProcThrottleMax, ac, percent);
+        uint b = Write(SubProcessor, ProcThrottleMax1, ac, percent);
+        return a != 0 ? a : b;
+    }
+
+    public static BoostMode? GetBoost(bool ac) => Read(SubProcessor, PerfBoostMode, ac) is uint v ? (BoostMode)v : null;
+    public static uint SetBoost(bool ac, BoostMode mode) => Write(SubProcessor, PerfBoostMode, ac, (uint)mode);
+
+    public static LidAction? GetLid(bool ac) => Read(SubButtons, LidActionSetting, ac) is uint v ? (LidAction)v : null;
+    public static uint SetLid(bool ac, LidAction action) => Write(SubButtons, LidActionSetting, ac, (uint)action);
+}

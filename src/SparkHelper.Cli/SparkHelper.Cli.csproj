@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>spark</AssemblyName>
+    <RootNamespace>SparkHelper.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SparkHelper.Core\SparkHelper.Core.csproj" />
+  </ItemGroup>
+</Project>

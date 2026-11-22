@@ -1,0 +1,89 @@
+# Research notes
+
+Findings from the HP OmniBook X 14-ks000 (BIOS F.05, NVIDIA driver 617.21 → 621.24, Windows 11 Home 28000, ARM64).
+
+## 1. What the hardware exposes (no admin)
+
+| Interface | Result |
+|---|---|
+| CPU topology (`GetSystemCpuSetInformation`) | 20 logical CPUs: 10 P (Cortex-X925, mask `0xF83E0`) / 10 E (Cortex-A725, mask `0x07C1F`), interleaved — matches NVIDIA porting guide |
+| PDH `Processor Information` | per-core utility, frequency, % performance |
+| PDH `Energy Meter(*)` (EMI) | **no instances** — unlike Snapdragon X, no CPU/SoC rails are published to Windows |
+| PDH `Power Meter(_Total)` | exists, ~14–40 W, noisy and not correlated with load → treated as unreliable |
+| PDH `Thermal Zone Information` | `\_TZ.TSOC` (SoC) and `\_TZ.TZ01`, readable without admin |
+| Battery (`CallNtPowerInformation(SystemBatteryState)`) | `Rate` in mW; exact whole-system draw while discharging |
+| NVML (`nvml.dll`, ARM64) | GPU + NPU handles. Power (`NVML_FI_DEV_POWER_INSTANT`=186 for the NPU), temp, clocks, P-state, clock-event reasons. Power limits, module power and fan: `NotSupported` |
+| NVML clock-event bit `0x400` | not in public headers; set whenever `nvidia-smi` prints "Reliability: Active" |
+| DXGI `IDXGIAdapter3` | dedicated = carve-out (62.5 GiB), shared = 47.9 GiB, local budget ≈ 109.7 GiB |
+| Power overlays (`PowerSetActiveOverlayScheme`) | work; **ignored while Energy Saver is on** (`EnergySaverState=1`) |
+| HP BIOS WMI (`root\HP\InstrumentedBIOS`, `root\wmi hpCpsPub*`, `hpqBIntM`) | present, **access denied without admin**; not explored further (no documented fan/power commands) |
+| NVIDIA app MCP (`127.0.0.1:13508/mcp`, advertised in `%LOCALAPPDATA%\NVIDIA Corporation\NVIDIA App\McpServer\server.json`) | 12 tools: overlay, games, driver, game presets, Battery Boost / Whisper Mode. No memory, fan or power tools |
+
+### ARM64 gotcha
+
+`PowerSetActiveOverlayScheme` takes the GUID **by pointer**. G-Helper declares it by value; that only works on x64
+(16-byte structs are passed via hidden pointer there). On ARM64 the by-value form crashes with `0xC0000005`.
+
+## 2. Unified memory
+
+* Installed 128 GiB → GPU carve-out 62.5 GiB (64000 MiB) + OS-visible 63.9 GiB + ~1.6 GiB firmware reserved.
+* NVIDIA rule (porting guide, *Unified Memory Architecture*): shared = (post-carve-out − 16 GB) clamped to 50–80 %.
+  "Post-carve-out" is the **OS-visible** RAM: 63.9 − 16 = 47.9 GiB, exactly what DXGI reports.
+* The carve-out is user-adjustable only in the NVIDIA app (System › Advanced › GPU Memory Allocation, "{{step}} GB increments", applied on restart, with a Shared/Dedicated utilization preference). StorageReview reports up to 96 GB GPU on 128 GB units.
+
+### How the NVIDIA app does it (for a future bridge)
+
+The NVIDIA app UI (Angular, CEF) calls native plugins through `nvAppBridgeService.executeWithPluginStatusTelemetry`.
+The command map in `www\main.*.js` routes, among 911 commands:
+
+| Command | system / module / method |
+|---|---|
+| IsGpuMemoryAllocationSupported | CrimsonNative / NvCplDisplayPlugin / IsGpuMemoryAllocationSupported |
+| GetGpuMemoryAllocationInfo | … / GetGpuMemoryAllocationInfo → `{ gpuMemoryAllocationInfo }` |
+| SetGpuMemoryAllocation | … / SetGpuMemoryAllocation `{ allocation, restartSystemNow }` → `{ writeSucceeded, errorCode (None/AuthDenied/RestartRejected), restartInitiated }` |
+| RestoreGpuMemoryAllocation | … / RestoreGpuMemoryAllocation `{ restartSystemNow }` |
+| SetIntelligentCarveout | … / SetIntelligentCarveout |
+| Live System-tab stats | CrimsonNative / NvPerfMon / RegisterPerfStatsNotifications, EnablePerfStatsNotification |
+| Fan | CrimsonNative / NvOc / GetFanSettings, OverClockingNvc / SetFanSettings |
+| Perf / OC | NvOc / GetPerfProfiles, GetManualOCLimits; OverClockingNvc / SetPerfProfile, SetManualOCLimits; NvCplPlugin / GetDynamicBoost |
+
+The plugin (`CEF\plugins\Base\NvCplDisplayPlugin.dll`) runs **inside `NVIDIA App.exe`**; writes trigger the backend's own UAC prompt.
+These are not reachable from other processes. Options evaluated:
+
+1. **CEF DevTools bridge (opt-in)** — add `remote-debugging-port` to the app's user-level `overrides.json` switches, then send the
+   same bridge commands from SparkHelper. Keeps NVIDIA's validation + UAC, but any local process could drive the NVIDIA app while
+   the port is open. Needs explicit user consent; not enabled.
+2. Loading the plugin DLLs directly — private C++ ABI tied to the CEF host. Rejected (fragile).
+3. Private NVAPI calls — undocumented, bypasses NVIDIA's checks. Rejected.
+
+## 3. Measured power (on battery, fuel gauge)
+
+| Phase | System W |
+|---|---|
+| Idle | 13–21 |
+| 20-thread CPU load | ~71 (≈ +50 W over idle) |
+| GPU matmul load (PyTorch, WSL) | ~66 |
+| CPU + GPU together | ~64 — shared SoC budget/cap ≈ 65 W on battery |
+
+GPU alone (NVML) peaks ~18 W under PyTorch matmul at ~810 MHz; FP16 18.7 TFLOPS, BF16 21.1 TFLOPS, FP32 4.0 TFLOPS.
+`spark powertest` automates the CPU part per cluster (E / P / all).
+
+## 4. Case studies
+
+| Project | License | What we took (ideas, not code) |
+|---|---|---|
+| [G-Helper](https://github.com/seerge/g-helper) | GPL-3.0 | Single-window + tray UX, mode presets with per-mode settings, power overlay / boost / lid via `powrprof`, NVML via P/Invoke, battery-saver awareness. Its fan/TDP path is ASUS ACPI (`\\.\ATKACPI`) — no equivalent here. |
+| [all-smi](https://github.com/lablup/all-smi) | Apache-2.0 | N1X specifics: NPU is a second NVML handle (`DLA-` UUID, brand 19), NPU power needs field 186, `0 C` threshold sentinel, framebuffer carve-out classification. |
+| [wattop](https://github.com/sravanpannala/wattop) | Apache-2.0 | EMI rails via `\Energy Meter(*)\Power` (absent on N1X), stale-tick handling, battery IOCTL. |
+| [gputaskman](https://github.com/shanselman/gputaskman) | — | Per-process GPU memory via Windows counters (future). |
+| [rtx-spark-ai-control](https://github.com/cohenskocny/rtx-spark-ai-control) | — | Telemetry via `nvidia-smi` CSV; confirms no fan/TDP control available. |
+
+SparkHelper is an independent implementation; no source was copied from the GPL project.
+
+## 5. Roadmap
+
+- [ ] NVIDIA-app bridge (opt-in): memory allocation get/set/restore, NvPerfMon CPU/GPU power, fan settings.
+- [ ] Elevated one-shot HP BIOS WMI inventory (read-only) to look for thermal-profile settings.
+- [ ] Start with Windows (Task Scheduler, like G-Helper).
+- [ ] Per-process GPU memory (gputaskman approach).
+- [ ] Auto-switch modes on AC/battery change.

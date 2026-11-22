@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>SparkHelper.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only used by the capability probe (HP BIOS WMI, ACPI fan). -->
+    <PackageReference Include="System.Management" Version="10.0.0" />
+  </ItemGroup>
+</Project>

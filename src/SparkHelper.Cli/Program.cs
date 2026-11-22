@@ -1,0 +1,206 @@
+using System.Globalization;
+using SparkHelper.Core.Config;
+using SparkHelper.Core.Diagnostics;
+using SparkHelper.Core.Memory;
+using SparkHelper.Core.NvApp;
+using SparkHelper.Core.Power;
+using SparkHelper.Core.Sensors;
+
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+var a = args.Select(x => x.Trim()).ToList();
+string cmd = a.Count > 0 ? a[0].ToLowerInvariant() : "status";
+string? Opt(string name) { int i = a.IndexOf(name); return i >= 0 && i + 1 < a.Count ? a[i + 1] : null; }
+bool Flag(string name) => a.Contains(name);
+
+try
+{
+    switch (cmd)
+    {
+        case "status": Status(); break;
+        case "monitor": await Monitor(); break;
+        case "mode": await Mode(); break;
+        case "cpu": Cpu(); break;
+        case "lid": Lid(); break;
+        case "battery-boost": await BatteryBoost(); break;
+        case "memory": MemoryCmd(); break;
+        case "probe": await Probe(); break;
+        case "stress": await Stress(); break;
+        case "powertest": await RunPowerTest(); break;
+        case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
+        case "help": case "-h": case "--help": Help(); break;
+        default: Console.Error.WriteLine($"Unknown command '{cmd}'."); Help(); return 2;
+    }
+    return 0;
+}
+catch (Exception e)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    return 1;
+}
+
+static void Help() => Console.WriteLine("""
+SparkHelper CLI (RTX Spark / Windows on ARM)
+
+  spark status                         one-shot sensors, power settings and memory split
+  spark monitor [--interval ms] [--csv file] [--duration s]
+  spark mode [silent|balanced|turbo|<custom>]   show or apply a mode
+  spark cpu [--max N] [--dc N] [--boost <mode>]  CPU max state % (AC / battery) and boost
+            boost modes: Disabled Enabled Aggressive EfficientEnabled EfficientAggressive
+  spark lid [nothing|sleep|hibernate|shutdown] [--ac-only]
+  spark battery-boost [on|off]         NVIDIA Battery Boost (via the NVIDIA app MCP server)
+  spark memory                         unified memory split + what-if table
+  spark probe                          which hardware interfaces this machine exposes
+  spark stress [--target all|p|e] [--seconds N]
+  spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
+  spark restore                        restore the Windows settings captured on first run
+""");
+
+static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt) : "-";
+
+static void Status()
+{
+    using var hub = new SensorHub();
+    Thread.Sleep(1000);
+    var s = hub.Sample();
+    var c = s.Cpu;
+    Console.WriteLine($"CPU      util {F(c.UtilPct, "0")}%  (P {F(c.PCoreUtilPct, "0")}% / E {F(c.ECoreUtilPct, "0")}%)  freq {F(c.FreqMHz, "0")} MHz  perf {F(c.PerfPct, "0")}%");
+    foreach (var g in s.Gpus)
+        Console.WriteLine($"{(g.IsNpu ? "NPU" : "GPU"),-8} {F(g.PowerW, "0.00")} W  {g.TempC?.ToString() ?? "-"} C  {g.ClockMHz?.ToString() ?? "-"}/{g.MaxClockMHz?.ToString() ?? "-"} MHz  util {g.UtilPct?.ToString() ?? "-"}%  P{g.PState?.ToString() ?? "-"}  limits: {g.ReasonsText}");
+    if (s.Battery is { } b)
+        Console.WriteLine($"Battery  {b.Percent:0}%  {(b.AcOnline ? "AC" : "battery")}  rate {b.RateW:+0.0;-0.0} W{(b.SystemDrawW is double w ? $"  (system draw {w:0.0} W)" : "")}");
+    if (s.ThermalZonesC.Count > 0) Console.WriteLine($"Thermal  max {F(s.MaxThermalC)} C  [{string.Join(", ", s.ThermalZonesC.Select(z => $"{z.Key}={z.Value:0}"))}]");
+    Console.WriteLine($"Power    mode {PowerControl.GetOverlay()}{(PowerControl.EnergySaverOn ? " (Energy Saver ON)" : "")}  CPU max AC {PowerControl.GetCpuMax(true)}% / DC {PowerControl.GetCpuMax(false)}%  boost {PowerControl.GetBoost(true)}/{PowerControl.GetBoost(false)}  lid {PowerControl.GetLid(true)}/{PowerControl.GetLid(false)}");
+    PrintMemory(UnifiedMemory.Read(), false);
+}
+
+static void PrintMemory(MemoryReport m, bool table)
+{
+    Console.WriteLine($"Memory   installed {m.InstalledGB:0} GB | GPU dedicated {F(m.CarveoutGB)} GB (used {F(m.CarveoutUsedGB)}) | OS RAM {m.OsVisibleGB:0.0} GB (free {m.OsAvailableGB:0.0}) | GPU may borrow {F(m.SharedGpuGB)} GB | CPU-only {F(m.CpuOnlyGB)} GB");
+    if (!table) return;
+    Console.WriteLine($"DXGI     local budget {F(m.LocalBudgetGB)} GB (usage {F(m.LocalUsageGB, "0.00")}) | non-local budget {F(m.NonLocalBudgetGB)} GB (usage {F(m.NonLocalUsageGB, "0.00")})");
+    Console.WriteLine();
+    Console.WriteLine("What-if (NVIDIA rule: shared = clamp(post-carveout - 16 GB, 50%..80%)):");
+    Console.WriteLine("  GPU dedicated | OS RAM | GPU can borrow | CPU-only | GPU total");
+    Console.WriteLine($"  (firmware-reserved {m.FirmwareReservedGB:0.0} GB assumed constant; NVIDIA app's real step size may differ)");
+    foreach (var p in UnifiedMemory.ProjectOptions(Math.Round(m.InstalledGB), m.FirmwareReservedGB))
+        Console.WriteLine($"  {p.CarveoutGB,8:0} GB   | {p.OsVisibleGB,5:0} GB | {p.SharedGB,9:0.0} GB   | {p.CpuOnlyGB,5:0.0} GB | {p.GpuTotalGB,5:0.0} GB");
+    Console.WriteLine();
+    Console.WriteLine("Change it in NVIDIA app > System > Advanced > GPU Memory Allocation (applies after restart).");
+}
+
+void MemoryCmd()
+{
+    PrintMemory(UnifiedMemory.Read(), true);
+    if (Flag("--open")) Console.WriteLine(UnifiedMemory.OpenNvidiaApp() ? "Opened NVIDIA app." : "NVIDIA app not found.");
+}
+
+async Task Monitor()
+{
+    int interval = int.TryParse(Opt("--interval"), out var iv) ? Math.Max(250, iv) : 1000;
+    int duration = int.TryParse(Opt("--duration"), out var du) ? du : 0;
+    string? csv = Opt("--csv");
+    using var hub = new SensorHub();
+    StreamWriter? w = null;
+    if (csv != null)
+    {
+        w = new StreamWriter(csv, append: false);
+        w.WriteLine("time,cpu_util,p_util,e_util,cpu_mhz,gpu_w,gpu_c,gpu_mhz,gpu_util,npu_w,gpu_reasons,battery_rate_w,system_draw_w,thermal_max_c,power_meter_w");
+    }
+    var end = duration > 0 ? DateTime.Now.AddSeconds(duration) : DateTime.MaxValue;
+    Console.WriteLine("time      cpu%  P%   E%   MHz   gpuW   gpuC  gpuMHz gpu%  npuW  sysW   thermC");
+    await Task.Delay(interval);
+    while (DateTime.Now < end)
+    {
+        var s = hub.Sample();
+        var g = s.Gpu; var n = s.Npu;
+        Console.WriteLine($"{s.Time:HH:mm:ss}  {F(s.Cpu.UtilPct, "0"),4} {F(s.Cpu.PCoreUtilPct, "0"),4} {F(s.Cpu.ECoreUtilPct, "0"),4} {F(s.Cpu.FreqMHz, "0"),5}  {F(g?.PowerW, "0.00"),5}  {g?.TempC,4}  {g?.ClockMHz,5}  {g?.UtilPct,4}  {F(n?.PowerW, "0.00"),4}  {F(s.Battery?.SystemDrawW),5}  {F(s.MaxThermalC),5}");
+        w?.WriteLine(string.Join(",", s.Time.ToString("o"), F(s.Cpu.UtilPct), F(s.Cpu.PCoreUtilPct), F(s.Cpu.ECoreUtilPct), F(s.Cpu.FreqMHz, "0"),
+            F(g?.PowerW, "0.000"), g?.TempC, g?.ClockMHz, g?.UtilPct, F(n?.PowerW, "0.000"), g?.ReasonsText.Replace(',', '|'),
+            F(s.Battery?.RateW, "0.000"), F(s.Battery?.SystemDrawW, "0.000"), F(s.MaxThermalC), F(s.PowerMeterW, "0.000")));
+        w?.Flush();
+        await Task.Delay(interval);
+    }
+    w?.Dispose();
+}
+
+async Task Mode()
+{
+    var cfg = AppConfig.Load();
+    if (a.Count < 2)
+    {
+        Console.WriteLine($"Current: {cfg.CurrentMode}  (Windows power mode {PowerControl.GetOverlay()})");
+        foreach (var m in cfg.Modes) Console.WriteLine($"  {m.Name,-10} overlay={m.Overlay,-11} cpuMax={m.CpuMaxAc}/{m.CpuMaxDc}% boost={m.BoostAc?.ToString() ?? "default"}/{m.BoostDc?.ToString() ?? "default"}");
+        Console.WriteLine($"Edit modes in {AppConfig.FilePath}");
+        return;
+    }
+    var mode = cfg.Find(a[1]) ?? throw new ArgumentException($"No mode named '{a[1]}'.");
+    foreach (var l in await ModeManager.ApplyAsync(cfg, mode)) Console.WriteLine(l);
+}
+
+void Cpu()
+{
+    if (Opt("--max") is string ac) Console.WriteLine($"CPU max AC -> {ac}%: {Code(PowerControl.SetCpuMax(true, uint.Parse(ac)))}");
+    if (Opt("--dc") is string dc) Console.WriteLine($"CPU max battery -> {dc}%: {Code(PowerControl.SetCpuMax(false, uint.Parse(dc)))}");
+    if (Opt("--boost") is string bs)
+    {
+        var bm = Enum.Parse<BoostMode>(bs, true);
+        Console.WriteLine($"Boost -> {bm}: {Code(PowerControl.SetBoost(true, bm) | PowerControl.SetBoost(false, bm))}");
+    }
+    Console.WriteLine($"CPU max AC {PowerControl.GetCpuMax(true)}% (P-class {PowerControl.GetCpuMaxPCores(true)}%) / DC {PowerControl.GetCpuMax(false)}%  boost {PowerControl.GetBoost(true)}/{PowerControl.GetBoost(false)}");
+}
+
+void Lid()
+{
+    if (a.Count >= 2 && !a[1].StartsWith("--"))
+    {
+        var act = a[1].ToLowerInvariant() switch { "nothing" or "donothing" => LidAction.DoNothing, "sleep" => LidAction.Sleep, "hibernate" => LidAction.Hibernate, "shutdown" => LidAction.ShutDown, _ => throw new ArgumentException("nothing|sleep|hibernate|shutdown") };
+        Console.WriteLine($"Lid (AC) -> {act}: {Code(PowerControl.SetLid(true, act))}");
+        if (!Flag("--ac-only")) Console.WriteLine($"Lid (battery) -> {act}: {Code(PowerControl.SetLid(false, act))}");
+    }
+    Console.WriteLine($"Lid action: AC {PowerControl.GetLid(true)}, battery {PowerControl.GetLid(false)}");
+}
+
+async Task BatteryBoost()
+{
+    using var nv = new NvAppClient();
+    if (!await nv.ConnectAsync()) throw new InvalidOperationException("NVIDIA app MCP server not found. Is the NVIDIA app running?");
+    if (a.Count >= 2) Console.WriteLine(await nv.SetBatteryBoostAsync(a[1].Equals("on", StringComparison.OrdinalIgnoreCase)));
+    var st = await nv.GetBatteryBoostAsync();
+    Console.WriteLine(st is null ? "Battery Boost: unavailable" : $"Battery Boost: supported={st.Value.Supported} enabled={st.Value.Enabled}");
+}
+
+static async Task Probe()
+{
+    foreach (var g in (await CapabilityProbe.RunAsync()).GroupBy(r => r.Area))
+    {
+        Console.WriteLine($"[{g.Key}]");
+        foreach (var r in g) Console.WriteLine($"  {Mark(r.Status)} {r.Item}: {r.Detail}");
+    }
+    static string Mark(ProbeStatus s) => s switch { ProbeStatus.Ok => "OK  ", ProbeStatus.Limited => "LIM ", ProbeStatus.NeedsAdmin => "ADM ", _ => "--  " };
+}
+
+async Task Stress()
+{
+    var target = (Opt("--target") ?? "all").ToLowerInvariant() switch { "p" or "pcores" => StressTarget.PCores, "e" or "ecores" => StressTarget.ECores, _ => StressTarget.All };
+    int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 30;
+    using var st = new CpuStress();
+    Console.WriteLine($"Stressing {CpuStress.CpusFor(target).Count} logical CPUs ({target}) for {secs}s...");
+    st.Start(target);
+    await Task.Delay(TimeSpan.FromSeconds(secs));
+    st.Stop();
+    Console.WriteLine("Done.");
+}
+
+async Task RunPowerTest()
+{
+    int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 30;
+    var res = await PowerTest.RunAsync(secs, Console.WriteLine);
+    var idle = res.Where(r => r.Phase.StartsWith("idle")).Min(r => r.SystemMedianW);
+    Console.WriteLine();
+    Console.WriteLine("phase        sysW(avg) sysW(med)  +vs idle  gpuW  cpu%   MHz  maxC");
+    foreach (var r in res)
+        Console.WriteLine($"{r.Phase,-12} {r.SystemW,8:0.0} {r.SystemMedianW,9:0.0} {r.SystemMedianW - idle,9:+0.0;-0.0} {F(r.GpuW, "0.0"),5} {F(r.CpuUtil, "0"),4} {F(r.FreqMHz, "0"),5} {F(r.MaxTempC, "0"),5}");
+    Console.WriteLine("\n'+vs idle' is the system power attributable to that CPU load (fuel-gauge based, +/- a few W).");
+}
+
+static string Code(uint st) => st == 0 ? "OK" : $"failed (0x{st:X})";

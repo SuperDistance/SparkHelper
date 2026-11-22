@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SparkHelper.App/SparkHelper.App.csproj" />
+    <Project Path="src/SparkHelper.Cli/SparkHelper.Cli.csproj" />
+    <Project Path="src/SparkHelper.Core/SparkHelper.Core.csproj" />
+  </Folder>
+</Solution>
