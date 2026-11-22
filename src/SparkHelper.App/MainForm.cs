@@ -61,6 +61,11 @@ internal sealed class MainForm : Form
         _timer.Start();
         _ = RefreshBatteryBoostAsync();
         ListenForSecondInstance();
+
+        // Once the message loop runs (also when started hidden in the tray): re-apply the profile after a cleanup exit.
+        var resume = new System.Windows.Forms.Timer { Interval = 1500 };
+        resume.Tick += async (_, _) => { resume.Stop(); resume.Dispose(); await ResumeAfterExitAsync(); };
+        resume.Start();
     }
 
     internal const string ShowEvent = @"Local\SparkHelper.Show", ExitEvent = @"Local\SparkHelper.Exit";
@@ -69,7 +74,7 @@ internal sealed class MainForm : Form
     /// <summary>A second launch shows this window; <c>SparkHelper.exe --exit</c> quits cleanly (closes the FrameView session).</summary>
     void ListenForSecondInstance()
     {
-        foreach (var (name, action) in new (string, Action)[] { (ShowEvent, ShowWindow), (ExitEvent, () => { _exiting = true; Close(); }) })
+        foreach (var (name, action) in new (string, Action)[] { (ShowEvent, ShowWindow), (ExitEvent, ExitWithCleanup) })
         {
             var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
             var wait = ThreadPool.RegisterWaitForSingleObject(ev, (_, _) =>
@@ -101,12 +106,12 @@ internal sealed class MainForm : Form
             _cards[m.Name] = card;
         }
         _auto = Add(new PillToggle(), P, 154, W, 30);
-        _auto.CheckedChanged += (_, _) => { if (_loading) return; Cfg.AutoSwitch = _auto.Checked; Cfg.Save(); Status($"Auto-switch {(_auto.Checked ? "on" : "off")}"); LoadControls(); };
+        _auto.CheckedChanged += (_, _) => { if (_loading) return; bool on = _auto.Checked; Cfg = AppConfig.Update(c => c.AutoSwitch = on); Status($"Auto-switch {(on ? "on" : "off")}"); LoadControls(); };
 
         Add(new Caption("Live"), P, 196, 200, 16);
         int tw = (W - 8) / 2;
         _cpu = Add(new StatTile { Caption = "CPU" }, P, 214, tw, 64);
-        _tips.SetToolTip(_cpu, "CPU power comes from Windows energy meters or NVIDIA app → System → Performance. Keep that page open and unminimized for NVIDIA readings.");
+        _tips.SetToolTip(_cpu, "CPU power (P and E cores) comes from a Windows energy meter or NVIDIA FrameView, read only while this window, the hover ball or CSV logging shows it.");
         _gpu = Add(new StatTile { Caption = "GPU" }, P + tw + 8, 214, tw, 64);
         _soc = Add(new StatTile { Caption = "SoC temperature" }, P, 286, tw, 64);
         _power = Add(new StatTile { Caption = "Power" }, P + tw + 8, 286, tw, 64);
@@ -125,8 +130,9 @@ internal sealed class MainForm : Form
         _lid.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
-            var act = _lid.Checked ? LidAction.DoNothing : LidAction.Sleep;
-            Status(PowerControl.SetLid(true, act) == 0 && PowerControl.SetLid(false, act) == 0 ? $"Lid action -> {act}" : "Lid change failed");
+            bool keep = _lid.Checked;
+            Status(ApplyLid(keep));
+            Cfg = AppConfig.Update(c => c.LidKeepOn = keep);
         };
         _ballToggle = Add(new PillToggle { Text = "Hover ball" }, P + 2 * (pw + 8), 530, pw, 30);
         _ballToggle.CheckedChanged += (_, _) => { if (!_loading) ShowBall(_ballToggle.Checked); };
@@ -135,7 +141,7 @@ internal sealed class MainForm : Form
         adv.Text = "Tuning & settings…";
         adv.Click += (_, _) => OpenAdvanced();
         var restore = Add(new FlatButton { Text = "Restore Windows defaults" }, P + (W - 8) / 2 + 8, 570, (W - 8) / 2, 32);
-        restore.Click += (_, _) => { var log = ModeManager.RestoreWindowsDefaults(Cfg); LoadControls(); UpdateTrayIcon(); Status(string.Join(" | ", log)); };
+        restore.Click += (_, _) => { var log = ModeManager.RestoreWindowsDefaults(Cfg); Cfg = AppConfig.Load(); LoadControls(); UpdateTrayIcon(); Status(string.Join(" | ", log)); };
         _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, P, 606, W, 16);
     }
 
@@ -156,7 +162,7 @@ internal sealed class MainForm : Form
         menu.Items.Add("Hover ball", null, (_, _) => ShowBall(_ball is null));
         menu.Items.Add("Tuning && settings…", null, (_, _) => { ShowWindow(); OpenAdvanced(); });
         menu.Items.Add("Open SparkHelper", null, (_, _) => ShowWindow());
-        menu.Items.Add("Exit", null, (_, _) => { _exiting = true; Close(); });
+        menu.Items.Add("Exit", null, (_, _) => ExitWithCleanup());
         _tray.ContextMenuStrip = menu;
         _tray.Text = "SparkHelper";
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleWindow(); };
@@ -182,6 +188,39 @@ internal sealed class MainForm : Form
     }
 
     internal void ToggleWindow() { if (Visible) Hide(); else ShowWindow(); }
+
+    /// <summary>
+    /// Tray Exit (and <c>--exit</c>): undo SparkHelper's effects (Windows power settings, lid action, GPU cap and firmware fan
+    /// mode via the helper) but remember the profile, which <see cref="ResumeAfterExitAsync"/> re-applies on the next start.
+    /// Windows shutdown does not come through here.
+    /// </summary>
+    void ExitWithCleanup()
+    {
+        if (_exiting) return;
+        try { ModeManager.RestoreWindowsDefaults(Cfg, forExit: true); }
+        catch (Exception e) { System.Diagnostics.Debug.WriteLine($"exit cleanup: {e.Message}"); }
+        _exiting = true;
+        Close();
+    }
+
+    /// <summary>After an exit that restored Windows defaults, put the profile (and lid choice) back.</summary>
+    async Task ResumeAfterExitAsync()
+    {
+        Cfg = AppConfig.Load();
+        if (!Cfg.Suspended) return;
+        string name = Cfg.AutoSwitch ? Cfg.ProfileFor(ModeManager.OnAc()) : Cfg.CurrentMode;
+        if (Cfg.Find(name) is { } mode) await ApplyModeAsync(mode, remember: false, notify: false);
+        else Cfg = AppConfig.Update(c => c.Suspended = false);
+        if (Cfg.LidKeepOn) ApplyLid(true);
+        LoadControls();
+    }
+
+    string ApplyLid(bool keepOn)
+    {
+        var o = Cfg.Originals;
+        LidAction ac = keepOn ? LidAction.DoNothing : o?.LidAc ?? LidAction.Sleep, dc = keepOn ? LidAction.DoNothing : o?.LidDc ?? LidAction.Sleep;
+        return PowerControl.SetLid(true, ac) == 0 && PowerControl.SetLid(false, dc) == 0 ? $"Lid action -> {ac}/{dc}" : "Lid change failed";
+    }
 
     internal void ShowWindow()
     {
@@ -232,7 +271,7 @@ internal sealed class MainForm : Form
         {
             foreach (var (name, card) in _cards) card.Selected = name.Equals(Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
             _auto.SetQuiet(Cfg.AutoSwitch);
-            _auto.Text = $"Auto-switch   ·   plugged in → {Cfg.AcProfile}   ·   battery → {Cfg.BatteryProfile}";
+            _auto.Text = $"Auto-switch  ·  AC → {Cfg.AcProfile}  ·  battery → {Cfg.BatteryProfile}";
             _auto.Invalidate();
             _lid.SetQuiet(PowerControl.GetLid(true) == LidAction.DoNothing && PowerControl.GetLid(false) == LidAction.DoNothing);
             _ballToggle.SetQuiet(_ball is not null);
@@ -249,18 +288,18 @@ internal sealed class MainForm : Form
         _subtitle.ForeColor = PowerControl.EnergySaverOn ? Theme.Warn : Theme.Dim;
     }
 
-    internal async Task ApplyModeAsync(ModeProfile m)
+    internal async Task ApplyModeAsync(ModeProfile m, bool remember = true, bool notify = true)
     {
         Cfg = AppConfig.Load();
         if (Cfg.Find(m.Name) is not { } latest) return;
         m = latest;
-        var log = await ModeManager.ApplyAsync(Cfg, m);
+        var log = await ModeManager.ApplyAsync(Cfg, m, remember);
         LoadControls();
         UpdateTrayIcon();
         var problems = log.Where(l => l.Contains("failed") || l.Contains("skipped")).ToList();
         Status($"{m.Name}: {(problems.Count == 0 ? "applied" : string.Join(" | ", problems))}");
-        ShowOsd(m.Name, m.Description ?? "");
-        _advanced?.Reload();
+        if (notify) ShowOsd(m.Name, m.Description ?? "");
+        if (_advanced is { IsDisposed: false }) _advanced.Reload();
     }
 
     void ShowOsd(string title, string subtitle)
@@ -275,13 +314,13 @@ internal sealed class MainForm : Form
         if (on && _ball is null)
         {
             _ball = new HoverBall(this);
-            _ball.FormClosed += (_, _) => { _ball = null; if (!_exiting) { Cfg.HoverBall = false; Cfg.Save(); LoadControls(); } };
+            _ball.FormClosed += (_, _) => { _ball = null; if (!_exiting) { Cfg = AppConfig.Update(c => c.HoverBall = false); LoadControls(); } };
             _ball.Show();
             _ball.SetProfile(Cfg.CurrentMode);
             if (_last is not null) _ball.Update(_last);
         }
         else if (!on && _ball is not null) _ball.Close();
-        Cfg.HoverBall = on; Cfg.Save();
+        Cfg = AppConfig.Update(c => c.HoverBall = on);
         LoadControls();
     }
 
@@ -462,11 +501,14 @@ internal sealed class MainForm : Form
         var c = s.Cpu; var g = s.Gpu; var n = s.Npu; var b = s.Battery;
         string mode = Cfg.CurrentMode;
         if (mode.IndexOfAny([',', '"', '\r', '\n']) >= 0) mode = $"\"{mode.Replace("\"", "\"\"")}\"";
-        Csv.WriteLine(string.Join(",", s.Time.ToString("o"), F(c.UtilPct, "0.0"), F(c.PCoreUtilPct, "0.0"), F(c.ECoreUtilPct, "0.0"), F(c.FreqMHz),
-            F(g?.PowerW, "0.000"), g?.TempC, g?.ClockMHz, g?.UtilPct, F(n?.PowerW, "0.000"), F(b?.SystemDrawW, "0.000"), F(s.MaxThermalC, "0.0"), mode,
-            c.Power is { } power ? F(power.Watts, "0.000") : "", c.Power?.Scope, c.Power?.Source));
+        // Missing values are empty fields (the UI's "–" would break numeric CSV parsing).
+        Csv.WriteLine(string.Join(",", s.Time.ToString("o"), V(c.UtilPct, "0.0"), V(c.PCoreUtilPct, "0.0"), V(c.ECoreUtilPct, "0.0"), V(c.FreqMHz),
+            V(g?.PowerW, "0.000"), g?.TempC, g?.ClockMHz, g?.UtilPct, V(n?.PowerW, "0.000"), V(b?.SystemDrawW, "0.000"), V(s.MaxThermalC, "0.0"), mode,
+            V(c.Power?.Watts, "0.000"), c.Power?.Scope, c.Power?.Source));
         Csv.Flush();
     }
+
+    internal static string V(double? v, string fmt = "0") => v is double d ? d.ToString(fmt, CultureInfo.InvariantCulture) : "";
 
     internal void ToggleCsv(bool on)
     {

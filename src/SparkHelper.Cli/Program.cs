@@ -443,11 +443,12 @@ void MemoryPlanCmd()
 
 async Task Auto()
 {
-    var cfg = AppConfig.Load();
-    if (a.Count >= 2 && a[1] is "on" or "off") cfg.AutoSwitch = a[1] == "on";
-    if (Opt("--ac") is string acp) cfg.AcProfile = cfg.Find(acp)?.Name ?? throw new ArgumentException($"No profile '{acp}'.");
-    if (Opt("--battery") is string bp) cfg.BatteryProfile = cfg.Find(bp)?.Name ?? throw new ArgumentException($"No profile '{bp}'.");
-    cfg.Save();
+    var cfg = AppConfig.Update(cfg =>
+    {
+        if (a.Count >= 2 && a[1] is "on" or "off") cfg.AutoSwitch = a[1] == "on";
+        if (Opt("--ac") is string acp) cfg.AcProfile = cfg.Find(acp)?.Name ?? throw new ArgumentException($"No profile '{acp}'.");
+        if (Opt("--battery") is string bp) cfg.BatteryProfile = cfg.Find(bp)?.Name ?? throw new ArgumentException($"No profile '{bp}'.");
+    });
     bool ac = ModeManager.OnAc();
     Console.WriteLine($"Auto-switch: {(cfg.AutoSwitch ? "on" : "off")}   AC -> {cfg.AcProfile}   battery -> {cfg.BatteryProfile}   (now on {(ac ? "AC" : "battery")}, profile {cfg.CurrentMode})");
     if (!TuningHelper.IsInstalled) Console.WriteLine("Note: the tuning helper is not installed; switching then only happens while the tray app runs (spark service install).");
@@ -489,7 +490,7 @@ void GpuClock()
         ? $"GPU clocks reset: {GpuTuning.Describe(GpuTuning.ResetClocks())}"
         : $"GPU clocks locked to {min}-{max} MHz: {GpuTuning.Describe(GpuTuning.LockClocks(min, max!.Value))} (until reboot or --reset)";
     // A manual change invalidates the helper's "already applied" record.
-    var cfgState = AppConfig.Load(); cfgState.GpuCapApplied = null; cfgState.Save();
+    HelperState.Set(null);
     if (Opt("--result") is string file) File.WriteAllText(file, output); else Console.WriteLine(output);
 }
 

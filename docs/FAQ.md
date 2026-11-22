@@ -28,7 +28,9 @@ Check that Windows Energy Saver is off (it pins the power mode to efficiency) an
 Sustained GPU throughput varies with the firmware's thermal state; run `spark perftest` a few times.
 
 **How do I undo everything?**
-System › Restore Windows defaults, then Tuning › Remove. GPU clock caps also reset on reboot.
+Exit SparkHelper from the tray: it restores the Windows power settings and lid action it changed, uncaps the GPU and returns
+the firmware fan mode to Adaptive (through the tuning helper). Your profile is remembered and re-applied the next time it
+starts. **Restore Windows defaults** does the same without exiting. To remove the helper too, use Tuning › Remove.
 
 ### The screen freezes / goes black for a moment
 

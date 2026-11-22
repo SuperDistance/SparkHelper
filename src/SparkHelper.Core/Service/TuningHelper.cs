@@ -114,6 +114,14 @@ public static class TuningHelper
             // also makes the display driver reconfigure. Wait until the power source has been stable for 8 s.
             bool ac = WaitForStablePowerSource(TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(60));
             var cfg = AppConfig.Load();
+            if (cfg.Suspended)
+            {
+                // The app was exited from the tray and restored Windows defaults: driver defaults too, no auto-switch.
+                string d = Log($"SparkHelper exited: {ApplyGpuCap(cfg)}" +
+                               (Platform.HpThermalProfile.IsPresent ? "; " + Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive) : "") +
+                               $" [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
+                return WaitForPendingGpu(sw) ?? d;
+            }
             if (cfg.AutoSwitch)
             {
                 string want = cfg.ProfileFor(ac);
@@ -180,9 +188,9 @@ public static class TuningHelper
     /// was already applied after the last boot and the last Modern Standby exit: every NVML locked-clocks call during a
     /// display transition is a chance to extend a stall.
     /// </summary>
-    static bool AlreadyApplied(AppConfig cfg, uint cap)
+    static bool AlreadyApplied(uint cap)
     {
-        if (cfg.GpuCapApplied is not { } a || a.Mhz != cap) return false;
+        if (HelperState.Load().GpuCapApplied is not { } a || a.Mhz != cap) return false;
         var boot = DateTime.Now - TimeSpan.FromMilliseconds(Environment.TickCount64);
         if (a.At < boot) return false;
         var standbyExit = Diagnostics.EventReport.LastStandbyExit();
@@ -191,18 +199,18 @@ public static class TuningHelper
 
     static string ApplyGpuCap(AppConfig cfg)
     {
-        var mode0 = cfg.Find(cfg.CurrentMode);
+        var mode0 = cfg.Suspended ? null : cfg.Find(cfg.CurrentMode);
         uint want = mode0 is null ? 0 : mode0.GpuMaxClockMHz ?? uint.MaxValue;
-        if (want != uint.MaxValue && AlreadyApplied(cfg, want))
+        if (want != uint.MaxValue && AlreadyApplied(want))
             return $"profile '{cfg.CurrentMode}': GPU cap {(want == 0 ? "none" : $"{want} MHz")} already active, skipped";
         string res = ApplyGpuCapCore(cfg);
-        if (want != uint.MaxValue && res.EndsWith("OK")) { cfg.GpuCapApplied = new GpuCapState(want, DateTime.Now); cfg.Save(); }
+        if (want != uint.MaxValue && res.EndsWith("OK")) HelperState.Set(new GpuCapState(want, DateTime.Now));
         return res;
     }
 
     static string ApplyGpuCapCore(AppConfig cfg)
     {
-        var mode = cfg.Find(cfg.CurrentMode);
+        var mode = cfg.Suspended ? null : cfg.Find(cfg.CurrentMode);
         // No matching profile (e.g. "Windows" after Restore) means: driver defaults, i.e. uncapped.
         uint? cap = mode is null ? 0 : mode.GpuMaxClockMHz;
         string result = cap switch

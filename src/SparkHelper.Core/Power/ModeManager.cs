@@ -25,10 +25,7 @@ public static class ModeManager
     /// </summary>
     public static async Task<List<string>> ApplyAsync(AppConfig cfg, ModeProfile mode, bool remember = true)
     {
-        if (remember)
-        {
-            if (OnAc()) cfg.AcProfile = mode.Name; else cfg.BatteryProfile = mode.Name;
-        }
+        bool onAc = OnAc();
         var log = new List<string>();
         var orig = cfg.Originals ?? OriginalSettings.Capture();
 
@@ -72,8 +69,14 @@ public static class ModeManager
         if (cfg.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId != 0)
             log.Add(DisplayRefresh.Apply(mode.Name.Equals("Battery Saver", StringComparison.OrdinalIgnoreCase) ? "60" : "max"));
 
-        cfg.CurrentMode = mode.Name;
-        cfg.Save();
+        // Save only what this call owns (read-modify-write), so a stale in-memory copy cannot undo other changes.
+        var saved = AppConfig.Update(c =>
+        {
+            if (remember) { if (onAc) c.AcProfile = mode.Name; else c.BatteryProfile = mode.Name; }
+            c.CurrentMode = mode.Name;
+            c.Suspended = false;
+        });
+        cfg.CurrentMode = mode.Name; cfg.AcProfile = saved.AcProfile; cfg.BatteryProfile = saved.BatteryProfile; cfg.Suspended = false;
 
         // GPU clock cap needs admin: apply directly when elevated, otherwise via the installed helper task (no UAC).
         if (mode.GpuMaxClockMHz is uint cap)
@@ -82,7 +85,7 @@ public static class ModeManager
             if (Elevation.IsElevated)
             {
                 int rc = cap == 0 ? Tuning.GpuTuning.ResetClocks() : Tuning.GpuTuning.LockClocks(0, cap);
-                if (rc == 0) { cfg.GpuCapApplied = new GpuCapState(cap, DateTime.Now); cfg.Save(); }
+                if (rc == 0) HelperState.Set(new GpuCapState(cap, DateTime.Now));
                 log.Add($"{what}: {Tuning.GpuTuning.Describe(rc)}");
             }
             else if (Service.TuningHelper.TriggerApply())
@@ -109,10 +112,16 @@ public static class ModeManager
     public static string SaveFanMode(AppConfig cfg, Platform.FirmwareThermal? fan)
     {
         if (!Platform.HpThermalProfile.IsPresent) throw new InvalidOperationException("This laptop exposes no firmware fan mode SparkHelper supports.");
-        var mode = cfg.Find(cfg.CurrentMode) ?? throw new InvalidOperationException("Select a SparkHelper profile to edit its fan mode.");
-        mode.FanMode = fan == Platform.FirmwareThermal.Adaptive ? null : fan;
-        cfg.Save();
-        return $"{mode.Name}: {ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false)}";
+        var stored = fan == Platform.FirmwareThermal.Adaptive ? null : fan;
+        string? name = null;
+        AppConfig.Update(c =>
+        {
+            var mode = c.Find(c.CurrentMode) ?? throw new InvalidOperationException("Select a SparkHelper profile to edit its fan mode.");
+            mode.FanMode = stored;
+            name = mode.Name;
+        });
+        if (cfg.Find(name!) is { } mine) mine.FanMode = stored;
+        return $"{name}: {ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false)}";
     }
 
     internal static CoolingPolicy ResolveCooling(bool ac, CoolingPolicy? policy, OriginalSettings? originals) =>
@@ -151,7 +160,14 @@ public static class ModeManager
         if (previousOverride != policy)
         {
             if (ac) mode.CoolingAc = policy; else mode.CoolingDc = policy;
-            try { cfg.Save(); }
+            try
+            {
+                AppConfig.Update(c =>
+                {
+                    var m = c.Find(mode.Name) ?? throw new InvalidOperationException("The profile was removed.");
+                    if (ac) m.CoolingAc = policy; else m.CoolingDc = policy;
+                });
+            }
             catch
             {
                 if (ac) mode.CoolingAc = previousOverride; else mode.CoolingDc = previousOverride;
@@ -162,12 +178,21 @@ public static class ModeManager
         return $"{mode.Name} · {(ac ? "AC" : "battery")} cooling set to {effective}";
     }
 
-    /// <summary>Puts every Windows setting SparkHelper touches back to what it found on first run.</summary>
-    public static List<string> RestoreWindowsDefaults(AppConfig cfg)
+    /// <summary>
+    /// Puts every Windows setting SparkHelper touches back to what it found on first run, and (through the tuning helper)
+    /// uncaps the GPU and returns the firmware fan mode to Adaptive. With <paramref name="forExit"/> the profile choice is
+    /// kept and marked <see cref="AppConfig.Suspended"/>, so the app re-applies it on its next start; otherwise the
+    /// current profile becomes "Windows" and the lid toggle is cleared.
+    /// </summary>
+    public static List<string> RestoreWindowsDefaults(AppConfig cfg, bool forExit = false)
     {
         var o = cfg.Originals ?? throw new InvalidOperationException("No captured originals.");
-        cfg.CurrentMode = "Windows";
-        cfg.Save();
+        var saved = AppConfig.Update(c =>
+        {
+            if (forExit) c.Suspended = true;
+            else { c.CurrentMode = "Windows"; c.LidKeepOn = false; }
+        });
+        cfg.CurrentMode = saved.CurrentMode; cfg.Suspended = saved.Suspended; cfg.LidKeepOn = saved.LidKeepOn;
         string gpu = Elevation.IsElevated ? $"GPU clocks reset: {Tuning.GpuTuning.Describe(Tuning.GpuTuning.ResetClocks())}"
                    : Service.TuningHelper.TriggerApply() ? "GPU clocks reset: OK (via tuning helper)"
                    : "GPU clocks: unchanged (no helper; reboot also resets them)";

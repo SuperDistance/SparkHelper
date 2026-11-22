@@ -17,7 +17,9 @@ internal sealed unsafe class FrameViewCpuPower : IDisposable
     public const string Source = "NVIDIA FrameView";
     const uint CpuPwrMetric = 0xBB272534;              // FvMetricType::eCPUPwr
     const uint FvSuccess = 0, FvMoreData = 2, FvNoData = 3, FvInsufficientBuffer = 0x10, FvSessionInProgress = 0x14;
-    const int PollMs = 1000, RetryMs = 30_000, StaleMs = 4_000, MaxSamples = 4096;
+    // FrameView sometimes delivers no new CPU sample for a few seconds (seen under GPU load); keep the last reading
+    // that long instead of flashing "watts unavailable".
+    const int PollMs = 1000, RetryMs = 30_000, StaleMs = 10_000, MaxSamples = 4096;
 
     // fv_QueryInterface indices.
     enum Fn { CreateSession = 0, DestroySession = 1, EnableMetrics = 2, SampleData = 3, ReadData = 4, StartSession = 5,

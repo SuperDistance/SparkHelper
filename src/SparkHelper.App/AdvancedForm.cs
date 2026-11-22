@@ -50,6 +50,16 @@ internal sealed class AdvancedForm : Form
     Label Text9(string t, int x, int y, int w, int h = 18, bool dim = false) =>
         Add(new Label { Text = t, UseMnemonic = false, ForeColor = dim ? Theme.Dim : Theme.Fg, BackColor = Theme.Bg, AutoSize = false, Font = new Font("Segoe UI", dim ? 8f : 9f) }, x, y, w, h);
 
+    /// <summary>Apply once the user lets go: mouse release, or the end of a keyboard change (arrows, PgUp/PgDn, Home/End).</summary>
+    void OnRelease(TrackBar tb, Action apply)
+    {
+        int applied = int.MinValue;
+        void Go() { if (_loading || tb.Value == applied) return; applied = tb.Value; apply(); }
+        tb.MouseUp += (_, _) => Go();
+        tb.KeyUp += (_, _) => Go();
+        tb.ValueChanged += (_, _) => { if (_loading) applied = tb.Value; };   // values loaded from Windows count as applied
+    }
+
     (TrackBar, Label) Slider(string title, int x, int y, int w, int min, int max)
     {
         Text9(title, x, y, w - 50);
@@ -67,11 +77,11 @@ internal sealed class AdvancedForm : Form
         (_maxDc, _maxDcLbl) = Slider("Max processor state — battery", L, 84, CW, 30, 100);
         _maxAc.ValueChanged += (_, _) => _maxAcLbl.Text = $"{_maxAc.Value}%";
         _maxDc.ValueChanged += (_, _) => _maxDcLbl.Text = $"{_maxDc.Value}%";
-        _maxAc.MouseUp += (_, _) => Apply(PowerControl.SetCpuMax(true, (uint)_maxAc.Value), $"CPU max (AC) {_maxAc.Value}%");
-        _maxDc.MouseUp += (_, _) => Apply(PowerControl.SetCpuMax(false, (uint)_maxDc.Value), $"CPU max (battery) {_maxDc.Value}%");
+        OnRelease(_maxAc, () => Apply(PowerControl.SetCpuMax(true, (uint)_maxAc.Value), $"CPU max (AC) {_maxAc.Value}%"));
+        OnRelease(_maxDc, () => Apply(PowerControl.SetCpuMax(false, (uint)_maxDc.Value), $"CPU max (battery) {_maxDc.Value}%"));
         (_epp, _eppLbl) = Slider("Energy preference — plugged in (0 = performance)", L, 134, CW, 0, 100);
         _epp.ValueChanged += (_, _) => _eppLbl.Text = _epp.Value.ToString();
-        _epp.MouseUp += (_, _) => Apply(PowerControl.SetEpp(true, (uint)_epp.Value, false) | PowerControl.SetEpp(true, (uint)_epp.Value, true), $"EPP (AC) {_epp.Value}");
+        OnRelease(_epp, () => Apply(PowerControl.SetEpp(true, (uint)_epp.Value, false) | PowerControl.SetEpp(true, (uint)_epp.Value, true), $"EPP (AC) {_epp.Value}"));
 
         Text9("Boost policy", L, 192, 120);
         _boost = Add(new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, L + 130, 189, CW - 130, 24);
@@ -117,7 +127,7 @@ internal sealed class AdvancedForm : Form
         _refresh.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
-            Cfg.AutoRefreshRate = _refresh.Checked; Cfg.Save();
+            bool on = _refresh.Checked; _main.Cfg = AppConfig.Update(c => c.AutoRefreshRate = on);
             Status(_refresh.Checked ? "Auto refresh on — note: display mode changes can trigger RTX Spark driver stalls" : "Auto refresh off");
         };
         _coolLbl = Text9("", R, 236, CW, 32, dim: true);
@@ -134,7 +144,7 @@ internal sealed class AdvancedForm : Form
             if (_fanMode.SelectedIndex < 0) return;
             var want = FanModes[_fanMode.SelectedIndex];
             Status($"Fan mode {want}…");
-            try { Status(await Task.Run(() => ModeManager.SaveFanMode(Cfg, want))); }
+            try { Status(await Task.Run(() => ModeManager.SaveFanMode(AppConfig.Load(), want))); }
             catch (Exception ex) { Status(ex.Message); }
             _main.Cfg = AppConfig.Load();
             ReloadCooling();
@@ -145,9 +155,9 @@ internal sealed class AdvancedForm : Form
         _startup = Add(new PillToggle { Text = "Start with Windows" }, R, 404, pw, 28);
         _startup.CheckedChanged += (_, _) => { if (_loading) return; try { Startup.Set(_startup.Checked); Status($"Start with Windows {(_startup.Checked ? "on" : "off")}"); } catch (Exception ex) { Status(ex.Message); } };
         _stall = Add(new PillToggle { Text = "Driver stall alerts" }, R + pw + 8, 404, pw, 28);
-        _stall.CheckedChanged += (_, _) => { if (_loading) return; Cfg.StallAlerts = _stall.Checked; Cfg.Save(); };
+        _stall.CheckedChanged += (_, _) => { if (_loading) return; bool on = _stall.Checked; _main.Cfg = AppConfig.Update(c => c.StallAlerts = on); };
         _osd = Add(new PillToggle { Text = "On-screen notices" }, R, 438, pw, 28);
-        _osd.CheckedChanged += (_, _) => { if (_loading) return; Cfg.ShowOsd = _osd.Checked; Cfg.Save(); };
+        _osd.CheckedChanged += (_, _) => { if (_loading) return; bool on = _osd.Checked; _main.Cfg = AppConfig.Update(c => c.ShowOsd = on); };
         _csv = Add(new PillToggle { Text = "Log sensors to CSV" }, R + pw + 8, 438, pw, 28);
         _csv.CheckedChanged += (_, _) => { if (!_loading) _main.ToggleCsv(_csv.Checked); };
         var cfgBtn = Add(new FlatButton { Text = "Open config folder" }, R, 472, pw, 28);
@@ -235,7 +245,8 @@ internal sealed class AdvancedForm : Form
 
     async Task SetGpuCapAsync(uint cap)
     {
-        if (Cfg.Find(Cfg.CurrentMode) is { } m) { m.GpuMaxClockMHz = cap; Cfg.Save(); }
+        if (Cfg.Find(Cfg.CurrentMode) is not null)
+            _main.Cfg = AppConfig.Update(c => { if (c.Find(c.CurrentMode) is { } m) m.GpuMaxClockMHz = cap; });
         string what = cap == 0 ? "GPU uncapped" : $"GPU cap {cap} MHz";
         if (await Task.Run(TuningHelper.TriggerApply)) { Status($"{what} saved to {Cfg.CurrentMode}, applied by the helper"); return; }
         Status("Waiting for UAC approval… (install the helper to skip this)");

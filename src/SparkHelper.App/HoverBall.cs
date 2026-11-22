@@ -167,7 +167,7 @@ internal sealed class HoverBall : Form
         {
             Location = Snap(Location);
             Render();
-            _main.Cfg.HoverBallX = Left; _main.Cfg.HoverBallY = Top; _main.Cfg.Save();
+            int x = Left, y = Top; _main.Cfg = Core.Config.AppConfig.Update(c => { c.HoverBallX = x; c.HoverBallY = y; });
             return;
         }
         if ((DateTime.Now - _lastClick).TotalMilliseconds < SystemInformation.DoubleClickTime) { _lastClick = DateTime.MinValue; _main.ShowWindow(); return; }

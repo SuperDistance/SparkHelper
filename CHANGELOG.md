@@ -35,7 +35,14 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 - Tray icon is now the spark glyph in the active profile's colour (ember / mint / sky / slate), rendered at the exact
   DPI size, readable on light and dark taskbars. `SparkHelper.exe --export-brand <dir>` regenerates all assets.
 
+### Changed
+- **Exit cleans up**: Exit from the tray (and `SparkHelper.exe --exit`) puts Windows power settings and the lid action back, and has the tuning helper uncap the GPU and return the firmware fan mode to Adaptive. The profile choice is kept and re-applied on the next start. Windows shutdown/sign-out leaves settings in place.
+
 ### Fixed
+- Settings could be lost when the tray app, the CLI and the tuning helper wrote `config.json` at the same time (each saved its own full copy). Changes are now locked read-modify-writes, and the helper's own state moved to `helper-state.json`. This also fixes re-capping the GPU after Uncap being skipped as "already active".
+- Tuning & settings sliders now also apply after keyboard changes (arrows, PgUp/PgDn, Home/End), not only on mouse release.
+- CSV logs write empty fields for missing values instead of "–".
+- CPU watts no longer flash "unavailable" when FrameView pauses for a few seconds; the auto-switch label fits longer profile names.
 - Switching profiles no longer flashes a console/Terminal window: the tuning helper task now runs non-interactively (S4U, no stored password) instead of with the interactive token. Reinstall the helper to update the task.
 - FrameView is released (deinit) whenever CPU watts are not shown, not only on exit, so NVIDIA's FrameView service can stop when no other client uses it.
 - `docs/RESEARCH.md`: repaired arrows, dashes and number ranges garbled by an earlier encoding round trip.

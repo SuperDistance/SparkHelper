@@ -110,8 +110,6 @@ public sealed class OriginalSettings
     };
 }
 
-public sealed record GpuCapState(uint Mhz, DateTime At);
-
 public sealed class AppConfig
 {
     public string CurrentMode { get; set; } = ModeProfile.DefaultModeName;
@@ -136,8 +134,14 @@ public sealed class AppConfig
     public NvApp.GpuAllocationInfo? LastAllocation { get; set; }
     public DateTime? LastAllocationSeen { get; set; }
 
-    /// <summary>Last GPU clock cap the helper applied (0 = uncapped) and when; lets it skip redundant driver calls.</summary>
-    public GpuCapState? GpuCapApplied { get; set; }
+    /// <summary>
+    /// SparkHelper was exited from the tray and put Windows defaults back. The tuning helper then applies driver defaults
+    /// (GPU uncapped, firmware fan Adaptive) and skips auto-switch; the app clears it and re-applies the profile on start.
+    /// </summary>
+    public bool Suspended { get; set; }
+
+    /// <summary>"Lid: keep on" quick toggle (re-applied after an exit/restart cycle).</summary>
+    public bool LidKeepOn { get; set; }
 
     /// <summary>Hover ball: floating live-stats bubble.</summary>
     public bool HoverBall { get; set; }
@@ -169,12 +173,14 @@ public sealed class AppConfig
     public static string FilePath => Path.Combine(Folder, "config.json");
     public static string LogFolder => Path.Combine(Folder, "logs");
 
-    public static AppConfig Load()
+    public static AppConfig Load() => Load(locked: false);
+
+    static AppConfig Load(bool locked)
     {
         AppConfig cfg;
         try { cfg = File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath)) : new(); }
         catch { cfg = new(); }
-        if (Migrate(cfg, OriginalSettings.Capture)) cfg.Save();
+        if (Migrate(cfg, OriginalSettings.Capture)) { if (locked) cfg.SaveUnlocked(); else cfg.Save(); }
         return cfg;
     }
 
@@ -266,13 +272,68 @@ public sealed class AppConfig
         return dirty;
     }
 
+    /// <summary>
+    /// Writes this whole object. Prefer <see cref="Update"/> for changes: the tray app, the CLI and the tuning helper all
+    /// write this file, and saving an older in-memory copy would undo another process's newer change.
+    /// </summary>
     public void Save()
+    {
+        using (ConfigLock.Acquire()) SaveUnlocked();
+    }
+
+    void SaveUnlocked()
     {
         Directory.CreateDirectory(Folder);
         // Write-then-rename so the tray app and the elevated helper never read a half-written file.
-        string tmp = FilePath + ".tmp";
+        string tmp = FilePath + $".{Environment.ProcessId}.tmp";
         File.WriteAllText(tmp, ToJson());
         File.Move(tmp, FilePath, overwrite: true);
+    }
+
+    /// <summary>
+    /// Read-modify-write under a cross-process lock: loads the current file, applies <paramref name="change"/>, saves and
+    /// returns the fresh config. Use the returned object as the new in-memory copy.
+    /// </summary>
+    public static AppConfig Update(Action<AppConfig> change)
+    {
+        using (ConfigLock.Acquire())
+        {
+            var cfg = Load(locked: true);
+            change(cfg);
+            cfg.SaveUnlocked();
+            return cfg;
+        }
+    }
+
+    /// <summary>A lock file (works across sessions: the helper task runs in session 0, the app in the user's session).</summary>
+    static class ConfigLock
+    {
+        [ThreadStatic] static int _depth;   // re-entrant on the same thread (Save inside Update)
+
+        sealed class Held(FileStream? file) : IDisposable
+        {
+            public void Dispose() { _depth--; file?.Dispose(); }
+        }
+
+        public static IDisposable Acquire()
+        {
+            if (_depth++ > 0) return new Held(null);
+            try { return new Held(Open()); }
+            catch { _depth--; throw; }
+        }
+
+        static FileStream Open()
+        {
+            Directory.CreateDirectory(Folder);
+            string path = Path.Combine(Folder, "config.lock");
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (true)
+            {
+                try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+                catch (IOException) when (DateTime.UtcNow < until) { Thread.Sleep(25); }
+                catch (UnauthorizedAccessException) when (DateTime.UtcNow < until) { Thread.Sleep(25); }
+            }
+        }
     }
 
     public ModeProfile? Find(string name) => Modes.FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

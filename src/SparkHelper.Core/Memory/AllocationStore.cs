@@ -34,9 +34,11 @@ public static class AllocationStore
         {
             if (cfg.LastAllocation is null || cfg.LastAllocation.LoggedAt < fromLog.LoggedAt)
             {
+                var seen = DateTime.Now;
                 cfg.LastAllocation = fromLog;
-                cfg.LastAllocationSeen = DateTime.Now;
-                cfg.Save();
+                cfg.LastAllocationSeen = seen;
+                try { AppConfig.Update(c => { c.LastAllocation = fromLog; c.LastAllocationSeen = seen; }); }
+                catch (IOException) { }   // cache only; retried on the next read
             }
             view = new(cfg.LastAllocation, AllocationSource.NvidiaApp, cfg.LastAllocationSeen ?? DateTime.Now);
         }

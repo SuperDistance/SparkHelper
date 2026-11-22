@@ -126,11 +126,20 @@ public class ConfigTests
     [Fact]
     public void JsonRoundTrip_PreservesNewFields()
     {
-        var cfg = new AppConfig { HoverBall = true, HoverBallX = 10, HoverBallY = 20, AutoRefreshRate = true, GpuCapApplied = new GpuCapState(1500, new DateTime(2026, 1, 2)) };
+        var cfg = new AppConfig { HoverBall = true, HoverBallX = 10, HoverBallY = 20, AutoRefreshRate = true, Suspended = true, LidKeepOn = true };
         var back = AppConfig.FromJson(cfg.ToJson());
         Assert.True(back.HoverBall);
         Assert.Equal((10, 20), (back.HoverBallX, back.HoverBallY));
         Assert.True(back.AutoRefreshRate);
-        Assert.Equal(1500u, back.GpuCapApplied!.Mhz);
+        Assert.True(back.Suspended);
+        Assert.True(back.LidKeepOn);
+    }
+
+    [Fact]
+    public void OldConfigWithHelperStateStillLoads()
+    {
+        // Before helper-state.json, config.json carried the helper's last GPU cap; it is now ignored.
+        var cfg = AppConfig.FromJson("""{ "CurrentMode": "Performance", "GpuCapApplied": { "Mhz": 1500, "At": "2026-01-02T00:00:00" } }""");
+        Assert.Equal("Performance", cfg.CurrentMode);
     }
 }
