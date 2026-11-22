@@ -103,7 +103,35 @@ software TDP / power-limit control exposed by HP or NVIDIA on this model.
 | CPU + GPU together | ~64 鈥?shared SoC budget/cap 鈮?65 W on battery |
 
 GPU alone (NVML) peaks ~18 W under PyTorch matmul at ~810 MHz; FP16 18.7 TFLOPS, BF16 21.1 TFLOPS, FP32 4.0 TFLOPS.
+**That run was under Windows Energy Saver** (power mode pinned to Efficiency) — see below.
 `spark powertest` automates the CPU part per cluster (E / P / all).
+
+### Mode comparison on AC (`spark perftest`, 2026-11-21)
+
+Energy Saver off, each phase starts below 60 °C, 30 s sustained, FP16 8192² matmul in WSL for GPU load.
+
+| Mode | Phase | CPU Mit/s | GPU TFLOPS | GPU W | GPU MHz | Max SoC °C | GPU limit |
+|---|---|---|---|---|---|---|---|
+| Turbo | CPU | 644 | – | – | – | 98 | – |
+| Turbo | GPU | – | 59.0 | 38.2 | 1450 | 81 | SwPowerCap |
+| Turbo | both | 304 | 40.8 | 25.7 | 959 | 80 | SwPowerCap |
+| Balanced | CPU | 624 | – | – | – | 98 | – |
+| Balanced | GPU | – | 46.9 | 30.1 | 1066 | 86 | – |
+| Balanced | both | 307 | 37.4 | 22.9 | 891 | 80 | – |
+
+* Turbo vs Balanced: **GPU +26 %** sustained (GPU-only), +9 % combined; CPU +3 %.
+* Short bursts go much higher: a 10 s GPU phase reached **84 TFLOPS at ~71 W / 1962 MHz** before `SwPowerCap`/`SwThermal`
+  pulled it to ~38 W sustained — a time-limited boost budget enforced by firmware.
+* CPU-only load is **thermally** limited (SoC 98 °C); GPU-only load is **power** limited (`SwPowerCap`, 81 °C).
+  Combined load halves CPU throughput: CPU and GPU share one SoC budget.
+* Energy Saver / Efficiency cost ~3–4× GPU throughput (18.7 vs 59 TFLOPS sustained).
+
+### Fan levers
+
+* ACPI **system cooling policy** (`SYSCOOLPOL`, per power scheme, no admin): Windows default Active on AC, Passive on battery.
+  Turbo now sets Active on both (fan ramps before CPU throttling on battery too); Silent sets Passive.
+* HP BIOS **Fan Always On** (documented `SetBIOSSetting`, admin): keeps the fan running at idle so loads start cooler.
+* No fan curve / RPM interface exists on this model.
 
 ## 4. Case studies
 

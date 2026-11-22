@@ -9,7 +9,8 @@ Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-
 
 | Area | Feature | How |
 |---|---|---|
-| Modes | Silent / Balanced / Turbo + custom modes (JSON) | Windows power-mode overlay + CPU max state + boost policy |
+| Modes | Silent / Balanced / Turbo + custom modes (JSON) | Windows power-mode overlay + CPU max state + boost policy + ACPI cooling policy |
+| Fan | Active cooling in Turbo, HP BIOS "Fan Always On" | `SYSCOOLPOL` power setting; HP InstrumentedBIOS `SetBIOSSetting` (UAC) |
 | CPU | Max processor state (AC / battery), boost policy | `powrprof.dll` power-scheme values |
 | Sensors | CPU util (P vs E cores), clock, GPU/NPU power, clocks, P-state, clock-limit reasons, SoC thermal zones, system draw | PDH counters, NVML, CPU-set API, battery fuel gauge |
 | Memory | Unified-memory split: GPU dedicated carve-out, what the GPU may borrow, CPU-only RAM, DXGI budgets, what-if table | DXGI + NVML + NVIDIA's published split rule |
@@ -39,6 +40,9 @@ spark battery-boost on
 spark memory                       unified-memory split + what-if table
 spark probe                        what this machine exposes
 spark powertest --seconds 30       on battery: idle / E / P / all-core system watts
+spark perftest --modes turbo,balanced --seconds 30
+                                   throughput per mode (CPU-only, GPU-only, both); each phase starts below 60 C
+                                   GPU load = tools/gpu_load.py in WSL (CUDA PyTorch venv at /opt/bench)
 spark restore                      undo everything (values captured on first run)
 spark selftest                     parser / memory-rule checks
 ```

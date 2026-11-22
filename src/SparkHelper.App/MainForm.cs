@@ -28,7 +28,7 @@ internal sealed class MainForm : Form
     StreamWriter? _csv;
 
     readonly Dictionary<string, Button> _modeButtons = new();
-    Label _cpu = null!, _gpu = null!, _npu = null!, _bat = null!, _therm = null!, _mem = null!, _memDetail = null!, _status = null!;
+    Label _cpu = null!, _gpu = null!, _npu = null!, _bat = null!, _therm = null!, _mem = null!, _memDetail = null!, _status = null!, _cooling = null!;
     TrackBar _acMax = null!, _dcMax = null!;
     Label _acLbl = null!, _dcLbl = null!;
     ComboBox _boost = null!;
@@ -135,8 +135,14 @@ internal sealed class MainForm : Form
 
         // Fan
         var fan = Section(root, "Fan", w);
-        fan.Controls.Add(Value(fan, w, $"{_fan.Name}"));
-        fan.Controls.Add(Note(_fan.Status, w));
+        _cooling = Value(fan, w);
+        fan.Controls.Add(Note("Turbo sets the cooling policy to Active (fan ramps before the CPU is slowed) on AC and battery; Silent sets Passive. " +
+                              "The curve itself is in the EC firmware.", w));
+        var fanRow = Row(fan, w);
+        fanRow.Controls.Add(new Label { Text = "BIOS Fan Always On", AutoSize = true, ForeColor = Fg, Margin = new Padding(0, 6, 8, 0) });
+        fanRow.Controls.Add(ButtonX("Enable", async (_, _) => await SetFanAlwaysOnAsync(true), 80));
+        fanRow.Controls.Add(ButtonX("Disable", async (_, _) => await SetFanAlwaysOnAsync(false), 80));
+        fan.Controls.Add(Note("Writes HP's documented BIOS setting (UAC prompt). Keeps the fan spinning at idle so the SoC starts loads cooler.", w));
 
         // System
         var sys = Section(root, "System", w);
@@ -295,6 +301,7 @@ internal sealed class MainForm : Form
             _acLbl.Text = $"{_acMax.Value}%"; _dcLbl.Text = $"{_dcMax.Value}%";
             _boost.SelectedItem = (PowerControl.GetBoost(true) ?? BoostMode.Aggressive).ToString();
             _lid.Checked = PowerControl.GetLid(true) == LidAction.DoNothing && PowerControl.GetLid(false) == LidAction.DoNothing;
+            _cooling.Text = $"Cooling policy  AC {PowerControl.GetCooling(true)} · battery {PowerControl.GetCooling(false)}";
             _log.Checked = _csv != null;
             foreach (var (name, b) in _modeButtons)
             {
@@ -320,6 +327,14 @@ internal sealed class MainForm : Form
     {
         uint st = PowerControl.SetCpuMax(ac, (uint)value);
         Status(st == 0 ? $"CPU max ({(ac ? "AC" : "battery")}) -> {value}%" : $"CPU max change failed (0x{st:X})");
+    }
+
+    async Task SetFanAlwaysOnAsync(bool on)
+    {
+        Status("Waiting for UAC approval…");
+        var exe = Environment.ProcessPath!;
+        string r = await Task.Run(() => Core.Firmware.HpBios.RunElevated(exe, new[] { "--bios-fan", on ? "on" : "off" }));
+        Status(r);
     }
 
     async Task RefreshBatteryBoostAsync()

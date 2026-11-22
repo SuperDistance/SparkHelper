@@ -18,6 +18,10 @@ public static class ModeManager
         var bAc = mode.BoostAc ?? orig.BoostAc; var bDc = mode.BoostDc ?? orig.BoostDc;
         log.Add(Step($"CPU boost (AC) -> {bAc}", PowerControl.SetBoost(true, bAc)));
         log.Add(Step($"CPU boost (battery) -> {bDc}", PowerControl.SetBoost(false, bDc)));
+        var cAc = mode.CoolingAc ?? orig.CoolingAc ?? CoolingPolicy.Active;
+        var cDc = mode.CoolingDc ?? orig.CoolingDc ?? CoolingPolicy.Passive;
+        log.Add(Step($"Cooling policy (AC) -> {cAc}", PowerControl.SetCooling(true, cAc)));
+        log.Add(Step($"Cooling policy (battery) -> {cDc}", PowerControl.SetCooling(false, cDc)));
 
         if (mode.BatteryBoost is bool bb)
         {
@@ -47,6 +51,8 @@ public static class ModeManager
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),
             Step($"CPU boost -> {o.BoostAc}/{o.BoostDc}", PowerControl.SetBoost(true, o.BoostAc) | PowerControl.SetBoost(false, o.BoostDc)),
             Step($"Lid action -> {o.LidAc}/{o.LidDc}", PowerControl.SetLid(true, o.LidAc) | PowerControl.SetLid(false, o.LidDc)),
+            Step($"Cooling policy -> {o.CoolingAc ?? CoolingPolicy.Active}/{o.CoolingDc ?? CoolingPolicy.Passive}",
+                PowerControl.SetCooling(true, o.CoolingAc ?? CoolingPolicy.Active) | PowerControl.SetCooling(false, o.CoolingDc ?? CoolingPolicy.Passive)),
         };
     }
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Diagnostics;
+using SparkHelper.Core.Firmware;
 using SparkHelper.Core.Memory;
 using SparkHelper.Core.NvApp;
 using SparkHelper.Core.Power;
@@ -26,6 +27,8 @@ try
         case "probe": await Probe(); break;
         case "stress": await Stress(); break;
         case "powertest": await RunPowerTest(); break;
+        case "perftest": await RunPerfTest(); break;
+        case "fan-always-on": FanAlwaysOn(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
         case "selftest": return SelfTest();
         case "help": case "-h": case "--help": Help(); break;
@@ -53,6 +56,9 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark probe                          which hardware interfaces this machine exposes
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
+  spark fan-always-on [on|off]         HP BIOS "Fan Always On" (UAC prompt; HP's documented BIOS WMI)
+  spark perftest [--modes balanced,turbo] [--seconds N] [--no-gpu] [--csv file]
+                                       throughput per mode: CPU-only, GPU-only (WSL PyTorch), both
   spark restore                        restore the Windows settings captured on first run
 """);
 
@@ -70,6 +76,7 @@ static void Status()
     if (s.Battery is { } b)
         Console.WriteLine($"Battery  {b.Percent:0}%  {(b.AcOnline ? "AC" : "battery")}  rate {b.RateW:+0.0;-0.0} W{(b.SystemDrawW is double w ? $"  (system draw {w:0.0} W)" : "")}");
     if (s.ThermalZonesC.Count > 0) Console.WriteLine($"Thermal  max {F(s.MaxThermalC)} C  [{string.Join(", ", s.ThermalZonesC.Select(z => $"{z.Key}={z.Value:0}"))}]");
+    Console.WriteLine($"Cooling  policy AC {PowerControl.GetCooling(true)} / battery {PowerControl.GetCooling(false)}  (Active = fan before throttling)");
     Console.WriteLine($"Power    mode {PowerControl.GetOverlay()}{(PowerControl.EnergySaverOn ? " (Energy Saver ON)" : "")}  CPU max AC {PowerControl.GetCpuMax(true)}% / DC {PowerControl.GetCpuMax(false)}%  boost {PowerControl.GetBoost(true)}/{PowerControl.GetBoost(false)}  lid {PowerControl.GetLid(true)}/{PowerControl.GetLid(false)}");
     PrintMemory(UnifiedMemory.Read(), false);
 }
@@ -139,7 +146,7 @@ async Task Mode()
     if (a.Count < 2)
     {
         Console.WriteLine($"Current: {cfg.CurrentMode}  (Windows power mode {PowerControl.GetOverlay()})");
-        foreach (var m in cfg.Modes) Console.WriteLine($"  {m.Name,-10} overlay={m.Overlay,-11} cpuMax={m.CpuMaxAc}/{m.CpuMaxDc}% boost={m.BoostAc?.ToString() ?? "default"}/{m.BoostDc?.ToString() ?? "default"}");
+        foreach (var m in cfg.Modes) Console.WriteLine($"  {m.Name,-10} overlay={m.Overlay,-11} cpuMax={m.CpuMaxAc}/{m.CpuMaxDc}% boost={m.BoostAc?.ToString() ?? "default"}/{m.BoostDc?.ToString() ?? "default"} cooling={m.CoolingAc?.ToString() ?? "default"}/{m.CoolingDc?.ToString() ?? "default"}");
         Console.WriteLine($"Edit modes in {AppConfig.FilePath}");
         return;
     }
@@ -211,6 +218,64 @@ async Task RunPowerTest()
     foreach (var r in res)
         Console.WriteLine($"{r.Phase,-12} {r.SystemW,8:0.0} {r.SystemMedianW,9:0.0} {r.SystemMedianW - idle,9:+0.0;-0.0} {F(r.GpuW, "0.0"),5} {F(r.CpuUtil, "0"),4} {F(r.FreqMHz, "0"),5} {F(r.MaxTempC, "0"),5}");
     Console.WriteLine("\n'+vs idle' is the system power attributable to that CPU load (fuel-gauge based, +/- a few W).");
+}
+
+void FanAlwaysOn()
+{
+    string? want = a.Count >= 2 && !a[1].StartsWith("--") ? (a[1].Equals("on", StringComparison.OrdinalIgnoreCase) ? "Enable" : "Disable") : null;
+    if (!HpBios.IsElevated)
+    {
+        var args = new List<string> { "fan-always-on" };
+        if (want != null) args.Add(want == "Enable" ? "on" : "off");
+        Console.WriteLine(HpBios.RunElevated(Environment.ProcessPath!, args));
+        return;
+    }
+    string output;
+    try
+    {
+        if (want != null) output = $"Set Fan Always On -> {want}: {HpBios.Describe(HpBios.Set(HpBios.FanAlwaysOn, want))}\n";
+        else output = "";
+        output += $"Fan Always On: {HpBios.Get(HpBios.FanAlwaysOn) ?? "unknown"}";
+    }
+    catch (Exception e) { output = $"error: {e.Message}"; }
+    if (Opt("--result") is string file) File.WriteAllText(file, output); else Console.WriteLine(output);
+}
+
+async Task RunPerfTest()
+{
+    var cfg = AppConfig.Load();
+    var modes = (Opt("--modes") ?? "balanced,turbo").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 40;
+    if (double.TryParse(Opt("--cool-to"), NumberStyles.Float, CultureInfo.InvariantCulture, out var cool)) PerfTest.CoolToC = cool;
+    var bat = SensorHub.ReadBattery();
+    Console.WriteLine($"Power: {(bat?.AcOnline == false ? "BATTERY" : "AC")}{(PowerControl.EnergySaverOn ? ", Energy Saver ON (power mode is pinned to Efficiency)" : "")}");
+    var res = await PerfTest.RunAsync(cfg, modes, secs, !Flag("--no-gpu"), Console.WriteLine);
+    Console.WriteLine();
+    Console.WriteLine("mode       phase     CPU Mit/s  GPU TFLOPS  GPU W  GPU MHz  CPU MHz  CPU%  SoC C  sysW  GPU limits");
+    foreach (var r in res)
+        Console.WriteLine($"{r.Mode,-10} {r.Phase,-8} {F(r.CpuMops, "0"),9} {F(r.GpuTflops, "0.00"),10} {F(r.GpuW),6} {F(r.GpuMHz, "0"),8} {F(r.CpuMHz, "0"),8} {F(r.CpuUtil, "0"),5} {F(r.MaxSocC, "0"),6} {F(r.SystemW),5}  {r.ClockLimits}");
+    if (res.Count > 0 && modes.Length > 1)
+    {
+        Console.WriteLine();
+        foreach (var phase in res.Select(r => r.Phase).Distinct())
+        {
+            var b = res.First(r => r.Phase == phase);
+            foreach (var r in res.Where(r => r.Phase == phase && r != b))
+            {
+                string Pct(double? x, double? y) => x is double a && y is double c && c > 0 ? $"{(a / c - 1) * 100:+0.0;-0.0}%" : "-";
+                Console.WriteLine($"{r.Mode} vs {b.Mode} ({phase}): CPU {Pct(r.CpuMops, b.CpuMops)}, GPU {Pct(r.GpuTflops, b.GpuTflops)}, GPU power {Pct(r.GpuW, b.GpuW)}");
+            }
+        }
+    }
+    if (Opt("--csv") is string csv)
+    {
+        using var w = new StreamWriter(csv);
+        w.WriteLine("mode,phase,on_ac,energy_saver,cpu_mits,gpu_tflops,gpu_w,gpu_mhz,cpu_mhz,cpu_util,max_soc_c,system_w,gpu_limits");
+        foreach (var r in res)
+            w.WriteLine(string.Join(",", r.Mode, r.Phase, r.OnAc, r.EnergySaver, F(r.CpuMops, "0.0"), F(r.GpuTflops, "0.00"), F(r.GpuW, "0.00"),
+                F(r.GpuMHz, "0"), F(r.CpuMHz, "0"), F(r.CpuUtil, "0"), F(r.MaxSocC, "0.0"), F(r.SystemW, "0.0"), r.ClockLimits.Replace(',', '|')));
+        Console.WriteLine($"Saved {csv}");
+    }
 }
 
 static string Code(uint st) => st == 0 ? "OK" : $"failed (0x{st:X})";

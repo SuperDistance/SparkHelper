@@ -24,8 +24,8 @@ public sealed class FirmwareFanProvider : IFanProvider
     public bool CanRead => false;
     public bool CanWriteCurve => false;
     public string Status =>
-        "Not exposed: Windows sees only a generic ACPI fan, NVML reports no fan, and HP's BIOS WMI needs admin " +
-        "and has no documented fan commands. The NVIDIA app has NvOc Get/SetFanSettings internally (see docs/RESEARCH.md).";
+        "No fan curve or RPM is exposed: Windows sees a generic ACPI fan and NVML reports no fan. Available levers: the ACPI " +
+        "cooling policy (Active/Passive, per mode) and HP's BIOS 'Fan Always On' setting.";
     public int? ReadRpm() => null;
     public bool ApplyCurve(IReadOnlyList<FanCurvePoint> curve) => false;
 }

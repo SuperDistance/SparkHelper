@@ -13,6 +13,9 @@ public enum BoostMode : uint
 
 public enum LidAction : uint { DoNothing = 0, Sleep = 1, Hibernate = 2, ShutDown = 3 }
 
+/// <summary>ACPI system cooling policy: Active = raise fan speed before slowing the processor.</summary>
+public enum CoolingPolicy : uint { Passive = 0, Active = 1 }
+
 /// <summary>
 /// Everything Windows itself lets a normal user tune. On RTX Spark the firmware owns the
 /// package power limit (45-80 W class) and the fan curve; these are the levers on top of it.
@@ -27,6 +30,7 @@ public static class PowerControl
     static readonly Guid ProcThrottleMax = new("bc5038f7-23e0-4960-96da-33abaf5935ec");   // all cores / class 0
     static readonly Guid ProcThrottleMax1 = new("bc5038f7-23e0-4960-96da-33abaf5935ed");  // efficiency class 1 (P cores)
     static readonly Guid PerfBoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
+    static readonly Guid SysCoolPol = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
     static readonly Guid SubButtons = new("4f971e89-eebd-4455-a8de-9e59040e7347");
     static readonly Guid LidActionSetting = new("5ca83367-6e45-459f-a27b-476b1d01c936");
 
@@ -113,6 +117,9 @@ public static class PowerControl
 
     public static BoostMode? GetBoost(bool ac) => Read(SubProcessor, PerfBoostMode, ac) is uint v ? (BoostMode)v : null;
     public static uint SetBoost(bool ac, BoostMode mode) => Write(SubProcessor, PerfBoostMode, ac, (uint)mode);
+
+    public static CoolingPolicy? GetCooling(bool ac) => Read(SubProcessor, SysCoolPol, ac) is uint v ? (CoolingPolicy)v : null;
+    public static uint SetCooling(bool ac, CoolingPolicy policy) => Write(SubProcessor, SysCoolPol, ac, (uint)policy);
 
     public static LidAction? GetLid(bool ac) => Read(SubButtons, LidActionSetting, ac) is uint v ? (LidAction)v : null;
     public static uint SetLid(bool ac, LidAction action) => Write(SubButtons, LidActionSetting, ac, (uint)action);

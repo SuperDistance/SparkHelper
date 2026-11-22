@@ -17,12 +17,17 @@ public sealed class ModeProfile
     public BoostMode? BoostDc { get; set; }
     /// <summary>NVIDIA Battery Boost; null = leave alone.</summary>
     public bool? BatteryBoost { get; set; }
+    /// <summary>ACPI cooling policy (Active = fan before throttling); null = restore captured value.</summary>
+    public CoolingPolicy? CoolingAc { get; set; }
+    public CoolingPolicy? CoolingDc { get; set; }
 
     public static List<ModeProfile> Defaults() => new()
     {
-        new() { Name = "Silent", Overlay = "efficiency", CpuMaxAc = 80, CpuMaxDc = 70, BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled },
+        new() { Name = "Silent", Overlay = "efficiency", CpuMaxAc = 80, CpuMaxDc = 70, BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled,
+                CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive },
         new() { Name = "Balanced", Overlay = "balanced", CpuMaxAc = 100, CpuMaxDc = 100 },
-        new() { Name = "Turbo", Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive },
+        new() { Name = "Turbo", Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active },
     };
 }
 
@@ -36,6 +41,9 @@ public sealed class OriginalSettings
     public BoostMode BoostDc { get; set; } = BoostMode.Aggressive;
     public LidAction LidAc { get; set; } = LidAction.Sleep;
     public LidAction LidDc { get; set; } = LidAction.Sleep;
+    /// <summary>Windows defaults: Active on AC, Passive on battery.</summary>
+    public CoolingPolicy? CoolingAc { get; set; }
+    public CoolingPolicy? CoolingDc { get; set; }
     public DateTime CapturedAt { get; set; }
 
     public static OriginalSettings Capture() => new()
@@ -47,6 +55,8 @@ public sealed class OriginalSettings
         BoostDc = PowerControl.GetBoost(false) ?? BoostMode.Aggressive,
         LidAc = PowerControl.GetLid(true) ?? LidAction.Sleep,
         LidDc = PowerControl.GetLid(false) ?? LidAction.Sleep,
+        CoolingAc = PowerControl.GetCooling(true) ?? CoolingPolicy.Active,
+        CoolingDc = PowerControl.GetCooling(false) ?? CoolingPolicy.Passive,
         CapturedAt = DateTime.Now,
     };
 }
@@ -58,6 +68,9 @@ public sealed class AppConfig
     public OriginalSettings? Originals { get; set; }
     public int RefreshMs { get; set; } = 1000;
     public bool CsvLogging { get; set; }
+    /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
+    public int ConfigVersion { get; set; }
+    public const int CurrentConfigVersion = 2;
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -76,7 +89,20 @@ public sealed class AppConfig
         try { cfg = File.Exists(FilePath) ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Json) ?? new() : new(); }
         catch { cfg = new(); }
         if (cfg.Modes.Count == 0) cfg.Modes = ModeProfile.Defaults();
-        if (cfg.Originals is null) { cfg.Originals = OriginalSettings.Capture(); cfg.Save(); }
+        bool dirty = false;
+        if (cfg.Originals is null) { cfg.Originals = OriginalSettings.Capture(); cfg.ConfigVersion = CurrentConfigVersion; dirty = true; }
+        if (cfg.ConfigVersion < 2)
+        {
+            // v2: cooling policy per mode. Fill it into the built-in modes the user hasn't customised it for.
+            foreach (var d in ModeProfile.Defaults())
+                if (cfg.Find(d.Name) is { } m && m.CoolingAc is null && m.CoolingDc is null) { m.CoolingAc = d.CoolingAc; m.CoolingDc = d.CoolingDc; }
+            // Originals captured before v2 have no cooling values: Windows' defaults are Active (AC) / Passive (battery).
+            cfg.Originals.CoolingAc ??= CoolingPolicy.Active;
+            cfg.Originals.CoolingDc ??= CoolingPolicy.Passive;
+            cfg.ConfigVersion = 2;
+            dirty = true;
+        }
+        if (dirty) cfg.Save();
         return cfg;
     }
 
