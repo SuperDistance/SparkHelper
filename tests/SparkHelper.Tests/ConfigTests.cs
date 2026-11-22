@@ -73,6 +73,40 @@ public class ConfigTests
     }
 
     [Fact]
+    public void V6Config_PerformanceGetsFirmwarePerformanceFanModeOnly()
+    {
+        var modes = ModeProfile.Defaults();
+        foreach (var m in modes) m.FanMode = null;
+        modes.Add(new ModeProfile { Name = "My LLM" });
+        var cfg = new AppConfig { ConfigVersion = 6, Originals = FakeOriginals(), Modes = modes };
+        Assert.True(AppConfig.Migrate(cfg, FakeOriginals));
+        Assert.Equal(SparkHelper.Core.Platform.FirmwareThermal.Performance, cfg.Find("Performance")!.FanMode);
+        Assert.Null(cfg.Find("Efficient")!.FanMode);
+        Assert.Null(cfg.Find("My LLM")!.FanMode);
+
+        // Round-trips as a readable string.
+        var json = cfg.ToJson();
+        Assert.Contains("\"FanMode\": \"Performance\"", json);
+        Assert.Equal(SparkHelper.Core.Platform.FirmwareThermal.Performance, AppConfig.FromJson(json).Find("Performance")!.FanMode);
+    }
+
+    [Theory]
+    [InlineData("performance", SparkHelper.Core.Platform.FirmwareThermal.Performance)]
+    [InlineData(" Quiet ", SparkHelper.Core.Platform.FirmwareThermal.Quiet)]
+    [InlineData("default", SparkHelper.Core.Platform.FirmwareThermal.Adaptive)]
+    [InlineData("cool", SparkHelper.Core.Platform.FirmwareThermal.Cool)]
+    public void FanModeWordsParse(string word, SparkHelper.Core.Platform.FirmwareThermal expected) =>
+        Assert.Equal(expected, SparkHelper.Core.Platform.HpThermalProfile.Parse(word));
+
+    [Fact]
+    public void FanModeValuesMatchHpThermalProfileCodes()
+    {
+        // HP WMI 0x4C codes; the firmware maps them to EC register 0x95 values 1/0/2/3/8.
+        Assert.Equal(new[] { 0, 1, 2, 3, 5 }, Enum.GetValues<SparkHelper.Core.Platform.FirmwareThermal>().Select(v => (int)v));
+        Assert.Throws<ArgumentException>(() => SparkHelper.Core.Platform.HpThermalProfile.Parse("turbo"));
+    }
+
+    [Fact]
     public void AutoSwitchTargets_AreRepairedWhenProfileDeleted()
     {
         var cfg = new AppConfig { ConfigVersion = AppConfig.CurrentConfigVersion, Originals = FakeOriginals(), Modes = ModeProfile.Defaults(), AcProfile = "Gone", BatteryProfile = "Also gone" };

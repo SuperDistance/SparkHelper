@@ -88,6 +88,7 @@ public static class TuningHelper
     {
         if (!Elevation.IsElevated) return "uninstall needs administrator rights";
         StopRunningHelper();
+        if (Platform.HpThermalProfile.IsPresent) Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive);   // hand the fan back to the firmware default
         var r = Schtasks("/delete", "/tn", FullTaskName, "/f");
         try { if (Directory.Exists(InstallDir)) Directory.Delete(InstallDir, true); } catch (Exception e) { return $"task removed ({r.Code}); folder: {e.Message}"; }
         return "Uninstalled helper and task.";
@@ -123,6 +124,9 @@ public static class TuningHelper
                 }
             }
             string r = Log($"{ApplyGpuCap(cfg)} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
+            // Firmware fan mode: re-applied at logon and resume too (HP firmware returns to Adaptive after hibernate).
+            if (Platform.HpThermalProfile.IsPresent)
+                r = Log($"profile '{cfg.CurrentMode}': " + Platform.HpThermalProfile.Apply(cfg.Find(cfg.CurrentMode)?.FanMode ?? Platform.FirmwareThermal.Adaptive));
             return WaitForPendingGpu(sw) ?? r;
         }
         catch (Exception e)

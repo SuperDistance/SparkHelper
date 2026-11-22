@@ -89,7 +89,29 @@ public static class ModeManager
             else
                 log.Add($"{what}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)");
         }
+
+        // Firmware fan mode (HP thermal profile) also needs admin; the helper run triggered above applies it too.
+        if (Platform.HpThermalProfile.IsPresent)
+            log.Add(ApplyFanMode(mode.FanMode ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: mode.GpuMaxClockMHz is not null));
         return log;
+    }
+
+    static string ApplyFanMode(Platform.FirmwareThermal fan, bool helperAlreadyTriggered)
+    {
+        if (Elevation.IsElevated) return Platform.HpThermalProfile.Apply(fan);
+        if (helperAlreadyTriggered ? Service.TuningHelper.IsInstalled : Service.TuningHelper.TriggerApply())
+            return $"Fan mode -> {fan}: OK (via tuning helper)";
+        return $"Fan mode -> {fan}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)";
+    }
+
+    /// <summary>Saves the current profile's firmware fan mode (null = firmware default) and applies it.</summary>
+    public static string SaveFanMode(AppConfig cfg, Platform.FirmwareThermal? fan)
+    {
+        if (!Platform.HpThermalProfile.IsPresent) throw new InvalidOperationException("This laptop exposes no firmware fan mode SparkHelper supports.");
+        var mode = cfg.Find(cfg.CurrentMode) ?? throw new InvalidOperationException("Select a SparkHelper profile to edit its fan mode.");
+        mode.FanMode = fan == Platform.FirmwareThermal.Adaptive ? null : fan;
+        cfg.Save();
+        return $"{mode.Name}: {ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false)}";
     }
 
     internal static CoolingPolicy ResolveCooling(bool ac, CoolingPolicy? policy, OriginalSettings? originals) =>
@@ -148,9 +170,14 @@ public static class ModeManager
         string gpu = Elevation.IsElevated ? $"GPU clocks reset: {Tuning.GpuTuning.Describe(Tuning.GpuTuning.ResetClocks())}"
                    : Service.TuningHelper.TriggerApply() ? "GPU clocks reset: OK (via tuning helper)"
                    : "GPU clocks: unchanged (no helper; reboot also resets them)";
-        return new()
+        // The helper run above also resets the firmware fan mode (no profile -> firmware default).
+        string? fan = !Platform.HpThermalProfile.IsPresent ? null
+                    : Elevation.IsElevated ? Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive)
+                    : Service.TuningHelper.IsInstalled ? "Fan mode -> Adaptive: OK (via tuning helper)" : "Fan mode: unchanged (no helper)";
+        return new List<string?>
         {
             gpu,
+            fan,
             Step($"Power mode -> {o.Overlay}", PowerControl.SetOverlay(PowerControl.ParseOverlay(o.Overlay))),
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),
             Step($"CPU boost -> {o.BoostAc}/{o.BoostDc}", PowerControl.SetBoost(true, o.BoostAc) | PowerControl.SetBoost(false, o.BoostDc)),
@@ -163,7 +190,7 @@ public static class ModeManager
             Step($"CPU freq cap -> E {o.FreqMaxEAc}/{o.FreqMaxEDc}, P {o.FreqMaxPAc}/{o.FreqMaxPDc} MHz (0 = none)",
                 PowerControl.SetCpuFreqMax(true, o.FreqMaxEAc ?? 0, false) | PowerControl.SetCpuFreqMax(false, o.FreqMaxEDc ?? 0, false) |
                 PowerControl.SetCpuFreqMax(true, o.FreqMaxPAc ?? 0, true) | PowerControl.SetCpuFreqMax(false, o.FreqMaxPDc ?? 0, true)),
-        };
+        }.OfType<string>().ToList();
     }
 
     static string Step(string what, uint status) => $"{what}: " + status switch

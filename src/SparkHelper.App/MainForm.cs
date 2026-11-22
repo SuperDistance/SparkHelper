@@ -60,6 +60,24 @@ internal sealed class MainForm : Form
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
         _ = RefreshBatteryBoostAsync();
+        ListenForSecondInstance();
+    }
+
+    internal const string ShowEvent = @"Local\SparkHelper.Show", ExitEvent = @"Local\SparkHelper.Exit";
+    readonly List<(EventWaitHandle Event, RegisteredWaitHandle Wait)> _signals = new();
+
+    /// <summary>A second launch shows this window; <c>SparkHelper.exe --exit</c> quits cleanly (closes the FrameView session).</summary>
+    void ListenForSecondInstance()
+    {
+        foreach (var (name, action) in new (string, Action)[] { (ShowEvent, ShowWindow), (ExitEvent, () => { _exiting = true; Close(); }) })
+        {
+            var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
+            var wait = ThreadPool.RegisterWaitForSingleObject(ev, (_, _) =>
+            {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke(action);
+            }, null, Timeout.Infinite, executeOnlyOnce: false);
+            _signals.Add((ev, wait));
+        }
     }
 
     // ------------------------------------------------------------------ layout (96-dpi units, scaled once)
@@ -191,6 +209,8 @@ internal sealed class MainForm : Form
     {
         if (!_exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
         _timer.Stop();
+        foreach (var (ev, wait) in _signals) { wait.Unregister(null); ev.Dispose(); }
+        _signals.Clear();
         if (IsHandleCreated) UnregisterHotKey(Handle, HotkeyId);
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _ball?.Close();

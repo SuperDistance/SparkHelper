@@ -6,7 +6,8 @@
 [G-Helper](https://github.com/seerge/g-helper): one small native app instead of heavy vendor software.
 
 Native ARM64 · no kernel driver · no background service besides an optional tiny task · no telemetry · vendor-neutral
-(only NVIDIA driver and Windows interfaces, so it works across RTX Spark laptops).
+core (NVIDIA driver and Windows interfaces, so it works across RTX Spark laptops), plus an optional firmware fan mode
+on laptops whose OEM interface it recognises (HP today).
 
 ![SparkHelper](docs/images/screenshot.png)
 
@@ -18,7 +19,7 @@ Native ARM64 · no kernel driver · no background service besides an optional ti
 | | |
 |---|---|
 | **Profiles** | **Performance**, **Efficient** (default) and **Battery Saver**, each tuning Windows power mode, CPU energy preference, CPU and GPU clock caps and cooling policy. Add your own in `config.json`. |
-| **Cooling** | Set a profile's Windows cooling policy for AC and battery in Tuning & settings. Use `spark fan trace` to capture ACPI RPM events when available. [Fan investigation](docs/FAN.md) |
+| **Fan / cooling** | Per-profile **firmware fan mode** where the laptop exposes one (HP thermal profile: Performance, Balanced, Cool, Quiet, Adaptive). Performance uses the firmware's Performance fan table, which measured ~13 % more heat removed at the same temperature. Also sets the Windows cooling policy for AC and battery. [Fan control](docs/FAN.md) |
 | **Auto-switch** | Plugged in → Efficient, battery → Battery Saver. Picking a profile remembers it for the current power source. |
 | **GPU clock cap** | The practical "undervolt" on N1X: lower clock → lower voltage point → ~25–30 % more work per watt. Applied without UAC prompts by the optional tuning helper. |
 | **Sensors** | CPU load (performance vs efficiency cores), CPU watts (P/E cores) from Windows energy rails or NVIDIA FrameView, no NVIDIA app needed, GPU/NPU power, clocks and throttle reasons, SoC temperature, whole-system draw on battery, live graphs, CSV logging. |
@@ -30,7 +31,7 @@ Native ARM64 · no kernel driver · no background service besides an optional ti
 
 ### What is *not* possible (yet)
 
-The N1X firmware manages package power and chassis cooling. The HP OmniBook X firmware provides no working ACPI fan curve setter. Run `spark tune` to check GPU tuning capabilities. Use the NVIDIA app to change the RAM/VRAM split, and SparkHelper to plan it and see the result. [Research notes](docs/RESEARCH.md) · [Fan investigation](docs/FAN.md)
+The N1X firmware manages package power and chassis cooling. There is no free-form fan curve: SparkHelper selects among the firmware's own fan tables (HP thermal profile), and the generic ACPI fan-level method has no effect on the HP OmniBook X. Run `spark tune` to check GPU tuning capabilities. Use the NVIDIA app to change the RAM/VRAM split, and SparkHelper to plan it and see the result. [Research notes](docs/RESEARCH.md) · [Fan investigation](docs/FAN.md)
 
 ## Install
 
@@ -69,7 +70,8 @@ spark cpu --freq-max 2600 --epp 20  CPU frequency cap / energy preference
 spark gpu-clock --max 1500          GPU clock cap (UAC unless the helper is installed); --reset
 spark service install|uninstall|status
 spark probe                         which hardware interfaces this machine exposes
-spark fan status                    Windows and profile cooling policy
+spark fan status                    firmware fan mode, Windows and profile cooling policy
+spark fan mode performance          current profile's firmware fan mode (performance|balanced|cool|quiet|adaptive)
 spark fan policy battery passive   set the current profile's battery cooling policy
 spark fan trace --seconds 30 --csv fan-rpm.csv
 spark perftest --modes performance,efficient

@@ -1,5 +1,6 @@
 using SparkHelper.Core;
 using SparkHelper.Core.Config;
+using SparkHelper.Core.Platform;
 using SparkHelper.Core.Power;
 using SparkHelper.Core.Service;
 using SparkHelper.Core.Tuning;
@@ -15,7 +16,10 @@ internal sealed class AdvancedForm : Form
 
     TrackBar _maxAc = null!, _maxDc = null!, _epp = null!;
     Label _maxAcLbl = null!, _maxDcLbl = null!, _eppLbl = null!, _helperLbl = null!, _coolLbl = null!, _fanProfile = null!, _batLbl = null!, _status = null!;
-    ComboBox _boost = null!, _coolAc = null!, _coolDc = null!;
+    ComboBox _boost = null!, _coolAc = null!, _coolDc = null!, _fanMode = null!;
+    Label _fanModeLbl = null!;
+    // Index order of the fan mode list.
+    static readonly FirmwareThermal[] FanModes = { FirmwareThermal.Adaptive, FirmwareThermal.Performance, FirmwareThermal.Balanced, FirmwareThermal.Cool, FirmwareThermal.Quiet };
     NumericUpDown _freq = null!, _gpuMax = null!;
     PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!;
 
@@ -29,7 +33,7 @@ internal sealed class AdvancedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(716, 510);
+        ClientSize = new Size(716, 560);
         Icon = main.Icon;
         BuildUi();
         float dpi = DeviceDpi / 96f;
@@ -121,24 +125,38 @@ internal sealed class AdvancedForm : Form
         int pw = (CW - 8) / 2;
         _coolAc = CoolingChoice("Plugged in", R, pw, ac: true);
         _coolDc = CoolingChoice("On battery", R + pw + 8, pw, ac: false);
+        _fanModeLbl = Text9("Fan mode", R, 341, 150);
+        _fanMode = Add(new ComboBox { AccessibleName = "Firmware fan mode", DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, R + 150, 338, CW - 150, 24);
+        _fanMode.Items.AddRange(FanModes.Select(m => (object)HpThermalProfile.Label(m)).ToArray());
+        _fanMode.SelectionChangeCommitted += async (_, _) =>
+        {
+            if (_fanMode.SelectedIndex < 0) return;
+            var want = FanModes[_fanMode.SelectedIndex];
+            Status($"Fan mode {want}…");
+            try { Status(await Task.Run(() => ModeManager.SaveFanMode(Cfg, want))); }
+            catch (Exception ex) { Status(ex.Message); }
+            _main.Cfg = AppConfig.Load();
+            ReloadCooling();
+        };
 
         // ---------------- System (right)
-        Add(new Caption("System"), R, 336, 200, 16);
-        _startup = Add(new PillToggle { Text = "Start with Windows" }, R, 354, pw, 28);
+        Add(new Caption("System"), R, 386, 200, 16);
+        _startup = Add(new PillToggle { Text = "Start with Windows" }, R, 404, pw, 28);
         _startup.CheckedChanged += (_, _) => { if (_loading) return; try { Startup.Set(_startup.Checked); Status($"Start with Windows {(_startup.Checked ? "on" : "off")}"); } catch (Exception ex) { Status(ex.Message); } };
-        _stall = Add(new PillToggle { Text = "Driver stall alerts" }, R + pw + 8, 354, pw, 28);
+        _stall = Add(new PillToggle { Text = "Driver stall alerts" }, R + pw + 8, 404, pw, 28);
         _stall.CheckedChanged += (_, _) => { if (_loading) return; Cfg.StallAlerts = _stall.Checked; Cfg.Save(); };
-        _osd = Add(new PillToggle { Text = "On-screen notices" }, R, 388, pw, 28);
+        _osd = Add(new PillToggle { Text = "On-screen notices" }, R, 438, pw, 28);
         _osd.CheckedChanged += (_, _) => { if (_loading) return; Cfg.ShowOsd = _osd.Checked; Cfg.Save(); };
-        _csv = Add(new PillToggle { Text = "Log sensors to CSV" }, R + pw + 8, 388, pw, 28);
+        _csv = Add(new PillToggle { Text = "Log sensors to CSV" }, R + pw + 8, 438, pw, 28);
         _csv.CheckedChanged += (_, _) => { if (!_loading) _main.ToggleCsv(_csv.Checked); };
-        var cfgBtn = Add(new FlatButton { Text = "Open config folder" }, R, 422, pw, 28);
+        var cfgBtn = Add(new FlatButton { Text = "Open config folder" }, R, 472, pw, 28);
         cfgBtn.Click += (_, _) => { try { System.Diagnostics.Process.Start("explorer.exe", AppConfig.Folder); } catch { } };
-        var nvBtn = Add(new FlatButton { Text = "Open NVIDIA app" }, R + pw + 8, 422, pw, 28);
+        var nvBtn = Add(new FlatButton { Text = "Open NVIDIA app" }, R + pw + 8, 472, pw, 28);
         nvBtn.Click += (_, _) => Core.Memory.UnifiedMemory.OpenNvidiaApp();
-        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 456, CW, 18, dim: true);
+        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 506, CW, 18, dim: true);
 
-        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 486, 716 - 2 * L, 18);
+        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 536, 716 - 2 * L, 18);
     }
 
     ComboBox CoolingChoice(string label, int x, int width, bool ac)
@@ -163,7 +181,12 @@ internal sealed class AdvancedForm : Form
         var mode = Cfg.Find(Cfg.CurrentMode);
         var ac = PowerControl.GetCooling(true);
         var dc = PowerControl.GetCooling(false);
-        _coolLbl.Text = $"Display {DisplayRefresh.CurrentHz} Hz (max {DisplayRefresh.AvailableHz().DefaultIfEmpty(60).Max()})\nFan curve managed by firmware";
+        bool fanMode = HpThermalProfile.IsPresent;
+        _coolLbl.Text = $"Display {DisplayRefresh.CurrentHz} Hz (max {DisplayRefresh.AvailableHz().DefaultIfEmpty(60).Max()})\n" +
+            (fanMode ? "Fan mode picks the firmware fan table (via tuning helper)" : "Fan curve managed by firmware");
+        _fanModeLbl.Text = fanMode ? $"Fan mode · {mode?.Name ?? "no profile"}" : "Fan mode: not exposed";
+        _fanMode.Enabled = fanMode && mode is not null;
+        _fanMode.SelectedIndex = fanMode ? Array.IndexOf(FanModes, mode?.FanMode ?? FirmwareThermal.Adaptive) : -1;
         _fanProfile.Text = mode is null ? "Select a profile to edit Windows cooling policy" : $"Windows cooling policy · {mode.Name}";
         SetChoice(_coolAc, mode?.CoolingAc, ac);
         SetChoice(_coolDc, mode?.CoolingDc, dc);

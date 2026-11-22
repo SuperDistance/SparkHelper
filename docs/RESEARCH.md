@@ -93,7 +93,10 @@ The NVIDIA app's **System → Performance** page receives a separate `cpuPower` 
   thermal profile, performance mode or power-limit setting. Relevant writable ones: **Fan Always On** (Disable/Enable),
   **Adaptive Battery Extender**, **Battery Health Manager**, Power on when Lid is opened, Keyboard Backlight Timeout.
 * `hpqBIntM` (GUID 5FB7F034-…, the interface Linux `hp-wmi` uses for thermal profiles on x86 HP laptops): class present,
-  READ query 0x4C did not return an instance/data on this ARM64 BIOS.
+  READ query 0x4C did not return an instance/data on this ARM64 BIOS. **Correction 2026-11-22:** called through
+  `hpqBIOSInt4` with Sign `SECU`, Command 1, CommandType 0x4C, Size 4 it returns rc 0 and the current profile (5 =
+  adaptive); Command 2 via `hpqBIOSInt0` writes it. The DSDT handler (`\_SB.WMID.STPS`) writes EC register 0x95 over FF-A
+  (EC mailbox 0x0E). This is the working fan lever, see [FAN.md](FAN.md).
 * `hpCpsPubGetSetCommand` (GUID 928b5a30-…, HP "CPS"): string-command interface `Get/SetCommand(SignIn, Command)`.
   Command names are not documented and no readable HP component on the machine references it. Not probed by guessing.
 * ACPI thermal zones: TZ01 (critical 105 °C) and TSOC.

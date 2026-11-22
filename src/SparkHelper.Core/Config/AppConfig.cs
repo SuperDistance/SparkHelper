@@ -28,6 +28,11 @@ public sealed class ModeProfile
     public uint? CpuFreqMaxDc { get; set; }
     /// <summary>GPU clock cap in MHz (admin, applied by the tuning helper); 0 = uncapped; null = leave alone.</summary>
     public uint? GpuMaxClockMHz { get; set; }
+    /// <summary>
+    /// Firmware fan/thermal mode where the laptop exposes one (HP thermal profile; admin, applied by the tuning helper).
+    /// null = firmware default (Adaptive).
+    /// </summary>
+    public Platform.FirmwareThermal? FanMode { get; set; }
     /// <summary>One-line description shown in the UI.</summary>
     public string? Description { get; set; }
 
@@ -40,7 +45,8 @@ public sealed class ModeProfile
     {
         new() { Name = "Performance", Description = "No caps, maximum boost",
                 Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
-                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0, GpuMaxClockMHz = 0 },
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0, GpuMaxClockMHz = 0,
+                FanMode = Platform.FirmwareThermal.Performance },
         new() { Name = DefaultModeName, Description = "Near-top speed, cooler and quieter",
                 Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.EfficientAggressive,
                 CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 25, EppDc = 40, CpuFreqMaxAc = 3000, CpuFreqMaxDc = 2600, GpuMaxClockMHz = 1500 },
@@ -115,7 +121,7 @@ public sealed class AppConfig
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 6;
+    public const int CurrentConfigVersion = 7;
 
     /// <summary>Switch profile automatically when the power source changes (applied by the tuning helper / tray app).</summary>
     public bool AutoSwitch { get; set; } = true;
@@ -245,6 +251,13 @@ public sealed class AppConfig
                 if (cfg.Find(d.Name) is { } m && (m.Description is null || (old.TryGetValue(d.Name, out var o) && m.Description == o)))
                     m.Description = d.Description;
             cfg.ConfigVersion = 6;
+            dirty = true;
+        }
+        if (cfg.ConfigVersion < 7)
+        {
+            // v7: firmware fan mode. The built-in Performance profile uses the firmware's Performance fan table.
+            if (cfg.Find("Performance") is { FanMode: null } perf) perf.FanMode = Platform.FirmwareThermal.Performance;
+            cfg.ConfigVersion = 7;
             dirty = true;
         }
         // Profiles referenced by auto-switch must exist (a custom one may have been deleted).

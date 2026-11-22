@@ -55,6 +55,7 @@ internal sealed unsafe class FrameViewCpuPower : IDisposable
 
     IntPtr* _fn;          // function table (unmanaged, process lifetime)
     IntPtr _session;
+    bool _initialized;
     ulong _lastTimestamp;
 
     public FrameViewCpuPower(bool active)
@@ -111,6 +112,7 @@ internal sealed unsafe class FrameViewCpuPower : IDisposable
             if (!_active)
             {
                 Close();
+                Deinit();   // release the SDK too, so FvSvc can stop when no other client (e.g. the NVIDIA app) uses it
                 _status = "NVIDIA FrameView idle";
                 _wake.WaitOne();
                 continue;
@@ -125,12 +127,21 @@ internal sealed unsafe class FrameViewCpuPower : IDisposable
             _wake.WaitOne(PollMs);
         }
         Close();
-        if (_fn != null) Call0(Fn.Deinit);
+        Deinit();
+    }
+
+    // NVIDIA's loader pairs init (on Initialize) with deinit (on Shutdown); the DLL itself stays loaded.
+    void Deinit()
+    {
+        if (!_initialized) return;
+        Call0(Fn.Deinit);
+        _initialized = false;
     }
 
     bool Open()
     {
         if (_fn == null && !Load()) { Broken = true; return false; }
+        if (!_initialized) { Call0(Fn.Init); _initialized = true; }
         IntPtr s;
         uint st = ((delegate* unmanaged[Cdecl]<IntPtr*, uint>)_fn[(int)Fn.CreateSession])(&s);
         if (st != FvSuccess || s == IntPtr.Zero) return Fail("create session", st);
@@ -161,7 +172,6 @@ internal sealed unsafe class FrameViewCpuPower : IDisposable
             if (fn[i] == IntPtr.Zero) { NativeMemory.Free(fn); _status = $"NVIDIA FrameView SDK function {i} missing"; return false; }
         }
         _fn = fn;
-        Call0(Fn.Init);
         return true;
     }
 

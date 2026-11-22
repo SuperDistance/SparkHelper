@@ -27,7 +27,16 @@ internal static class Program
         }
 
         using var mutex = new Mutex(true, @"Local\SparkHelper.SingleInstance", out bool first);
-        if (!first) return;   // already running in the tray
+        bool exit = args.Contains("--exit");
+        if (!first)
+        {
+            // Already running: "--exit" asks it to quit cleanly (installers/updaters), otherwise bring its window up.
+            if (!exit && args.Contains("--tray")) return;
+            using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, exit ? MainForm.ExitEvent : MainForm.ShowEvent);
+            signal.Set();
+            return;
+        }
+        if (exit) return;
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm(startHidden: args.Contains("--tray")));
     }

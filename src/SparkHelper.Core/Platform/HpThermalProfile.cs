@@ -1,0 +1,107 @@
+using System.Management;
+
+namespace SparkHelper.Core.Platform;
+
+/// <summary>Firmware thermal profile (fan curve and EC thermal policy) as HP's own software switches it.</summary>
+public enum FirmwareThermal
+{
+    Balanced = 0,
+    Performance = 1,
+    Cool = 2,
+    Quiet = 3,
+    /// <summary>HP's adaptive (Smart Sense) mode: the firmware default after boot and hibernate.</summary>
+    Adaptive = 5,
+}
+
+/// <summary>
+/// HP BIOS WMI command 0x4C ("thermal profile") through HP's <c>root\wmi:hpqBIntM</c> interface, the call HP's software
+/// (and Linux <c>hp-wmi</c>) uses. On the OmniBook X N1X (BIOS F.05) the ACPI handler writes the profile to EC register
+/// 0x95 over FF-A, and the EC uses it to pick the fan curve and thermal limits.
+/// Optional platform extension: it is used only when the interface is present, and reading or writing needs administrator
+/// rights (the tuning helper applies it). The rest of SparkHelper stays vendor-neutral.
+/// </summary>
+public static class HpThermalProfile
+{
+    const string Ns = @"root\wmi";
+    const uint Read = 1, Write = 2, ThermalProfile = 0x4C;
+    static readonly byte[] Sign = "SECU"u8.ToArray();
+    static readonly Lazy<bool> Present = new(Probe);
+
+    /// <summary>The HP BIOS WMI class exists (no admin rights needed; cached).</summary>
+    public static bool IsPresent => Present.Value;
+
+    static bool Probe()
+    {
+        try { using var c = new ManagementClass(Ns, "hpqBIntM", null); c.Get(); return true; }
+        catch (ManagementException) { return false; }
+        catch (UnauthorizedAccessException) { return true; }
+        catch (System.Runtime.InteropServices.COMException) { return false; }
+    }
+
+    public static string Label(FirmwareThermal? mode) => mode switch
+    {
+        null or FirmwareThermal.Adaptive => "Adaptive (firmware default)",
+        _ => mode.Value.ToString(),
+    };
+
+    /// <summary>Parses CLI/config words: performance, balanced, cool, quiet, adaptive (or default/auto).</summary>
+    public static FirmwareThermal? Parse(string s) => s.Trim().ToLowerInvariant() switch
+    {
+        "performance" or "perf" => FirmwareThermal.Performance,
+        "balanced" => FirmwareThermal.Balanced,
+        "cool" => FirmwareThermal.Cool,
+        "quiet" => FirmwareThermal.Quiet,
+        "adaptive" or "default" or "auto" or "smart" => FirmwareThermal.Adaptive,
+        _ => throw new ArgumentException("Choose performance, balanced, cool, quiet or adaptive."),
+    };
+
+    /// <summary>Current profile, or null when the firmware does not answer. Needs administrator rights.</summary>
+    public static FirmwareThermal? Get()
+    {
+        var (rc, data) = Call("hpqBIOSInt4", Read, [0, 0, 0, 0]);
+        return rc == 0 && data is { Length: > 0 } && Enum.IsDefined(typeof(FirmwareThermal), (int)data[0]) ? (FirmwareThermal)data[0] : null;
+    }
+
+    /// <summary>Writes <paramref name="mode"/> unless it is already active; returns a log line. Needs administrator rights.</summary>
+    public static string Apply(FirmwareThermal mode)
+    {
+        try
+        {
+            if (Get() == mode) return $"Fan mode {mode}: already active";
+            var (rc, _) = Call("hpqBIOSInt0", Write, [(byte)mode, 0, 0, 0]);
+            if (rc != 0) return $"Fan mode {mode}: HP BIOS returned {rc}";
+            return Get() == mode ? $"Fan mode -> {mode}: OK" : $"Fan mode {mode}: written, read-back differs";
+        }
+        catch (Exception e) when (e is ManagementException or UnauthorizedAccessException or InvalidOperationException
+                                    or System.Runtime.InteropServices.COMException)
+        {
+            return $"Fan mode {mode}: {e.Message.Trim()}";
+        }
+    }
+
+    static (uint Rc, byte[]? Data) Call(string method, uint command, byte[] data)
+    {
+        using var dataClass = new ManagementClass(Ns, "hpqBDataIn", null);
+        using var dataIn = dataClass.CreateInstance();
+        dataIn["Sign"] = Sign;
+        dataIn["Command"] = command;
+        dataIn["CommandType"] = ThermalProfile;
+        dataIn["Size"] = (uint)data.Length;
+        dataIn["hpqBData"] = data;
+
+        using var cls = new ManagementClass(Ns, "hpqBIntM", null);
+        using var instances = cls.GetInstances();
+        foreach (ManagementObject bios in instances)
+        {
+            using (bios)
+            {
+                using var inParams = bios.GetMethodParameters(method);
+                inParams["InData"] = dataIn;
+                using var result = bios.InvokeMethod(method, inParams, null);
+                if (result?["OutData"] is not ManagementBaseObject outData) return (uint.MaxValue, null);
+                return (Convert.ToUInt32(outData["rwReturnCode"]), outData["Data"] as byte[]);
+            }
+        }
+        return (uint.MaxValue, null);
+    }
+}

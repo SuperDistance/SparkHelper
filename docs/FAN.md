@@ -1,5 +1,39 @@
 # Fan control on Windows on Arm
 
+## Firmware fan mode (HP)
+
+Windows on Arm has no generic way to set a fan curve. Laptops run their own fan tables in the embedded controller (EC). On HP laptops, the OEM's software chooses one of those tables through the HP BIOS WMI **thermal profile** (command `0x4C`). SparkHelper uses the same call when the HP interface is present. It is an optional platform extension; on other laptops the setting is hidden and nothing is called.
+
+| Fan mode | HP code | EC register 0x95 | Used by |
+|---|---|---|---|
+| Adaptive (firmware default) | 5 | 8 | Efficient, Battery Saver, custom profiles |
+| Performance | 1 | 0 | Performance |
+| Balanced | 0 | 1 | — |
+| Cool | 2 | 2 | — |
+| Quiet | 3 | 3 | — |
+
+```powershell
+spark fan status
+spark fan mode performance
+spark fan mode adaptive
+```
+
+Writing the mode needs administrator rights, so the tuning helper applies it on every profile switch and again at logon and after resume. The firmware resets the mode to Adaptive after hibernate. **Restore Windows defaults** and **Remove helper** set Adaptive again. In the app, choose a mode per profile in **Tuning & settings → Display & fan → Fan mode**.
+
+**Measured on the HP OmniBook X N1X** (BIOS F.05, on AC, 20-thread CPU load for 120 s per run, about 1 minute cool-down between runs). The SoC reached about 98 °C in every run, so this load is thermally limited:
+
+| Run | Mode | First 30 s, ops/s | Last 60 s, ops/s | Last 60 s, CPU W |
+|---|---|---|---|---|
+| 1 | Adaptive | 53,420 | 55,102 | 38.5 |
+| 2 | Performance | 63,861 | 58,458 | 43.6 |
+| 3 | Adaptive | 56,190 | — (GPU workload started) | — |
+
+At the same temperature limit, Performance removed about 13 % more heat than Adaptive (43.6 W vs 38.5 W of CPU power), which can only come from more airflow. Throughput was about 20 % higher in the first 30 s and about 6 % higher sustained. Background activity on the machine adds noise, so repeat `spark perftest` on your own laptop.
+
+The firmware also lists HP "gaming" commands (`0x20008`: max fan, fan speed, power limits). On this ARM BIOS they are stubs that store a value nobody reads, so SparkHelper does not use them.
+
+## Windows cooling policy
+
 Set the current profile's plugged-in and battery cooling preferences in **Tuning & settings → Display & fan** or from the CLI.
 
 ```powershell
@@ -30,7 +64,7 @@ The DSDT was read from `HKLM\HARDWARE\ACPI\DSDT` (SHA-256 `66e0fc9c32649797f117e
 - **WMI and NVML.** `Win32_Fan` reports a generic Cooling Device without `VariableSpeed` or `DesiredSpeed` here. Windows leaves WMI `SetSpeed` unimplemented. `nvidia-smi` reports `N/A` for the N1X GPU fan. NVIDIA documents fan APIs for discrete devices with dedicated fans. [Win32_Fan](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-fan) · [NVML device queries](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
 - **HP BIOS.** An elevated HP BIOS WMI query confirmed the `Fan Always On` toggle is present and was Disabled on the test laptop. HP documents it as a model-specific setup option. [HP BIOS setup guide](https://support.hp.com/us-en/document/ish_3900499-3190557-16)
 
-A writable curve on this model would require an HP-supported interface or firmware change that can actuate the fan and return control to firmware.
+A free-form fan curve (RPM per temperature) would need an EC interface that HP does not expose on this model. The firmware fan mode above selects among HP's own EC fan tables, and that path does change the fan.
 
 ## Capture RPM events
 

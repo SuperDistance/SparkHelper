@@ -254,7 +254,13 @@ async Task<int> Fan()
         case "status" when a.Count == 2:
             var cfg = AppConfig.Load();
             var mode = cfg.Find(cfg.CurrentMode);
-            Console.WriteLine("Fan curve: managed by firmware");
+            if (SparkHelper.Core.Platform.HpThermalProfile.IsPresent)
+            {
+                string live = Elevation.IsElevated ? (SparkHelper.Core.Platform.HpThermalProfile.Get()?.ToString() ?? "no answer") : "run elevated to read";
+                Console.WriteLine($"Fan mode (HP firmware thermal profile): {live}");
+                if (mode is not null) Console.WriteLine($"{mode.Name} fan mode: {SparkHelper.Core.Platform.HpThermalProfile.Label(mode.FanMode)}");
+            }
+            else Console.WriteLine("Fan curve: managed by firmware (no supported fan mode interface)");
             Console.WriteLine($"Windows cooling policy: AC {PowerControl.GetCooling(true)?.ToString() ?? "unavailable"} / battery {PowerControl.GetCooling(false)?.ToString() ?? "unavailable"}");
             if (mode is not null)
                 Console.WriteLine($"{mode.Name} cooling settings: AC {mode.CoolingAc?.ToString() ?? "captured default"} / battery {mode.CoolingDc?.ToString() ?? "captured default"}");
@@ -272,11 +278,14 @@ async Task<int> Fan()
             };
             Console.WriteLine(ModeManager.SaveCoolingPolicy(ac, policy));
             return 0;
+        case "mode" when a.Count == 3:
+            Console.WriteLine(ModeManager.SaveFanMode(AppConfig.Load(), SparkHelper.Core.Platform.HpThermalProfile.Parse(a[2])));
+            return 0;
         case "trace":
             await FanTrace();
             return 0;
         default:
-            Console.Error.WriteLine("Usage: spark fan status | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
+            Console.Error.WriteLine("Usage: spark fan status | mode performance|balanced|cool|quiet|adaptive | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
             return 2;
     }
 }
