@@ -49,6 +49,18 @@ public static class ModeManager
 
         cfg.CurrentMode = mode.Name;
         cfg.Save();
+
+        // GPU clock cap needs admin: apply directly when elevated, otherwise via the installed helper task (no UAC).
+        if (mode.GpuMaxClockMHz is uint cap)
+        {
+            string what = cap == 0 ? "GPU clock -> uncapped" : $"GPU clock cap -> {cap} MHz";
+            if (Elevation.IsElevated)
+                log.Add($"{what}: {Tuning.GpuTuning.Describe(cap == 0 ? Tuning.GpuTuning.ResetClocks() : Tuning.GpuTuning.LockClocks(Tuning.GpuTuning.Capabilities().MinMHz, cap))}");
+            else if (Service.TuningHelper.TriggerApply())
+                log.Add($"{what}: OK (via tuning helper)");
+            else
+                log.Add($"{what}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)");
+        }
         return log;
     }
 
@@ -58,8 +70,12 @@ public static class ModeManager
         var o = cfg.Originals ?? throw new InvalidOperationException("No captured originals.");
         cfg.CurrentMode = "Windows";
         cfg.Save();
+        string gpu = Elevation.IsElevated ? $"GPU clocks reset: {Tuning.GpuTuning.Describe(Tuning.GpuTuning.ResetClocks())}"
+                   : Service.TuningHelper.TriggerApply() ? "GPU clocks reset: OK (via tuning helper)"
+                   : "GPU clocks: unchanged (no helper; reboot also resets them)";
         return new()
         {
+            gpu,
             Step($"Power mode -> {o.Overlay}", PowerControl.SetOverlay(PowerControl.ParseOverlay(o.Overlay))),
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),
             Step($"CPU boost -> {o.BoostAc}/{o.BoostDc}", PowerControl.SetBoost(true, o.BoostAc) | PowerControl.SetBoost(false, o.BoostDc)),

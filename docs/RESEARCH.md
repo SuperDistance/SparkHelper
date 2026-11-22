@@ -157,6 +157,27 @@ Measured (Turbo, AC, 25 s sustained, each phase from < 60 °C):
 The GPU cap trades 16 % throughput for 31 % less power and removes thermal throttling; the CPU cap trades 19 % for
 −28 °C. Sustained uncapped GPU throughput varies run to run (59–81 TFLOPS) with the firmware's thermal state.
 
+### Profile sweep and legacy-mode evaluation (AC, 20 s phases from < 60 °C)
+
+| Config | CPU Mit/s | max SoC °C | GPU TFLOPS | GPU W | TFLOPS/W |
+|---|---|---|---|---|---|
+| Legacy Balanced (untuned) | 843 | 98 | 68.1 | 52.0 | 1.31 |
+| Performance (earlier clean run) | 833–875 | 98 | 81.1 | 62.8 | 1.29 |
+| Perf + GPU 2100 / 1800 / 1500 / 1200 / 900 | – | – | 42.5* / 60.3 / 62.3 / 49.3 / 35.8 | 25.9* / 39.8 / 39.3 / 29.6 / 22.4 | 1.64* / 1.52 / 1.58 / 1.67 / 1.60 |
+| CPU cap 3000 / 2600 / 2200 | 758 / 687 / 575 | 87 / 73 / 63 | – | – | – |
+| **Efficient profile** | 701 | 74 | 46.6 | 27.4 | **1.70** |
+
+\* that phase ran with the firmware holding the GPU at ~1050 MHz (thermal history); sustained GPU throughput varies 27–83 TFLOPS
+between runs, so treat single numbers as ±20 %. Patterns that held in every run: any GPU cap ≥ 1200 MHz improves TFLOPS/W by
+20–30 % over uncapped; 1500 and 1800 deliver the same throughput (1500 picked: lower voltage); CPU caps cost throughput roughly
+linearly but cut SoC temperature fast (3000 MHz: −13 % / −11 °C, 2600: −21 % / −25 °C).
+
+Decision: Silent / Balanced / Turbo replaced by Performance / Efficient / Battery Saver (config v4 migrates Turbo→Performance,
+Balanced→Efficient, Silent→Battery Saver, custom modes kept).
+
+Gotcha: WSL could not see `%LOCALAPPDATA%\shb\…` paths from an elevated run, so the GPU load script is now piped to
+`python -` over stdin instead of passed as a `/mnt/c/...` path.
+
 ### Fan levers
 
 * ACPI **system cooling policy** (`SYSCOOLPOL`, per power scheme, no admin): Windows default Active on AC, Passive on battery.
@@ -182,6 +203,9 @@ SparkHelper is an independent implementation; no source was copied from the GPL 
 - [ ] Verify the console.log format against a real entry (open System 鈥?Advanced once).
 - [ ] Ask NVIDIA (feedback / forum) for MCP tools: GPU memory allocation get/set, perf stats incl. CPU power, fan settings.
 - [ ] Elevated one-shot HP BIOS WMI inventory (read-only) to look for thermal-profile settings.
-- [ ] Start with Windows (Task Scheduler, like G-Helper).
+- [x] Elevated tuning helper via Task Scheduler (logon + resume + on-demand), like G-Helper.
+- [ ] Start the tray app with Windows (user-level Run key or task).
+- [ ] Auto-switch profile on AC/battery change.
+- [ ] Battery-drain comparison of the profiles (needs an unplugged run: `spark powertest`).
 - [ ] Per-process GPU memory (gputaskman approach).
 - [ ] Auto-switch modes on AC/battery change.

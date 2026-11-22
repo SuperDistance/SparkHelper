@@ -48,8 +48,6 @@ public static class PerfTest
         return t;
     }
 
-    static string ToWslPath(string win) => "/mnt/" + char.ToLowerInvariant(win[0]) + win[2..].Replace('\\', '/');
-
     /// <summary>Phases to run: any of "cpu", "gpu", "cpu+gpu". Null = all available.</summary>
     public static HashSet<string>? PhaseFilter { get; set; }
 
@@ -106,10 +104,17 @@ public static class PerfTest
         var tflops = new List<double>();
         if (gpuScript != null)
         {
-            var psi = new ProcessStartInfo("wsl.exe") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-            foreach (var a in new[] { "-d", WslDistro, "-u", "root", "--", WslPython, ToWslPath(gpuScript), (seconds + 8).ToString(CultureInfo.InvariantCulture) })
+            // The script is piped over stdin ("python -") instead of passed as /mnt/c/... path: WSL does not see every
+            // Windows folder (e.g. it could not see %LOCALAPPDATA%\shb from an elevated run), and paths may contain spaces.
+            var psi = new ProcessStartInfo("wsl.exe")
+            {
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true,
+            };
+            foreach (var a in new[] { "-d", WslDistro, "-u", "root", "--cd", "/tmp", "--", WslPython, "-", (seconds + 8).ToString(CultureInfo.InvariantCulture) })
                 psi.ArgumentList.Add(a);
             py = Process.Start(psi)!;
+            await py.StandardInput.WriteAsync(await File.ReadAllTextAsync(gpuScript, ct));
+            py.StandardInput.Close();
             var ready = new TaskCompletionSource();
             py.OutputDataReceived += (_, e) =>
             {

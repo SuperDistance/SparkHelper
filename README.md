@@ -9,7 +9,8 @@ Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-
 
 | Area | Feature | How |
 |---|---|---|
-| Modes | Silent / Balanced / Turbo + custom modes (JSON) | Windows power-mode overlay + CPU max state + boost policy + ACPI cooling policy |
+| Profiles | **Performance**, **Efficient** (default), **Battery Saver** + custom profiles (JSON) | Windows power mode, CPU max state, boost, EPP, CPU frequency cap, GPU clock cap, cooling policy |
+| Auto-apply | GPU cap re-applied at logon, on resume and on every profile switch — no UAC after a one-time install | Scheduled task (highest privileges) running `C:\Program Files\SparkHelper\spark.exe apply-tuning` |
 | Fan | Active cooling policy in Turbo, Passive in Silent | ACPI `SYSCOOLPOL` power setting |
 | Tuning | GPU clock cap (UAC), CPU frequency cap and EPP per mode, capability report (`spark tune`) | NVML `SetGpuLockedClocks`, NVAPI Pstates20 (read), Windows CPPC |
 | CPU | Max processor state (AC / battery), boost policy | `powrprof.dll` power-scheme values |
@@ -25,6 +26,18 @@ Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-
 * **Fan curve** — EC-managed. Windows only sees a generic ACPI fan; NVML has no fan.
 * **Changing the RAM/VRAM split** — only via the NVIDIA app (System › Advanced › GPU Memory Allocation, applied at restart). SparkHelper shows the live split, the firmware's allowed range/step and any pending restart (read from the NVIDIA app's log), and opens the app. A direct bridge was investigated and is not possible through a supported route — see `docs/RESEARCH.md`.
 
+## Profiles
+
+| Profile | Power mode | EPP (AC/bat) | CPU cap (AC/bat) | GPU cap | Cooling | Measured (AC) |
+|---|---|---|---|---|---|---|
+| Performance | Best performance | 0 / 10 | none | none | Active | top throughput, SoC to 98 °C |
+| **Efficient** (default) | Best performance | 25 / 40 | 3000 / 2600 MHz | 1500 MHz | Active | CPU −17 % at −24 °C; GPU ~+30 % TFLOPS/W vs untuned |
+| Battery Saver | Best efficiency | 80 / 100 | 2000 / 1800 MHz | 900 MHz | Passive | GPU ~22 W under full load |
+
+The old Silent / Balanced / Turbo modes were removed: the sweep (docs/RESEARCH.md) showed untuned Balanced matched Performance's
+throughput at worse efficiency and heat, and the tuned profiles dominate the rest. "Restore Windows defaults" gives untuned behaviour.
+GPU caps need the tuning helper: `spark service install` (one UAC prompt) or Tuning › Install helper.
+
 ## Usage
 
 Tray app: run `SparkHelper.exe` (left-click the tray icon to toggle the window, right-click for modes). `--tray` starts hidden.
@@ -34,7 +47,8 @@ CLI:
 ```
 spark status                       one-shot overview
 spark monitor --csv log.csv        live sensors (1 Hz)
-spark mode turbo                   apply a mode
+spark mode efficient               apply a profile (performance | efficient | "battery saver" | custom)
+spark service install              one-time: auto-apply GPU caps at logon/resume/profile switch (UAC once)
 spark cpu --max 80 --dc 60         cap CPU max state
 spark cpu --freq-max 2600 --epp 20 CPU frequency cap (MHz, 0 = none) and energy/performance preference
 spark gpu-clock --max 1500         cap GPU clock (UAC, until reboot); --reset to undo

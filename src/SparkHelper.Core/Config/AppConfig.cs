@@ -26,14 +26,27 @@ public sealed class ModeProfile
     /// <summary>CPU frequency cap in MHz for all cores; 0 = no cap; null = restore captured.</summary>
     public uint? CpuFreqMaxAc { get; set; }
     public uint? CpuFreqMaxDc { get; set; }
+    /// <summary>GPU clock cap in MHz (admin, applied by the tuning helper); 0 = uncapped; null = leave alone.</summary>
+    public uint? GpuMaxClockMHz { get; set; }
+    /// <summary>One-line description shown in the UI.</summary>
+    public string? Description { get; set; }
 
+    public const string DefaultModeName = "Efficient";
+    /// <summary>Names of the pre-v4 built-in modes, replaced by the tuned profiles.</summary>
+    public static readonly string[] LegacyNames = { "Silent", "Balanced", "Turbo" };
+
+    /// <summary>Tuned profiles. Cap values come from the AC sweep in docs/RESEARCH.md.</summary>
     public static List<ModeProfile> Defaults() => new()
     {
-        new() { Name = "Silent", Overlay = "efficiency", CpuMaxAc = 80, CpuMaxDc = 70, BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled,
-                CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive, EppAc = 70, EppDc = 80 },
-        new() { Name = "Balanced", Overlay = "balanced", CpuMaxAc = 100, CpuMaxDc = 100 },
-        new() { Name = "Turbo", Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
-                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
+        new() { Name = "Performance", Description = "Highest sustained performance, no caps",
+                Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0, GpuMaxClockMHz = 0 },
+        new() { Name = DefaultModeName, Description = "Near-top performance at much lower power and heat (default)",
+                Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.EfficientAggressive,
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 25, EppDc = 40, CpuFreqMaxAc = 3000, CpuFreqMaxDc = 2600, GpuMaxClockMHz = 1500 },
+        new() { Name = "Battery Saver", Description = "Lowest drain: efficiency mode, low clocks, quiet",
+                Overlay = "efficiency", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled,
+                CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive, EppAc = 80, EppDc = 100, CpuFreqMaxAc = 2000, CpuFreqMaxDc = 1800, GpuMaxClockMHz = 900 },
     };
 }
 
@@ -93,14 +106,14 @@ public sealed class OriginalSettings
 
 public sealed class AppConfig
 {
-    public string CurrentMode { get; set; } = "Balanced";
+    public string CurrentMode { get; set; } = ModeProfile.DefaultModeName;
     public List<ModeProfile> Modes { get; set; } = ModeProfile.Defaults();
     public OriginalSettings? Originals { get; set; }
     public int RefreshMs { get; set; } = 1000;
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 3;
+    public const int CurrentConfigVersion = 4;
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -141,6 +154,23 @@ public sealed class AppConfig
             // Originals: these settings were never touched before v3, so the current values are Windows' own.
             cfg.Originals!.CaptureCppc();
             cfg.ConfigVersion = 3;
+            dirty = true;
+        }
+        if (cfg.ConfigVersion < 4)
+        {
+            // v4: tuned profiles replace Silent / Balanced / Turbo (the sweep showed the tuned ones dominate them).
+            // Custom modes are kept after the new built-ins.
+            var custom = cfg.Modes.Where(m => !ModeProfile.LegacyNames.Contains(m.Name, StringComparer.OrdinalIgnoreCase)
+                                              && ModeProfile.Defaults().All(d => !d.Name.Equals(m.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+            cfg.Modes = ModeProfile.Defaults().Concat(custom).ToList();
+            cfg.CurrentMode = cfg.CurrentMode.ToLowerInvariant() switch
+            {
+                "turbo" => "Performance",
+                "silent" => "Battery Saver",
+                "balanced" => ModeProfile.DefaultModeName,
+                _ => cfg.Find(cfg.CurrentMode) is null ? ModeProfile.DefaultModeName : cfg.CurrentMode,
+            };
+            cfg.ConfigVersion = 4;
             dirty = true;
         }
         if (dirty) cfg.Save();

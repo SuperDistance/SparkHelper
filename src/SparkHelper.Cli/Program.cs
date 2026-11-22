@@ -3,6 +3,7 @@ using SparkHelper.Core.Config;
 using SparkHelper.Core.Diagnostics;
 using SparkHelper.Core;
 using SparkHelper.Core.Tuning;
+using SparkHelper.Core.Service;
 using SparkHelper.Core.Memory;
 using SparkHelper.Core.NvApp;
 using SparkHelper.Core.Power;
@@ -30,6 +31,8 @@ try
         case "powertest": await RunPowerTest(); break;
         case "perftest": await RunPerfTest(); break;
         case "tune": Tune(); break;
+        case "service": Service(); break;
+        case "apply-tuning": Console.WriteLine(TuningHelper.ApplyFromConfig()); break;
         case "gpu-clock": GpuClock(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
         case "selftest": return SelfTest();
@@ -60,6 +63,9 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
   spark tune                           what can be tuned on this GPU/driver/CPU (NVML + NVAPI + CPPC)
+  spark service install|uninstall|status
+                                       tuning helper: applies the profile's GPU cap at logon/resume and on
+                                       profile switch without UAC (one-time UAC to install)
   spark gpu-clock --max MHz [--min MHz] | --reset
                                        lock GPU clock range (power/undervolt-like cap; UAC; until reboot)
   spark perftest [--modes balanced,turbo] [--seconds N] [--no-gpu] [--csv file]
@@ -151,7 +157,13 @@ async Task Mode()
     if (a.Count < 2)
     {
         Console.WriteLine($"Current: {cfg.CurrentMode}  (Windows power mode {PowerControl.GetOverlay()})");
-        foreach (var m in cfg.Modes) Console.WriteLine($"  {m.Name,-10} overlay={m.Overlay,-11} cpuMax={m.CpuMaxAc}/{m.CpuMaxDc}% boost={m.BoostAc?.ToString() ?? "default"}/{m.BoostDc?.ToString() ?? "default"} cooling={m.CoolingAc?.ToString() ?? "default"}/{m.CoolingDc?.ToString() ?? "default"}");
+        foreach (var m in cfg.Modes)
+        {
+            Console.WriteLine($"  {m.Name,-14} {m.Description}");
+            Console.WriteLine($"  {"",-14} power mode {m.Overlay}, EPP {m.EppAc?.ToString() ?? "-"}/{m.EppDc?.ToString() ?? "-"}, CPU cap {Mhz(m.CpuFreqMaxAc)}/{Mhz(m.CpuFreqMaxDc)}, GPU cap {Mhz(m.GpuMaxClockMHz)}, boost {m.BoostAc?.ToString() ?? "-"}, cooling {m.CoolingAc?.ToString() ?? "-"}/{m.CoolingDc?.ToString() ?? "-"}");
+        }
+        Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? "installed" : "not installed (GPU caps need it: spark service install)")}");
+        static string Mhz(uint? v) => v is null ? "-" : v == 0 ? "none" : $"{v} MHz";
         Console.WriteLine($"Edit modes in {AppConfig.FilePath}");
         return;
     }
@@ -248,6 +260,23 @@ static void Tune()
     Console.WriteLine($"  EPP             AC E {PowerControl.GetEpp(true)} / P {PowerControl.GetEpp(true, true)} (0 = performance)");
     Console.WriteLine($"  max state       AC {PowerControl.GetCpuMax(true)}%   boost {PowerControl.GetBoost(true)}");
     Console.WriteLine("Package power (TDP)        : firmware-owned; not adjustable from Windows on this platform.");
+}
+
+void Service()
+{
+    string sub = a.Count >= 2 ? a[1].ToLowerInvariant() : "status";
+    if (sub == "status")
+    {
+        Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? $"installed ({TuningHelper.HelperExe}, task {TuningHelper.FullTaskName})" : "not installed")}");
+        var log = Path.Combine(AppConfig.LogFolder, "tuning-helper.log");
+        if (File.Exists(log)) foreach (var l in File.ReadLines(log).TakeLast(5)) Console.WriteLine($"  {l}");
+        return;
+    }
+    if (sub is not ("install" or "uninstall")) { Console.WriteLine("usage: spark service install|uninstall|status"); return; }
+    if (!Elevation.IsElevated) { Console.WriteLine(Elevation.RunElevated(Environment.ProcessPath!, new[] { "service", sub })); return; }
+    string output = sub == "install" ? TuningHelper.Install(Environment.ProcessPath!) : TuningHelper.Uninstall();
+    if (sub == "install" && output.StartsWith("Installed")) output += Environment.NewLine + TuningHelper.ApplyFromConfig();
+    if (Opt("--result") is string file) File.WriteAllText(file, output); else Console.WriteLine(output);
 }
 
 void GpuClock()

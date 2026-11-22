@@ -15,7 +15,11 @@ public static class Elevation
     public static string RunElevated(string exe, IEnumerable<string> args)
     {
         string result = Path.Combine(Path.GetTempPath(), $"sparkhelper-{Guid.NewGuid():N}.txt");
-        var psi = new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.SystemDirectory,
+        };
         psi.Arguments = string.Join(" ", args.Concat(new[] { "--result", result }).Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
         try
         {

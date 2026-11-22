@@ -32,6 +32,8 @@ internal sealed class MainForm : Form
     TrackBar _acMax = null!, _dcMax = null!, _epp = null!;
     Label _acLbl = null!, _dcLbl = null!, _eppLbl = null!;
     NumericUpDown _cpuFreq = null!, _gpuMax = null!;
+    Label _modeDesc = null!, _helperLbl = null!;
+    readonly ToolTip _tips = new();
     ComboBox _boost = null!;
     CheckBox _lid = null!, _batteryBoost = null!, _log = null!;
     bool _loading;
@@ -85,11 +87,13 @@ internal sealed class MainForm : Form
             };
             b.FlatAppearance.BorderColor = Dim;
             b.Click += async (_, _) => await ApplyModeAsync(m);
+            if (m.Description is { } d) _tips.SetToolTip(b, d);
             _modeButtons[m.Name] = b;
             modeRow.Controls.Add(b);
         }
         modes.Controls.Add(modeRow);
-        modes.Controls.Add(Note("Mode = Windows power mode + CPU max state + boost policy. Package power (TDP) and fans are firmware-managed on RTX Spark.", w));
+        _modeDesc = Note("", w);
+        modes.Controls.Add(_modeDesc);
 
         // Sensors
         var sensors = Section(root, "Sensors", w);
@@ -160,10 +164,16 @@ internal sealed class MainForm : Form
         gpuRow.Controls.Add(new Label { Text = "GPU max clock (MHz)", AutoSize = true, ForeColor = Fg, Margin = new Padding(0, 6, 8, 0) });
         _gpuMax = new NumericUpDown { Minimum = Math.Max(208, caps.MinMHz), Maximum = Math.Max(3003, caps.MaxMHz), Increment = 100, Value = Math.Max(3003, caps.MaxMHz), Width = 80, BackColor = Bg, ForeColor = Fg, Enabled = caps.ClockLock };
         gpuRow.Controls.Add(_gpuMax);
-        gpuRow.Controls.Add(ButtonX("Cap", async (_, _) => await GpuClockAsync(new[] { "--gpu-lock", caps.MinMHz.ToString(), ((int)_gpuMax.Value).ToString() }), 60));
-        gpuRow.Controls.Add(ButtonX("Reset", async (_, _) => await GpuClockAsync(new[] { "--gpu-reset" }), 60));
+        gpuRow.Controls.Add(ButtonX("Cap", async (_, _) => await SetProfileGpuCapAsync((uint)_gpuMax.Value), 60));
+        gpuRow.Controls.Add(ButtonX("Uncap", async (_, _) => await SetProfileGpuCapAsync(0), 70));
+        var helperRow = Row(tune, w);
+        _helperLbl = new Label { AutoSize = true, ForeColor = Fg, Margin = new Padding(0, 6, 8, 0) };
+        helperRow.Controls.Add(_helperLbl);
+        helperRow.Controls.Add(ButtonX("Install helper", async (_, _) => await HelperAsync("install"), 110));
+        helperRow.Controls.Add(ButtonX("Remove", async (_, _) => await HelperAsync("uninstall"), 70));
         tune.Controls.Add(Note(
-            $"GPU: clock cap only (UAC, until reboot). Power limit {(caps.PowerLimit ? "available" : "not exposed")}, " +
+            $"GPU cap is saved in the current profile and re-applied at logon/resume and on profile switch by the tuning helper " +
+            $"(one-time UAC to install). Power limit {(caps.PowerLimit ? "available" : "not exposed")}, " +
             $"clock offset/undervolt {(caps.OffsetsUnlocked ? "available" : "locked by driver (range 0..0)")}, voltage {(caps.VoltageControl ? "available" : "not exposed")}. " +
             "Package TDP is firmware-owned. A lower cap = lower voltage = better performance per watt.", w));
 
@@ -260,7 +270,13 @@ internal sealed class MainForm : Form
     void UpdateTrayIcon()
     {
         var letter = string.IsNullOrEmpty(_cfg.CurrentMode) ? "S" : _cfg.CurrentMode[..1].ToUpperInvariant();
-        var color = _cfg.CurrentMode.ToLowerInvariant() switch { "silent" => Color.FromArgb(80, 160, 255), "turbo" => Color.FromArgb(255, 90, 60), _ => Accent };
+        var color = _cfg.CurrentMode.ToLowerInvariant() switch
+        {
+            "battery saver" => Color.FromArgb(80, 160, 255),
+            "performance" => Color.FromArgb(255, 90, 60),
+            "windows" => Dim,
+            _ => Accent,
+        };
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
@@ -326,6 +342,11 @@ internal sealed class MainForm : Form
             _lid.Checked = PowerControl.GetLid(true) == LidAction.DoNothing && PowerControl.GetLid(false) == LidAction.DoNothing;
             _cooling.Text = $"Cooling policy  AC {PowerControl.GetCooling(true)} · battery {PowerControl.GetCooling(false)}";
             _cpuFreq.Value = Math.Min(_cpuFreq.Maximum, PowerControl.GetCpuFreqMax(true) ?? 0);
+            var cur = _cfg.Find(_cfg.CurrentMode);
+            _modeDesc.Text = cur?.Description ?? (_cfg.CurrentMode == "Windows" ? "Windows defaults (restored)" : "");
+            if (cur?.GpuMaxClockMHz is uint gc && gc > 0) _gpuMax.Value = Math.Clamp(gc, _gpuMax.Minimum, _gpuMax.Maximum);
+            else _gpuMax.Value = _gpuMax.Maximum;
+            UpdateHelperLabel();
             _epp.Value = (int)Math.Min(100, PowerControl.GetEpp(true, true) ?? 30);
             _eppLbl.Text = _epp.Value.ToString();
             _log.Checked = _csv != null;
@@ -355,12 +376,28 @@ internal sealed class MainForm : Form
         Status(st == 0 ? $"CPU max ({(ac ? "AC" : "battery")}) -> {value}%" : $"CPU max change failed (0x{st:X})");
     }
 
-    async Task GpuClockAsync(string[] args)
+    /// <summary>Stores the cap in the current profile, then applies it via the helper (or one UAC prompt without it).</summary>
+    async Task SetProfileGpuCapAsync(uint cap)
     {
-        Status("Waiting for UAC approval…");
+        if (_cfg.Find(_cfg.CurrentMode) is { } m) { m.GpuMaxClockMHz = cap; _cfg.Save(); }
+        string what = cap == 0 ? "GPU uncapped" : $"GPU cap {cap} MHz";
+        if (await Task.Run(Core.Service.TuningHelper.TriggerApply)) { Status($"{what} saved to {_cfg.CurrentMode}, applied by helper"); return; }
+        Status("Waiting for UAC approval… (install the helper to skip this)");
         var exe = Environment.ProcessPath!;
+        var args = cap == 0 ? new[] { "--gpu-reset" } : new[] { "--gpu-lock", Core.Tuning.GpuTuning.Capabilities().MinMHz.ToString(), cap.ToString() };
         Status(await Task.Run(() => Core.Elevation.RunElevated(exe, args)));
     }
+
+    async Task HelperAsync(string verb)
+    {
+        string spark = Path.Combine(AppContext.BaseDirectory, "spark.exe");
+        if (!File.Exists(spark)) { Status("spark.exe not found next to SparkHelper.exe (use the published build)"); return; }
+        Status("Waiting for UAC approval…");
+        Status((await Task.Run(() => Core.Elevation.RunElevated(spark, new[] { "service", verb }))).Replace(Environment.NewLine, " | "));
+        UpdateHelperLabel();
+    }
+
+    void UpdateHelperLabel() => _helperLbl.Text = Core.Service.TuningHelper.IsInstalled ? "Tuning helper: installed" : "Tuning helper: not installed";
 
     async Task RefreshBatteryBoostAsync()
     {
