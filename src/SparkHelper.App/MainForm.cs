@@ -88,6 +88,7 @@ internal sealed class MainForm : Form
         Add(new Caption("Live"), P, 196, 200, 16);
         int tw = (W - 8) / 2;
         _cpu = Add(new StatTile { Caption = "CPU" }, P, 214, tw, 64);
+        _tips.SetToolTip(_cpu, "CPU power comes from Windows energy meters or NVIDIA app → System → Performance. Keep that page open and unminimized for NVIDIA readings.");
         _gpu = Add(new StatTile { Caption = "GPU" }, P + tw + 8, 214, tw, 64);
         _soc = Add(new StatTile { Caption = "SoC temperature" }, P, 286, tw, 64);
         _power = Add(new StatTile { Caption = "Power" }, P + tw + 8, 286, tw, 64);
@@ -122,7 +123,8 @@ internal sealed class MainForm : Form
 
     void OpenAdvanced()
     {
-        if (_advanced is { IsDisposed: false }) { _advanced.Activate(); return; }
+        Cfg = AppConfig.Load();
+        if (_advanced is { IsDisposed: false }) { _advanced.Reload(); _advanced.Activate(); return; }
         _advanced = new AdvancedForm(this);
         _advanced.Show(this);
     }
@@ -229,6 +231,9 @@ internal sealed class MainForm : Form
 
     internal async Task ApplyModeAsync(ModeProfile m)
     {
+        Cfg = AppConfig.Load();
+        if (Cfg.Find(m.Name) is not { } latest) return;
+        m = latest;
         var log = await ModeManager.ApplyAsync(Cfg, m);
         LoadControls();
         UpdateTrayIcon();
@@ -274,13 +279,21 @@ internal sealed class MainForm : Form
         {
             string before = Cfg.CurrentMode;
             if (Core.Service.TuningHelper.IsInstalled) await Task.Delay(12000);   // helper debounces 8 s, then applies
-            else if (Cfg.AutoSwitch && Cfg.Find(Cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != Cfg.CurrentMode)
-                await ModeManager.ApplyAsync(Cfg, target, remember: false);
+            else
+            {
+                Cfg = AppConfig.Load();
+                if (Cfg.AutoSwitch && Cfg.Find(Cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != Cfg.CurrentMode)
+                    await ModeManager.ApplyAsync(Cfg, target, remember: false);
+            }
             Cfg = AppConfig.Load();
             LoadControls();
             UpdateTrayIcon();
             Status($"Power source: {(ModeManager.OnAc() ? "AC" : "battery")} → {Cfg.CurrentMode}");
-            if (Cfg.CurrentMode != before) ShowOsd(Cfg.CurrentMode, ModeManager.OnAc() ? "Plugged in" : "On battery");
+            if (Cfg.CurrentMode != before)
+            {
+                ShowOsd(Cfg.CurrentMode, ModeManager.OnAc() ? "Plugged in" : "On battery");
+                _advanced?.Reload();
+            }
         });
     }
 
@@ -375,7 +388,11 @@ internal sealed class MainForm : Form
         if (!Visible) return;
         if (!_boost.Enabled && DateTime.Now - _boostChecked > TimeSpan.FromSeconds(60)) _ = RefreshBatteryBoostAsync();
 
-        _cpu.Set(F(c.UtilPct), "%", $"P {F(c.PCoreUtilPct)}% · E {F(c.ECoreUtilPct)}% · {F(c.FreqMHz)} MHz");
+        _cpu.Caption = c.Power?.Scope ?? "CPU load · watts unavailable";
+        if (c.Power is { } cpuPower)
+            _cpu.Set(F(cpuPower.Watts, "0.0"), "W", $"Load {F(c.UtilPct)}% · {cpuPower.Source}");
+        else
+            _cpu.Set(F(c.UtilPct), "%", $"P {F(c.PCoreUtilPct)}% · E {F(c.ECoreUtilPct)}% · {F(c.FreqMHz)} MHz");
         _gpu.Set(F(g?.PowerW, "0.0"), "W", g is null ? "n/a" : $"{g.ClockMHz} MHz · {g.UtilPct}% · {g.TempC}°C · P{g.PState}");
         _soc.Set(F(s.MaxThermalC, "0"), "°C", string.Join(" · ", s.ThermalZonesC.Select(z => $"{z.Key.Replace(@"\_TZ.", "")} {z.Value:0}")),
             s.MaxThermalC >= 90 ? Theme.Warn : null);
@@ -420,8 +437,11 @@ internal sealed class MainForm : Form
     {
         if (Csv is null) return;
         var c = s.Cpu; var g = s.Gpu; var n = s.Npu; var b = s.Battery;
+        string mode = Cfg.CurrentMode;
+        if (mode.IndexOfAny([',', '"', '\r', '\n']) >= 0) mode = $"\"{mode.Replace("\"", "\"\"")}\"";
         Csv.WriteLine(string.Join(",", s.Time.ToString("o"), F(c.UtilPct, "0.0"), F(c.PCoreUtilPct, "0.0"), F(c.ECoreUtilPct, "0.0"), F(c.FreqMHz),
-            F(g?.PowerW, "0.000"), g?.TempC, g?.ClockMHz, g?.UtilPct, F(n?.PowerW, "0.000"), F(b?.SystemDrawW, "0.000"), F(s.MaxThermalC, "0.0"), Cfg.CurrentMode));
+            F(g?.PowerW, "0.000"), g?.TempC, g?.ClockMHz, g?.UtilPct, F(n?.PowerW, "0.000"), F(b?.SystemDrawW, "0.000"), F(s.MaxThermalC, "0.0"), mode,
+            c.Power is { } power ? F(power.Watts, "0.000") : "", c.Power?.Scope, c.Power?.Source));
         Csv.Flush();
     }
 
@@ -432,7 +452,7 @@ internal sealed class MainForm : Form
         Directory.CreateDirectory(AppConfig.LogFolder);
         var path = Path.Combine(AppConfig.LogFolder, $"sensors-{DateTime.Now:yyyyMMdd-HHmmss}.csv");
         Csv = new StreamWriter(path);
-        Csv.WriteLine("time,cpu_util,p_util,e_util,cpu_mhz,gpu_w,gpu_c,gpu_mhz,gpu_util,npu_w,system_draw_w,thermal_max_c,mode");
+        Csv.WriteLine("time,cpu_util,p_util,e_util,cpu_mhz,gpu_w,gpu_c,gpu_mhz,gpu_util,npu_w,system_draw_w,thermal_max_c,mode,cpu_w,cpu_power_scope,cpu_power_source");
         Status($"Logging to {path}");
     }
 

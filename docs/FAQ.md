@@ -9,8 +9,10 @@ Not directly — the driver exposes no voltage domains and a 0..0 clock-offset r
 practical effect (lower voltage point, ~25–30 % better perf/W), which is what the Efficient profile does.
 
 **Can it control the fan?**
-No fan curve or RPM is exposed on tested machines. Profiles set the Windows cooling policy (Active = fan ramps before the
-CPU throttles).
+Profiles write the plugged-in and battery values for Windows System Cooling Policy in the active power plan. On platforms where Windows can manage cooling, Active prefers a cooling device and Passive prefers throttling to reduce heat. The OEM's firmware and drivers determine which actions are available. On the HP OmniBook X with BIOS F.05, the firmware manages fan RPM and the Windows policy readback only verifies the stored preference. [Fan investigation](FAN.md)
+
+**Why are CPU watts unavailable?**
+SparkHelper first looks for a Windows CPU Energy Meter rail. On the HP OmniBook X N1X, it can instead read **CPU Power** from **NVIDIA app → System → Performance** through Windows accessibility. Keep that page open in an unminimized window. SparkHelper waits for the tile to change before showing watts and clears the reading if the tile disappears, shows N/A, or stops changing. Run `spark status` to see the source or the current reason watts are unavailable. [Research notes](RESEARCH.md)
 
 **Why doesn't it change the RAM/VRAM split itself?**
 The split is stored in firmware and written only by NVIDIA's signed, elevated component behind the NVIDIA app. SparkHelper

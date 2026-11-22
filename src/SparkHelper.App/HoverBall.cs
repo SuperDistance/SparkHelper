@@ -70,6 +70,7 @@ internal sealed class HoverBall : Form
         _small = $"{t:0}°";
         _tip.SetToolTip(this,
             $"{_main.Cfg.CurrentMode}\nCPU {s.Cpu.UtilPct:0}% · {s.Cpu.FreqMHz:0} MHz\nGPU {s.Gpu?.PowerW:0.0} W · {s.Gpu?.ClockMHz} MHz\nSoC {t:0} °C" +
+            (s.Cpu.Power is { } power ? $"\n{power.Scope} {power.Watts:0.0} W · {power.Source}" : "") +
             (b?.SystemDrawW is double w ? $"\nSystem {w:0.0} W · {b.Percent:0}%" : b is null ? "" : $"\nBattery {b.Percent:0}%{(b.Charging ? " (charging)" : "")}") +
             "\n\nclick: next profile · drag: move · double-click: open");
         Render();

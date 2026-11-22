@@ -65,6 +65,7 @@ internal static class PdhApi
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)] public static extern uint PdhAddCounterW(IntPtr query, string path, IntPtr userData, out IntPtr counter);
     [DllImport("pdh.dll")] public static extern uint PdhCollectQueryData(IntPtr query);
     [DllImport("pdh.dll")] public static extern uint PdhGetFormattedCounterValue(IntPtr counter, uint format, out uint type, out PdhFmtCounterValue value);
+    [DllImport("pdh.dll")] public static extern uint PdhGetFormattedCounterArrayW(IntPtr counter, uint format, ref uint bufferSize, out uint itemCount, IntPtr items);
     [DllImport("pdh.dll")] public static extern uint PdhCloseQuery(IntPtr query);
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)] public static extern uint PdhExpandWildCardPathW(string? dataSource, string wildCardPath, [Out] char[]? pathList, ref uint pathListLength, uint flags);
 }
@@ -74,6 +75,13 @@ internal struct PdhFmtCounterValue
 {
     [FieldOffset(0)] public uint CStatus;
     [FieldOffset(8)] public double DoubleValue;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct PdhFmtCounterItem
+{
+    public IntPtr Name;
+    public PdhFmtCounterValue Value;
 }
 
 // ---------------------------------------------------------------- Power / kernel

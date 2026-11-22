@@ -79,6 +79,12 @@ Writes are performed by an elevated helper launched with `ShellExecuteEx(runas)`
 Conclusion: reading is solved (DXGI for the live split, console.log for firmware limits). **Changing** the split stays in the
 NVIDIA app until NVIDIA exposes it through a supported interface (e.g. an MCP tool). Same for NvPerfMon CPU power and NvOc fan.
 
+### CPU power telemetry follow-up
+
+The HP OmniBook X N1X with BIOS F.05 and NVIDIA driver 621.24 exposed zero PnP interfaces for the Windows Energy Meter Interface. The NVIDIA FrameView 1.9.12728 SDK accepted the published CPU power metric in a test client built against its public ARM64 SDK library. Both metric-enabling API variants returned GPU samples while CPU power and utilization produced zero samples. The NVIDIA ACPI telemetry WMI method failed even with elevation. SparkHelper displays CPU watts when a recognized Windows EMI rail supplies them, with the rail scope shown as CPU package or CPU cores. [Windows Energy Meter Interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/powermeter/energy-meter-interface) · [NVIDIA FrameView](https://www.nvidia.com/en-us/geforce/technologies/frameview/)
+
+The NVIDIA app's **System → Performance** page receives a separate `cpuPower` field from `NvPerfMon`. Windows UI Automation exposed the tile as `CPU Power 8.924 Watts` on the HP. The same page later reported N/A for both CPU and GPU statistics. SparkHelper can read the tile with its existing NVIDIA app install and labels the source in the UI and logs. It withholds the first value until the tile changes and expires readings after 12 seconds without a change. The NVIDIA app must be running with Performance open and unminimized. [Windows UI Automation](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/ui-automation-overview)
+
 ### HP firmware inventory (elevated, read-only, 2026-11-21)
 
 * `HP_BIOSSetting` (documented HP InstrumentedBIOS WMI): 128 settings. **No** UMA / graphics memory / carve-out,

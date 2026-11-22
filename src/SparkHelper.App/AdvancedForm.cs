@@ -14,8 +14,8 @@ internal sealed class AdvancedForm : Form
     bool _loading;
 
     TrackBar _maxAc = null!, _maxDc = null!, _epp = null!;
-    Label _maxAcLbl = null!, _maxDcLbl = null!, _eppLbl = null!, _helperLbl = null!, _coolLbl = null!, _batLbl = null!, _status = null!;
-    ComboBox _boost = null!;
+    Label _maxAcLbl = null!, _maxDcLbl = null!, _eppLbl = null!, _helperLbl = null!, _coolLbl = null!, _fanProfile = null!, _batLbl = null!, _status = null!;
+    ComboBox _boost = null!, _coolAc = null!, _coolDc = null!;
     NumericUpDown _freq = null!, _gpuMax = null!;
     PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!;
 
@@ -29,7 +29,7 @@ internal sealed class AdvancedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(716, 456);
+        ClientSize = new Size(716, 510);
         Icon = main.Icon;
         BuildUi();
         float dpi = DeviceDpi / 96f;
@@ -117,25 +117,67 @@ internal sealed class AdvancedForm : Form
             Status(_refresh.Checked ? "Auto refresh on — note: display mode changes can trigger RTX Spark driver stalls" : "Auto refresh off");
         };
         _coolLbl = Text9("", R, 236, CW, 32, dim: true);
+        _fanProfile = Text9("", R, 272, CW);
+        int pw = (CW - 8) / 2;
+        _coolAc = CoolingChoice("Plugged in", R, pw, ac: true);
+        _coolDc = CoolingChoice("On battery", R + pw + 8, pw, ac: false);
 
         // ---------------- System (right)
-        Add(new Caption("System"), R, 276, 200, 16);
-        int pw = (CW - 8) / 2;
-        _startup = Add(new PillToggle { Text = "Start with Windows" }, R, 294, pw, 28);
+        Add(new Caption("System"), R, 336, 200, 16);
+        _startup = Add(new PillToggle { Text = "Start with Windows" }, R, 354, pw, 28);
         _startup.CheckedChanged += (_, _) => { if (_loading) return; try { Startup.Set(_startup.Checked); Status($"Start with Windows {(_startup.Checked ? "on" : "off")}"); } catch (Exception ex) { Status(ex.Message); } };
-        _stall = Add(new PillToggle { Text = "Driver stall alerts" }, R + pw + 8, 294, pw, 28);
+        _stall = Add(new PillToggle { Text = "Driver stall alerts" }, R + pw + 8, 354, pw, 28);
         _stall.CheckedChanged += (_, _) => { if (_loading) return; Cfg.StallAlerts = _stall.Checked; Cfg.Save(); };
-        _osd = Add(new PillToggle { Text = "On-screen notices" }, R, 328, pw, 28);
+        _osd = Add(new PillToggle { Text = "On-screen notices" }, R, 388, pw, 28);
         _osd.CheckedChanged += (_, _) => { if (_loading) return; Cfg.ShowOsd = _osd.Checked; Cfg.Save(); };
-        _csv = Add(new PillToggle { Text = "Log sensors to CSV" }, R + pw + 8, 328, pw, 28);
+        _csv = Add(new PillToggle { Text = "Log sensors to CSV" }, R + pw + 8, 388, pw, 28);
         _csv.CheckedChanged += (_, _) => { if (!_loading) _main.ToggleCsv(_csv.Checked); };
-        var cfgBtn = Add(new FlatButton { Text = "Open config folder" }, R, 362, pw, 28);
+        var cfgBtn = Add(new FlatButton { Text = "Open config folder" }, R, 422, pw, 28);
         cfgBtn.Click += (_, _) => { try { System.Diagnostics.Process.Start("explorer.exe", AppConfig.Folder); } catch { } };
-        var nvBtn = Add(new FlatButton { Text = "Open NVIDIA app" }, R + pw + 8, 362, pw, 28);
+        var nvBtn = Add(new FlatButton { Text = "Open NVIDIA app" }, R + pw + 8, 422, pw, 28);
         nvBtn.Click += (_, _) => Core.Memory.UnifiedMemory.OpenNvidiaApp();
-        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 396, CW, 18, dim: true);
+        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 456, CW, 18, dim: true);
 
-        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 432, 716 - 2 * L, 18);
+        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 486, 716 - 2 * L, 18);
+    }
+
+    ComboBox CoolingChoice(string label, int x, int width, bool ac)
+    {
+        Text9(label, x, 290, width, dim: true);
+        var choice = Add(new ComboBox { AccessibleName = $"Cooling policy, {label}", DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, x, 306, width, 24);
+        choice.Items.AddRange(new object[] { "Captured default", "Active", "Passive" });
+        choice.SelectionChangeCommitted += (_, _) =>
+        {
+            var policy = choice.SelectedIndex switch { 1 => CoolingPolicy.Active, 2 => CoolingPolicy.Passive, _ => (CoolingPolicy?)null };
+            try { Status(ModeManager.SaveCoolingPolicy(ac, policy, Cfg.CurrentMode)); }
+            catch (Exception ex) { Status(ex.Message); }
+            _main.Cfg = AppConfig.Load();
+            ReloadCooling();
+        };
+        return choice;
+    }
+
+    void ReloadCooling()
+    {
+        var mode = Cfg.Find(Cfg.CurrentMode);
+        var ac = PowerControl.GetCooling(true);
+        var dc = PowerControl.GetCooling(false);
+        _coolLbl.Text = $"Display {DisplayRefresh.CurrentHz} Hz (max {DisplayRefresh.AvailableHz().DefaultIfEmpty(60).Max()})\nFan curve managed by firmware";
+        _fanProfile.Text = mode is null ? "Select a profile to edit Windows cooling policy" : $"Windows cooling policy · {mode.Name}";
+        SetChoice(_coolAc, mode?.CoolingAc, ac);
+        SetChoice(_coolDc, mode?.CoolingDc, dc);
+
+        void SetChoice(ComboBox choice, CoolingPolicy? configured, CoolingPolicy? current)
+        {
+            choice.Enabled = mode is not null && current.HasValue;
+            choice.SelectedIndex = (mode is null ? current : configured) switch
+            {
+                CoolingPolicy.Active => 1,
+                CoolingPolicy.Passive => 2,
+                _ => current.HasValue ? 0 : -1,
+            };
+        }
     }
 
     internal void Reload()
@@ -153,7 +195,7 @@ internal sealed class AdvancedForm : Form
             _helperLbl.Text = TuningHelper.IsInstalled ? "Tuning helper: installed" : "Tuning helper: not installed";
             _helperLbl.ForeColor = TuningHelper.IsInstalled ? Theme.Fg : Theme.Warn;
             _refresh.SetQuiet(Cfg.AutoRefreshRate);
-            _coolLbl.Text = $"Cooling policy: AC {PowerControl.GetCooling(true)} · battery {PowerControl.GetCooling(false)}. Display {DisplayRefresh.CurrentHz} Hz (max {DisplayRefresh.AvailableHz().DefaultIfEmpty(60).Max()}). No fan curve is exposed on RTX Spark.";
+            ReloadCooling();
             _startup.SetQuiet(Startup.IsEnabled);
             _stall.SetQuiet(Cfg.StallAlerts);
             _osd.SetQuiet(Cfg.ShowOsd);

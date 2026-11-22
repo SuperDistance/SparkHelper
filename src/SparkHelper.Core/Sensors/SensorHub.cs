@@ -2,7 +2,10 @@ using SparkHelper.Core.Native;
 
 namespace SparkHelper.Core.Sensors;
 
-public sealed record CpuReading(double? UtilPct, double? FreqMHz, double? PerfPct, double? PCoreUtilPct, double? ECoreUtilPct);
+public sealed record CpuReading(double? UtilPct, double? FreqMHz, double? PerfPct, double? PCoreUtilPct, double? ECoreUtilPct)
+{
+    public CpuPowerReading? Power { get; init; }
+}
 
 public sealed record BatteryReading(bool AcOnline, bool Charging, bool Discharging, double RateW, double RemainingWh, double MaxWh)
 {
@@ -32,12 +35,14 @@ public sealed class SensorHub : IDisposable
     const string PowerMeter = @"\Power Meter(_Total)\Power";
 
     readonly PdhQuery _pdh = new();
+    readonly NvidiaAppCpuPower _nvidiaCpuPower = new();
     readonly List<(string Path, LogicalCpu Cpu)> _cores = new();
     readonly List<(string Path, string Name, bool Tenths)> _zones = new();
 
     public SensorHub()
     {
         _pdh.Add(CpuUtil); _pdh.Add(CpuFreq); _pdh.Add(CpuPerf); _pdh.Add(PowerMeter);
+        _pdh.Add(CpuPowerMeter.Counter);
         foreach (var cpu in CpuTopology.Cpus)
         {
             string p = $@"\Processor Information({cpu.Group},{cpu.Index})\% Processor Utility";
@@ -60,7 +65,10 @@ public sealed class SensorHub : IDisposable
             pUtil = Avg(_cores.Where(c => c.Cpu.EfficiencyClass == max).Select(c => _pdh.Get(c.Path)));
             eUtil = Avg(_cores.Where(c => c.Cpu.EfficiencyClass != max).Select(c => _pdh.Get(c.Path)));
         }
-        var cpu = new CpuReading(_pdh.Get(CpuUtil), _pdh.Get(CpuFreq), _pdh.Get(CpuPerf), pUtil, eUtil);
+        var cpu = new CpuReading(_pdh.Get(CpuUtil), _pdh.Get(CpuFreq), _pdh.Get(CpuPerf), pUtil, eUtil)
+        {
+            Power = CpuPowerMeter.Read(_pdh.GetInstances(CpuPowerMeter.Counter)) ?? _nvidiaCpuPower.Reading,
+        };
 
         var zones = new Dictionary<string, double>();
         foreach (var z in _zones)
@@ -88,5 +96,12 @@ public sealed class SensorHub : IDisposable
             b.Rate / 1000.0, b.RemainingCapacity / 1000.0, b.MaxCapacity / 1000.0);
     }
 
-    public void Dispose() => _pdh.Dispose();
+    public Task WaitForCpuPowerAsync(TimeSpan timeout) => _nvidiaCpuPower.WaitAsync(timeout);
+    public string NvidiaCpuPowerStatus => _nvidiaCpuPower.Status;
+
+    public void Dispose()
+    {
+        _nvidiaCpuPower.Dispose();
+        _pdh.Dispose();
+    }
 }

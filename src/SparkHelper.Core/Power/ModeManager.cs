@@ -39,8 +39,8 @@ public static class ModeManager
         var bAc = mode.BoostAc ?? orig.BoostAc; var bDc = mode.BoostDc ?? orig.BoostDc;
         log.Add(Step($"CPU boost (AC) -> {bAc}", PowerControl.SetBoost(true, bAc)));
         log.Add(Step($"CPU boost (battery) -> {bDc}", PowerControl.SetBoost(false, bDc)));
-        var cAc = mode.CoolingAc ?? orig.CoolingAc ?? CoolingPolicy.Active;
-        var cDc = mode.CoolingDc ?? orig.CoolingDc ?? CoolingPolicy.Passive;
+        var cAc = ResolveCooling(true, mode.CoolingAc, orig);
+        var cDc = ResolveCooling(false, mode.CoolingDc, orig);
         log.Add(Step($"Cooling policy (AC) -> {cAc}", PowerControl.SetCooling(true, cAc)));
         log.Add(Step($"Cooling policy (battery) -> {cDc}", PowerControl.SetCooling(false, cDc)));
 
@@ -92,6 +92,53 @@ public static class ModeManager
         return log;
     }
 
+    internal static CoolingPolicy ResolveCooling(bool ac, CoolingPolicy? policy, OriginalSettings? originals) =>
+        policy ?? (ac ? originals?.CoolingAc ?? CoolingPolicy.Active : originals?.CoolingDc ?? CoolingPolicy.Passive);
+
+    public static string SaveCoolingPolicy(bool ac, CoolingPolicy? policy, string? expectedProfile = null)
+    {
+        // Both the tray app and CLI can change the two values in the same profile file.
+        using var mutex = new Mutex(false, @"Local\SparkHelper.CoolingPolicy");
+        try
+        {
+            if (!mutex.WaitOne(TimeSpan.FromSeconds(5)))
+                throw new TimeoutException("Another cooling policy change is in progress.");
+        }
+        catch (AbandonedMutexException) { } // This thread owns the lock after the previous process exited.
+
+        try
+        {
+            var cfg = AppConfig.Load();
+            if (expectedProfile is not null && !string.Equals(expectedProfile, cfg.CurrentMode, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The active profile changed. Select the cooling policy again.");
+            return SetProfileCooling(cfg, ac, policy);
+        }
+        finally { mutex.ReleaseMutex(); }
+    }
+
+    static string SetProfileCooling(AppConfig cfg, bool ac, CoolingPolicy? policy)
+    {
+        var mode = cfg.Find(cfg.CurrentMode) ?? throw new InvalidOperationException("Select a SparkHelper profile to edit its cooling policy.");
+        var previous = PowerControl.GetCooling(ac) ?? throw new InvalidOperationException("Windows cooling policy is unavailable for this power source.");
+        var effective = ResolveCooling(ac, policy, cfg.Originals);
+        uint status = PowerControl.SetCooling(ac, effective);
+        if (status != 0) throw new System.ComponentModel.Win32Exception((int)status);
+
+        var previousOverride = ac ? mode.CoolingAc : mode.CoolingDc;
+        if (previousOverride != policy)
+        {
+            if (ac) mode.CoolingAc = policy; else mode.CoolingDc = policy;
+            try { cfg.Save(); }
+            catch
+            {
+                if (ac) mode.CoolingAc = previousOverride; else mode.CoolingDc = previousOverride;
+                if (PowerControl.GetCooling(ac) == effective) PowerControl.SetCooling(ac, previous);
+                throw;
+            }
+        }
+        return $"{mode.Name} · {(ac ? "AC" : "battery")} cooling set to {effective}";
+    }
+
     /// <summary>Puts every Windows setting SparkHelper touches back to what it found on first run.</summary>
     public static List<string> RestoreWindowsDefaults(AppConfig cfg)
     {
@@ -108,8 +155,8 @@ public static class ModeManager
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),
             Step($"CPU boost -> {o.BoostAc}/{o.BoostDc}", PowerControl.SetBoost(true, o.BoostAc) | PowerControl.SetBoost(false, o.BoostDc)),
             Step($"Lid action -> {o.LidAc}/{o.LidDc}", PowerControl.SetLid(true, o.LidAc) | PowerControl.SetLid(false, o.LidDc)),
-            Step($"Cooling policy -> {o.CoolingAc ?? CoolingPolicy.Active}/{o.CoolingDc ?? CoolingPolicy.Passive}",
-                PowerControl.SetCooling(true, o.CoolingAc ?? CoolingPolicy.Active) | PowerControl.SetCooling(false, o.CoolingDc ?? CoolingPolicy.Passive)),
+            Step($"Cooling policy -> {ResolveCooling(true, null, o)}/{ResolveCooling(false, null, o)}",
+                PowerControl.SetCooling(true, ResolveCooling(true, null, o)) | PowerControl.SetCooling(false, ResolveCooling(false, null, o))),
             Step($"EPP -> E {o.EppEAc}/{o.EppEDc}, P {o.EppPAc}/{o.EppPDc}",
                 PowerControl.SetEpp(true, o.EppEAc ?? 30, false) | PowerControl.SetEpp(false, o.EppEDc ?? 30, false) |
                 PowerControl.SetEpp(true, o.EppPAc ?? 30, true) | PowerControl.SetEpp(false, o.EppPDc ?? 30, true)),

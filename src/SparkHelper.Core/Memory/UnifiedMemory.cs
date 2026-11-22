@@ -83,7 +83,8 @@ public static class UnifiedMemory
         return pick.Select(mib => Project(installed, mib / 1024.0, m.FirmwareReservedGB)).ToList();
     }
 
-    public static string NvidiaAppPath => @"C:\Program Files\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe";
+    public static string NvidiaAppPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        @"NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe");
 
     public static bool OpenNvidiaApp()
     {

@@ -27,10 +27,6 @@ public static class CapabilityProbe
             $"{cpus.Count} logical CPUs, {CpuTopology.PerformanceCores.Count()} P / {CpuTopology.EfficiencyCores.Count()} E" +
             $" (P mask 0x{CpuTopology.Mask(CpuTopology.PerformanceCores):X}, E mask 0x{CpuTopology.Mask(CpuTopology.EfficiencyCores):X})"));
 
-        var emi = PdhQuery.Expand(@"\Energy Meter(*)\Power");
-        r.Add(new("CPU", "Energy Meter (EMI) rails", emi.Count > 0 ? ProbeStatus.Ok : ProbeStatus.Missing,
-            emi.Count > 0 ? string.Join(", ", emi.Select(PdhQuery.InstanceOf)) : "no instances - CPU package power is not exposed to Windows"));
-
         // --- GPU / NVML
         if (!Nvml.Available) r.Add(new("GPU", "NVML", ProbeStatus.Missing, Nvml.Error ?? "unavailable"));
         else
@@ -53,8 +49,22 @@ public static class CapabilityProbe
         r.Add(new("Power", "Battery fuel gauge", bat is null ? ProbeStatus.Missing : ProbeStatus.Ok,
             bat is null ? "no battery" : $"{bat.Percent:0}% {(bat.AcOnline ? "AC" : "battery")}, rate {bat.RateW:+0.0;-0.0} W (system draw is exact only on battery)"));
         using (var q = new PdhQuery())
+        using (var nvidiaCpuPower = new NvidiaAppCpuPower())
         {
-            bool ok = q.Add(@"\Power Meter(_Total)\Power"); q.Collect(); Thread.Sleep(1100); q.Collect();
+            bool ok = q.Add(@"\Power Meter(_Total)\Power");
+            q.Add(CpuPowerMeter.Counter);
+            q.Collect(); Thread.Sleep(1100); q.Collect();
+            var rails = q.GetInstances(CpuPowerMeter.Counter);
+            var cpuPower = CpuPowerMeter.Read(rails);
+            if (cpuPower is null)
+            {
+                await nvidiaCpuPower.WaitAsync(TimeSpan.FromSeconds(2));
+                cpuPower = nvidiaCpuPower.Reading;
+            }
+            r.Add(new("CPU", "Energy Meter (EMI) rails", rails.Count > 0 ? ProbeStatus.Ok : ProbeStatus.Missing,
+                rails.Count > 0 ? string.Join(", ", rails.Select(rail => rail.Name)) : "no instances"));
+            r.Add(new("CPU", "Measured power", cpuPower is null ? ProbeStatus.Missing : ProbeStatus.Ok,
+                cpuPower is null ? $"no readable Windows CPU rail; {nvidiaCpuPower.Status}" : $"{cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})"));
             r.Add(new("Power", "ACPI Power Meter", ok ? ProbeStatus.Limited : ProbeStatus.Missing,
                 ok ? $"{q.Get(@"\Power Meter(_Total)\Power") / 1000.0:0.0} W (noisy; not correlated with load in testing)" : "absent"));
         }

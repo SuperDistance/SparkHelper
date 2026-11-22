@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SparkHelper.Core.Native;
 
 namespace SparkHelper.Core.Sensors;
@@ -40,6 +41,33 @@ public sealed class PdhQuery : IDisposable
         uint st = PdhApi.PdhGetFormattedCounterValue(c, PdhApi.FmtDouble | PdhApi.FmtNoCap100, out _, out var v);
         if (st != 0 || v.CStatus > 1) return null;   // 0 = valid, 1 = new data
         return v.DoubleValue;
+    }
+
+    /// <summary>Reads all named instances of a wildcard counter added with <see cref="Add"/>.</summary>
+    public IReadOnlyList<(string Name, double? Value)> GetInstances(string path)
+    {
+        if (!_counters.TryGetValue(path, out var counter)) return [];
+        const uint Format = PdhApi.FmtDouble | PdhApi.FmtNoCap100;
+        uint size = 0;
+        if (PdhApi.PdhGetFormattedCounterArrayW(counter, Format, ref size, out _, IntPtr.Zero) != PdhApi.MoreData || size == 0)
+            return [];
+
+        var buffer = Marshal.AllocHGlobal(checked((int)size));
+        try
+        {
+            // PDH can ask for a larger buffer when a device appears between the two calls. Sample it on the next tick.
+            if (PdhApi.PdhGetFormattedCounterArrayW(counter, Format, ref size, out uint count, buffer) != 0) return [];
+            int stride = Marshal.SizeOf<PdhFmtCounterItem>();
+            var values = new List<(string, double?)>();
+            for (int i = 0; i < count; i++)
+            {
+                var item = Marshal.PtrToStructure<PdhFmtCounterItem>(IntPtr.Add(buffer, i * stride));
+                if (Marshal.PtrToStringUni(item.Name) is { } name)
+                    values.Add((name, item.Value.CStatus <= 1 ? item.Value.DoubleValue : null));
+            }
+            return values;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     /// <summary>Expand a wildcard path like <c>\Energy Meter(*)\Power</c> into concrete instance paths.</summary>

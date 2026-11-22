@@ -1,6 +1,7 @@
 using System.Globalization;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Diagnostics;
+using SparkHelper.Core.Fan;
 using SparkHelper.Core;
 using SparkHelper.Core.Tuning;
 using SparkHelper.Core.Service;
@@ -19,7 +20,7 @@ try
 {
     switch (cmd)
     {
-        case "status": Status(); break;
+        case "status": await Status(); break;
         case "monitor": await Monitor(); break;
         case "mode": await Mode(); break;
         case "cpu": Cpu(); break;
@@ -27,6 +28,7 @@ try
         case "battery-boost": await BatteryBoost(); break;
         case "memory": MemoryCmd(); break;
         case "probe": await Probe(); break;
+        case "fan": return await Fan();
         case "stress": await Stress(); break;
         case "powertest": await RunPowerTest(); break;
         case "perftest": await RunPerfTest(); break;
@@ -65,6 +67,11 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark memory plan --preset llm-70b | --llm 70 --bits 4 --ctx 32 | --gpu-gb 40 [--os-gb 16]
                                        recommend a GPU/RAM split for a workload
   spark probe                          which hardware interfaces this machine exposes
+  spark fan [status]                   active Windows cooling policy and fan curve availability
+  spark fan policy ac|battery active|passive|default
+                                       set cooling policy for the current SparkHelper profile
+  spark fan trace [--seconds N | --etl file] [--csv file]
+                                       capture ACPI fan RPM events (elevated) or read an existing trace
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
   spark tune                           what can be tuned on this GPU/driver/CPU (NVML + NVAPI + CPPC)
@@ -86,13 +93,15 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
 
 static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt) : "-";
 
-static void Status()
+static async Task Status()
 {
     using var hub = new SensorHub();
-    Thread.Sleep(1000);
+    await Task.WhenAll(Task.Delay(1000), hub.WaitForCpuPowerAsync(TimeSpan.FromSeconds(3)));
     var s = hub.Sample();
     var c = s.Cpu;
     Console.WriteLine($"CPU      util {F(c.UtilPct, "0")}%  (P {F(c.PCoreUtilPct, "0")}% / E {F(c.ECoreUtilPct, "0")}%)  freq {F(c.FreqMHz, "0")} MHz  perf {F(c.PerfPct, "0")}%");
+    Console.WriteLine(c.Power is { } cpuPower ? $"CPU W    {cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})"
+        : $"CPU W    unavailable (no readable Windows CPU rail; {hub.NvidiaCpuPowerStatus})");
     foreach (var g in s.Gpus)
         Console.WriteLine($"{(g.IsNpu ? "NPU" : "GPU"),-8} {F(g.PowerW, "0.00")} W  {g.TempC?.ToString() ?? "-"} C  {g.ClockMHz?.ToString() ?? "-"}/{g.MaxClockMHz?.ToString() ?? "-"} MHz  util {g.UtilPct?.ToString() ?? "-"}%  P{g.PState?.ToString() ?? "-"}  limits: {g.ReasonsText}");
     if (s.Battery is { } b)
@@ -101,7 +110,7 @@ static void Status()
         Console.WriteLine($"Health   {bh.HealthPct:0}% ({bh.FullChargeWh:0.0} of {bh.DesignWh:0.0} Wh design), {bh.Cycles} cycles, {bh.Chemistry}");
     Console.WriteLine($"Display  {DisplayRefresh.CurrentHz} Hz (available {string.Join("/", DisplayRefresh.AvailableHz())})");
     if (s.ThermalZonesC.Count > 0) Console.WriteLine($"Thermal  max {F(s.MaxThermalC)} C  [{string.Join(", ", s.ThermalZonesC.Select(z => $"{z.Key}={z.Value:0}"))}]");
-    Console.WriteLine($"Cooling  policy AC {PowerControl.GetCooling(true)} / battery {PowerControl.GetCooling(false)}  (Active = fan before throttling)");
+    Console.WriteLine($"Cooling  Windows policy AC {PowerControl.GetCooling(true)} / battery {PowerControl.GetCooling(false)}");
     Console.WriteLine($"Power    mode {PowerControl.GetOverlay()}{(PowerControl.EnergySaverOn ? " (Energy Saver ON)" : "")}  CPU max AC {PowerControl.GetCpuMax(true)}% / DC {PowerControl.GetCpuMax(false)}%  boost {PowerControl.GetBoost(true)}/{PowerControl.GetBoost(false)}  lid {PowerControl.GetLid(true)}/{PowerControl.GetLid(false)}");
     PrintMemory(UnifiedMemory.Read(), false);
 }
@@ -146,19 +155,21 @@ async Task Monitor()
     if (csv != null)
     {
         w = new StreamWriter(csv, append: false);
-        w.WriteLine("time,cpu_util,p_util,e_util,cpu_mhz,gpu_w,gpu_c,gpu_mhz,gpu_util,npu_w,gpu_reasons,battery_rate_w,system_draw_w,thermal_max_c,power_meter_w");
+        w.WriteLine("time,cpu_util,p_util,e_util,cpu_mhz,gpu_w,gpu_c,gpu_mhz,gpu_util,npu_w,gpu_reasons,battery_rate_w,system_draw_w,thermal_max_c,power_meter_w,cpu_w,cpu_power_scope,cpu_power_source");
     }
     var end = duration > 0 ? DateTime.Now.AddSeconds(duration) : DateTime.MaxValue;
-    Console.WriteLine("time      cpu%  P%   E%   MHz   gpuW   gpuC  gpuMHz gpu%  npuW  sysW   thermC");
+    Console.WriteLine("time      cpu%  P%   E%   MHz   gpuW   gpuC  gpuMHz gpu%  npuW  sysW   thermC  cpuW  source");
     await Task.Delay(interval);
     while (DateTime.Now < end)
     {
         var s = hub.Sample();
         var g = s.Gpu; var n = s.Npu;
-        Console.WriteLine($"{s.Time:HH:mm:ss}  {F(s.Cpu.UtilPct, "0"),4} {F(s.Cpu.PCoreUtilPct, "0"),4} {F(s.Cpu.ECoreUtilPct, "0"),4} {F(s.Cpu.FreqMHz, "0"),5}  {F(g?.PowerW, "0.00"),5}  {g?.TempC,4}  {g?.ClockMHz,5}  {g?.UtilPct,4}  {F(n?.PowerW, "0.00"),4}  {F(s.Battery?.SystemDrawW),5}  {F(s.MaxThermalC),5}");
+        var cpuPower = s.Cpu.Power;
+        Console.WriteLine($"{s.Time:HH:mm:ss}  {F(s.Cpu.UtilPct, "0"),4} {F(s.Cpu.PCoreUtilPct, "0"),4} {F(s.Cpu.ECoreUtilPct, "0"),4} {F(s.Cpu.FreqMHz, "0"),5}  {F(g?.PowerW, "0.00"),5}  {g?.TempC,4}  {g?.ClockMHz,5}  {g?.UtilPct,4}  {F(n?.PowerW, "0.00"),4}  {F(s.Battery?.SystemDrawW),5}  {F(s.MaxThermalC),5}  {F(cpuPower?.Watts),4}  {cpuPower?.Source}");
         w?.WriteLine(string.Join(",", s.Time.ToString("o"), F(s.Cpu.UtilPct), F(s.Cpu.PCoreUtilPct), F(s.Cpu.ECoreUtilPct), F(s.Cpu.FreqMHz, "0"),
             F(g?.PowerW, "0.000"), g?.TempC, g?.ClockMHz, g?.UtilPct, F(n?.PowerW, "0.000"), g?.ReasonsText.Replace(',', '|'),
-            F(s.Battery?.RateW, "0.000"), F(s.Battery?.SystemDrawW, "0.000"), F(s.MaxThermalC), F(s.PowerMeterW, "0.000")));
+            F(s.Battery?.RateW, "0.000"), F(s.Battery?.SystemDrawW, "0.000"), F(s.MaxThermalC), F(s.PowerMeterW, "0.000"),
+            cpuPower is null ? "" : F(cpuPower.Watts, "0.000"), cpuPower?.Scope, cpuPower?.Source));
         w?.Flush();
         await Task.Delay(interval);
     }
@@ -231,6 +242,85 @@ static async Task Probe()
         foreach (var r in g) Console.WriteLine($"  {Mark(r.Status)} {r.Item}: {r.Detail}");
     }
     static string Mark(ProbeStatus s) => s switch { ProbeStatus.Ok => "OK  ", ProbeStatus.Limited => "LIM ", ProbeStatus.NeedsAdmin => "ADM ", _ => "--  " };
+}
+
+async Task<int> Fan()
+{
+    switch (a.ElementAtOrDefault(1)?.ToLowerInvariant())
+    {
+        case null:
+        case "status" when a.Count == 2:
+            var cfg = AppConfig.Load();
+            var mode = cfg.Find(cfg.CurrentMode);
+            Console.WriteLine("Fan curve: managed by firmware");
+            Console.WriteLine($"Windows cooling policy: AC {PowerControl.GetCooling(true)?.ToString() ?? "unavailable"} / battery {PowerControl.GetCooling(false)?.ToString() ?? "unavailable"}");
+            if (mode is not null)
+                Console.WriteLine($"{mode.Name} cooling settings: AC {mode.CoolingAc?.ToString() ?? "captured default"} / battery {mode.CoolingDc?.ToString() ?? "captured default"}");
+            Console.WriteLine("The platform firmware and drivers determine how Windows cooling policy affects the fan.");
+            Console.WriteLine("Use 'spark fan trace' to look for Windows ACPI fan RPM events.");
+            return 0;
+        case "policy" when a.Count == 4:
+            bool ac = a[2].ToLowerInvariant() switch { "ac" => true, "battery" => false, _ => throw new ArgumentException("Choose AC or battery.") };
+            CoolingPolicy? policy = a[3].ToLowerInvariant() switch
+            {
+                "active" => CoolingPolicy.Active,
+                "passive" => CoolingPolicy.Passive,
+                "default" => null,
+                _ => throw new ArgumentException("Choose active, passive or default."),
+            };
+            Console.WriteLine(ModeManager.SaveCoolingPolicy(ac, policy));
+            return 0;
+        case "trace":
+            await FanTrace();
+            return 0;
+        default:
+            Console.Error.WriteLine("Usage: spark fan status | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
+            return 2;
+    }
+}
+
+async Task FanTrace()
+{
+    var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    for (int i = 2; i < a.Count; i += 2)
+    {
+        string key = a[i].ToLowerInvariant();
+        if (key is not ("--seconds" or "--etl" or "--csv") || i + 1 == a.Count ||
+            string.IsNullOrWhiteSpace(a[i + 1]) || a[i + 1].StartsWith("--") || !options.TryAdd(key, a[i + 1]))
+            throw new ArgumentException("Usage: spark fan trace [--seconds N | --etl file] [--csv file]");
+    }
+
+    var source = options.GetValueOrDefault("--etl");
+    var seconds = 30;
+    if (options.TryGetValue("--seconds", out var value) && (source is not null || !int.TryParse(value, out seconds) || seconds is < 1 or > 120))
+        throw new ArgumentException("Choose a capture duration from 1 to 120 seconds or an existing ETL file.");
+    var csv = options.GetValueOrDefault("--csv");
+    if (csv is not null && File.Exists(csv)) throw new IOException($"CSV already exists: {csv}");
+
+    IReadOnlyList<AcpiFanReading> readings;
+    if (source is not null) readings = AcpiFanTrace.Read(source);
+    else
+    {
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
+        Console.CancelKeyPress += cancel;
+        try
+        {
+            Console.WriteLine($"Capturing Windows ACPI fan events for {seconds} seconds (Ctrl+C to finish early)…");
+            readings = await AcpiFanTrace.CaptureAsync(TimeSpan.FromSeconds(seconds), stop.Token);
+        }
+        finally { Console.CancelKeyPress -= cancel; }
+    }
+
+    if (readings.Count == 0) Console.WriteLine("Windows reported no ACPI fan RPM samples in this trace.");
+    foreach (var reading in readings) Console.WriteLine($"{reading.Time.ToLocalTime():HH:mm:ss.fff}  {reading.Fan}  {reading.Rpm} RPM");
+
+    if (csv is null) return;
+    using var writer = new StreamWriter(File.Open(csv, FileMode.CreateNew));
+    writer.WriteLine("time,fan,rpm");
+    foreach (var reading in readings)
+        writer.WriteLine($"{reading.Time:O},\"{reading.Fan.Replace("\"", "\"\"")}\",{reading.Rpm}");
+    Console.WriteLine($"Saved {readings.Count} samples to {csv}.");
 }
 
 async Task Stress()

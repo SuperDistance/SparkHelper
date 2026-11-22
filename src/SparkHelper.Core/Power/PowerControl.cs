@@ -136,8 +136,32 @@ public static class PowerControl
     public static uint? GetEpp(bool ac, bool pCores = false) => Read(SubProcessor, pCores ? PerfEpp1 : PerfEpp, ac);
     public static uint SetEpp(bool ac, uint value, bool pCores) => Write(SubProcessor, pCores ? PerfEpp1 : PerfEpp, ac, Math.Min(value, 100u));
 
-    public static CoolingPolicy? GetCooling(bool ac) => Read(SubProcessor, SysCoolPol, ac) is uint v ? (CoolingPolicy)v : null;
-    public static uint SetCooling(bool ac, CoolingPolicy policy) => Write(SubProcessor, SysCoolPol, ac, (uint)policy);
+    public static CoolingPolicy? GetCooling(bool ac) => Read(SubProcessor, SysCoolPol, ac) switch
+    {
+        (uint)CoolingPolicy.Active => CoolingPolicy.Active,
+        (uint)CoolingPolicy.Passive => CoolingPolicy.Passive,
+        _ => null,
+    };
+
+    public static uint SetCooling(bool ac, CoolingPolicy policy)
+    {
+        var scheme = ActiveScheme();
+        var subgroup = SubProcessor;
+        var setting = SysCoolPol;
+        uint ReadIndex(out uint value) => ac ? Win32.PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, out value)
+                                            : Win32.PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, out value);
+        uint WriteIndex(uint value) => ac ? Win32.PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, value)
+                                          : Win32.PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, value);
+
+        uint status = ReadIndex(out uint original);
+        if (status != 0 || original == (uint)policy) return status;
+        status = WriteIndex((uint)policy);
+        if (status != 0) return status;
+        const uint ErrorRetry = 1237;
+        status = ActiveScheme() == scheme ? Win32.PowerSetActiveScheme(IntPtr.Zero, ref scheme) : ErrorRetry;
+        if (status != 0) WriteIndex(original);
+        return status;
+    }
 
     public static LidAction? GetLid(bool ac) => Read(SubButtons, LidActionSetting, ac) is uint v ? (LidAction)v : null;
     public static uint SetLid(bool ac, LidAction action) => Write(SubButtons, LidActionSetting, ac, (uint)action);

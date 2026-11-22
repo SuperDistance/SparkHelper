@@ -5,11 +5,10 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SparkHelper.Tests" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
   </ItemGroup>
   <ItemGroup>
     <!-- Only used by the capability probe (WMI). -->
     <PackageReference Include="System.Management" Version="10.0.0" />
-    <!-- Event log queries: live-kernel-dump diagnostics and standby/resume detection. -->
-    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
   </ItemGroup>
 </Project>

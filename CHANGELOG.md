@@ -5,6 +5,10 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 ## [Unreleased]
 
 ### Added
+- CPU watts in the CPU tile, CLI and sensor CSV when a Windows EMI rail reports CPU package or core power. The CPU tile shows when watts are unavailable.
+- CPU power on RTX Spark can also come from the NVIDIA app's open Performance page. The reading expires when the source stops updating, and CSV identifies the source.
+- Per-profile Windows cooling policy for plugged-in and battery operation in Tuning & settings and `spark fan policy`.
+- `spark fan trace` captures or imports Windows ACPI fan RPM events and can export them to CSV.
 - **New UI without scrolling**: compact main window (profile cards, auto-switch, live tiles + graphs, memory, quick
   toggles) and a two-column *Tuning & settings* window; custom-drawn cards, tiles, toggles and buttons.
 - **Hover ball**: floating per-pixel-alpha live-stats bubble (click = next profile, drag/snap, double-click = open).
