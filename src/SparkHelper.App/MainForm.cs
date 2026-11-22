@@ -29,8 +29,9 @@ internal sealed class MainForm : Form
 
     readonly Dictionary<string, Button> _modeButtons = new();
     Label _cpu = null!, _gpu = null!, _npu = null!, _bat = null!, _therm = null!, _mem = null!, _memDetail = null!, _status = null!, _cooling = null!;
-    TrackBar _acMax = null!, _dcMax = null!;
-    Label _acLbl = null!, _dcLbl = null!;
+    TrackBar _acMax = null!, _dcMax = null!, _epp = null!;
+    Label _acLbl = null!, _dcLbl = null!, _eppLbl = null!;
+    NumericUpDown _cpuFreq = null!, _gpuMax = null!;
     ComboBox _boost = null!;
     CheckBox _lid = null!, _batteryBoost = null!, _log = null!;
     bool _loading;
@@ -98,6 +99,7 @@ internal sealed class MainForm : Form
         var cpu = Section(root, "CPU limits", w);
         (_acMax, _acLbl) = Slider(cpu, "Max processor state (plugged in)", w);
         (_dcMax, _dcLbl) = Slider(cpu, "Max processor state (battery)", w);
+        _acMax.Minimum = 30; _dcMax.Minimum = 30;
         _acMax.ValueChanged += (_, _) => { _acLbl.Text = $"{_acMax.Value}%"; };
         _dcMax.ValueChanged += (_, _) => { _dcLbl.Text = $"{_dcMax.Value}%"; };
         _acMax.MouseUp += (_, _) => ApplyCpuMax(true, _acMax.Value);
@@ -138,11 +140,32 @@ internal sealed class MainForm : Form
         _cooling = Value(fan, w);
         fan.Controls.Add(Note("Turbo sets the cooling policy to Active (fan ramps before the CPU is slowed) on AC and battery; Silent sets Passive. " +
                               "The curve itself is in the EC firmware.", w));
-        var fanRow = Row(fan, w);
-        fanRow.Controls.Add(new Label { Text = "BIOS Fan Always On", AutoSize = true, ForeColor = Fg, Margin = new Padding(0, 6, 8, 0) });
-        fanRow.Controls.Add(ButtonX("Enable", async (_, _) => await SetFanAlwaysOnAsync(true), 80));
-        fanRow.Controls.Add(ButtonX("Disable", async (_, _) => await SetFanAlwaysOnAsync(false), 80));
-        fan.Controls.Add(Note("Writes HP's documented BIOS setting (UAC prompt). Keeps the fan spinning at idle so the SoC starts loads cooler.", w));
+
+        // Tuning (vendor-neutral: Windows CPPC + NVML)
+        var tune = Section(root, "Tuning", w);
+        var caps = Core.Tuning.GpuTuning.Capabilities();
+        var cpuRow = Row(tune, w);
+        cpuRow.Controls.Add(new Label { Text = "CPU frequency cap (AC, MHz, 0 = none)", AutoSize = true, ForeColor = Fg, Margin = new Padding(0, 6, 8, 0) });
+        _cpuFreq = new NumericUpDown { Minimum = 0, Maximum = 6000, Increment = 100, Width = 80, BackColor = Bg, ForeColor = Fg };
+        cpuRow.Controls.Add(_cpuFreq);
+        cpuRow.Controls.Add(ButtonX("Apply", (_, _) =>
+            Status(PowerControl.SetCpuFreqMax(true, (uint)_cpuFreq.Value) == 0 ? $"CPU frequency cap (AC) -> {(_cpuFreq.Value == 0 ? "none" : $"{_cpuFreq.Value} MHz")}" : "CPU frequency cap failed"), 70));
+        (_epp, _eppLbl) = Slider(tune, "Energy/performance preference (AC) — 0 = performance, 100 = efficiency", w);
+        _epp.Minimum = 0; _epp.Maximum = 100;
+        _epp.ValueChanged += (_, _) => _eppLbl.Text = _epp.Value.ToString();
+        void ApplyEpp() { if (!_loading) Status(PowerControl.SetEpp(true, (uint)_epp.Value, false) == 0 && PowerControl.SetEpp(true, (uint)_epp.Value, true) == 0 ? $"EPP (AC) -> {_epp.Value}" : "EPP change failed"); }
+        _epp.MouseUp += (_, _) => ApplyEpp(); _epp.KeyUp += (_, _) => ApplyEpp();
+
+        var gpuRow = Row(tune, w);
+        gpuRow.Controls.Add(new Label { Text = "GPU max clock (MHz)", AutoSize = true, ForeColor = Fg, Margin = new Padding(0, 6, 8, 0) });
+        _gpuMax = new NumericUpDown { Minimum = Math.Max(208, caps.MinMHz), Maximum = Math.Max(3003, caps.MaxMHz), Increment = 100, Value = Math.Max(3003, caps.MaxMHz), Width = 80, BackColor = Bg, ForeColor = Fg, Enabled = caps.ClockLock };
+        gpuRow.Controls.Add(_gpuMax);
+        gpuRow.Controls.Add(ButtonX("Cap", async (_, _) => await GpuClockAsync(new[] { "--gpu-lock", caps.MinMHz.ToString(), ((int)_gpuMax.Value).ToString() }), 60));
+        gpuRow.Controls.Add(ButtonX("Reset", async (_, _) => await GpuClockAsync(new[] { "--gpu-reset" }), 60));
+        tune.Controls.Add(Note(
+            $"GPU: clock cap only (UAC, until reboot). Power limit {(caps.PowerLimit ? "available" : "not exposed")}, " +
+            $"clock offset/undervolt {(caps.OffsetsUnlocked ? "available" : "locked by driver (range 0..0)")}, voltage {(caps.VoltageControl ? "available" : "not exposed")}. " +
+            "Package TDP is firmware-owned. A lower cap = lower voltage = better performance per watt.", w));
 
         // System
         var sys = Section(root, "System", w);
@@ -206,7 +229,7 @@ internal sealed class MainForm : Form
         head.Controls.Add(new Label { Text = title, AutoSize = true, ForeColor = Fg, Margin = new Padding(0, 4, 8, 0) });
         var val = new Label { AutoSize = true, ForeColor = Accent, Margin = new Padding(0, 4, 0, 0) };
         head.Controls.Add(val);
-        var tb = new TrackBar { Minimum = 30, Maximum = 100, TickFrequency = 10, SmallChange = 5, LargeChange = 10, Width = w - 24, BackColor = Card };
+        var tb = new TrackBar { Minimum = 0, Maximum = 100, TickFrequency = 10, SmallChange = 5, LargeChange = 10, Width = w - 24, BackColor = Card };
         parent.Controls.Add(tb);
         return (tb, val);
     }
@@ -302,6 +325,9 @@ internal sealed class MainForm : Form
             _boost.SelectedItem = (PowerControl.GetBoost(true) ?? BoostMode.Aggressive).ToString();
             _lid.Checked = PowerControl.GetLid(true) == LidAction.DoNothing && PowerControl.GetLid(false) == LidAction.DoNothing;
             _cooling.Text = $"Cooling policy  AC {PowerControl.GetCooling(true)} · battery {PowerControl.GetCooling(false)}";
+            _cpuFreq.Value = Math.Min(_cpuFreq.Maximum, PowerControl.GetCpuFreqMax(true) ?? 0);
+            _epp.Value = (int)Math.Min(100, PowerControl.GetEpp(true, true) ?? 30);
+            _eppLbl.Text = _epp.Value.ToString();
             _log.Checked = _csv != null;
             foreach (var (name, b) in _modeButtons)
             {
@@ -329,12 +355,11 @@ internal sealed class MainForm : Form
         Status(st == 0 ? $"CPU max ({(ac ? "AC" : "battery")}) -> {value}%" : $"CPU max change failed (0x{st:X})");
     }
 
-    async Task SetFanAlwaysOnAsync(bool on)
+    async Task GpuClockAsync(string[] args)
     {
         Status("Waiting for UAC approval…");
         var exe = Environment.ProcessPath!;
-        string r = await Task.Run(() => Core.Firmware.HpBios.RunElevated(exe, new[] { "--bios-fan", on ? "on" : "off" }));
-        Status(r);
+        Status(await Task.Run(() => Core.Elevation.RunElevated(exe, args)));
     }
 
     async Task RefreshBatteryBoostAsync()

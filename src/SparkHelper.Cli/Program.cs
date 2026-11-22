@@ -1,7 +1,8 @@
 using System.Globalization;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Diagnostics;
-using SparkHelper.Core.Firmware;
+using SparkHelper.Core;
+using SparkHelper.Core.Tuning;
 using SparkHelper.Core.Memory;
 using SparkHelper.Core.NvApp;
 using SparkHelper.Core.Power;
@@ -28,7 +29,8 @@ try
         case "stress": await Stress(); break;
         case "powertest": await RunPowerTest(); break;
         case "perftest": await RunPerfTest(); break;
-        case "fan-always-on": FanAlwaysOn(); break;
+        case "tune": Tune(); break;
+        case "gpu-clock": GpuClock(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
         case "selftest": return SelfTest();
         case "help": case "-h": case "--help": Help(); break;
@@ -48,7 +50,8 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark status                         one-shot sensors, power settings and memory split
   spark monitor [--interval ms] [--csv file] [--duration s]
   spark mode [silent|balanced|turbo|<custom>]   show or apply a mode
-  spark cpu [--max N] [--dc N] [--boost <mode>]  CPU max state % (AC / battery) and boost
+  spark cpu [--max N] [--dc N] [--boost <mode>] [--freq-max MHz] [--freq-max-dc MHz] [--epp 0-100] [--epp-dc 0-100]
+            CPU max state %, boost, frequency cap (0 = none), energy/performance preference (0 = perf)
             boost modes: Disabled Enabled Aggressive EfficientEnabled EfficientAggressive
   spark lid [nothing|sleep|hibernate|shutdown] [--ac-only]
   spark battery-boost [on|off]         NVIDIA Battery Boost (via the NVIDIA app MCP server)
@@ -56,7 +59,9 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark probe                          which hardware interfaces this machine exposes
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
-  spark fan-always-on [on|off]         HP BIOS "Fan Always On" (UAC prompt; HP's documented BIOS WMI)
+  spark tune                           what can be tuned on this GPU/driver/CPU (NVML + NVAPI + CPPC)
+  spark gpu-clock --max MHz [--min MHz] | --reset
+                                       lock GPU clock range (power/undervolt-like cap; UAC; until reboot)
   spark perftest [--modes balanced,turbo] [--seconds N] [--no-gpu] [--csv file]
                                        throughput per mode: CPU-only, GPU-only (WSL PyTorch), both
   spark restore                        restore the Windows settings captured on first run
@@ -163,7 +168,13 @@ void Cpu()
         var bm = Enum.Parse<BoostMode>(bs, true);
         Console.WriteLine($"Boost -> {bm}: {Code(PowerControl.SetBoost(true, bm) | PowerControl.SetBoost(false, bm))}");
     }
+    if (Opt("--freq-max") is string fa) Console.WriteLine($"CPU freq cap AC -> {fa} MHz: {Code(PowerControl.SetCpuFreqMax(true, uint.Parse(fa)))}");
+    if (Opt("--freq-max-dc") is string fd) Console.WriteLine($"CPU freq cap battery -> {fd} MHz: {Code(PowerControl.SetCpuFreqMax(false, uint.Parse(fd)))}");
+    if (Opt("--epp") is string ea) Console.WriteLine($"EPP AC -> {ea}: {Code(PowerControl.SetEpp(true, uint.Parse(ea), false) | PowerControl.SetEpp(true, uint.Parse(ea), true))}");
+    if (Opt("--epp-dc") is string ed) Console.WriteLine($"EPP battery -> {ed}: {Code(PowerControl.SetEpp(false, uint.Parse(ed), false) | PowerControl.SetEpp(false, uint.Parse(ed), true))}");
     Console.WriteLine($"CPU max AC {PowerControl.GetCpuMax(true)}% (P-class {PowerControl.GetCpuMaxPCores(true)}%) / DC {PowerControl.GetCpuMax(false)}%  boost {PowerControl.GetBoost(true)}/{PowerControl.GetBoost(false)}");
+    Console.WriteLine($"Freq cap AC E {PowerControl.GetCpuFreqMax(true)} / P {PowerControl.GetCpuFreqMax(true, true)} MHz, battery E {PowerControl.GetCpuFreqMax(false)} / P {PowerControl.GetCpuFreqMax(false, true)} MHz (0 = none)");
+    Console.WriteLine($"EPP AC E {PowerControl.GetEpp(true)} / P {PowerControl.GetEpp(true, true)}, battery E {PowerControl.GetEpp(false)} / P {PowerControl.GetEpp(false, true)} (0 = performance, 100 = efficiency)");
 }
 
 void Lid()
@@ -220,24 +231,41 @@ async Task RunPowerTest()
     Console.WriteLine("\n'+vs idle' is the system power attributable to that CPU load (fuel-gauge based, +/- a few W).");
 }
 
-void FanAlwaysOn()
+static void Tune()
 {
-    string? want = a.Count >= 2 && !a[1].StartsWith("--") ? (a[1].Equals("on", StringComparison.OrdinalIgnoreCase) ? "Enable" : "Disable") : null;
-    if (!HpBios.IsElevated)
+    var caps = GpuTuning.Capabilities();
+    string Y(bool b) => b ? "yes" : "no (driver: NotSupported / locked)";
+    Console.WriteLine("GPU (NVML + NVAPI)");
+    Console.WriteLine($"  power limit (TGP)          : {Y(caps.PowerLimit)}");
+    Console.WriteLine($"  clock offset / curve UV    : {(caps.OffsetsUnlocked ? "yes" : "no (offset range 0..0 by driver policy)")}");
+    Console.WriteLine($"  voltage control            : {(caps.VoltageControl ? "yes" : "no (no voltage domains exposed)")}");
+    Console.WriteLine($"  clock lock (cap)           : {(caps.ClockLock ? $"yes, {caps.MinMHz}-{caps.MaxMHz} MHz (admin)" : "no")}");
+    if (caps.Pstates is { } ps)
+        foreach (var c in ps.Clocks.Where(c => c.Domain == 0))
+            Console.WriteLine($"    P{c.PState} graphics {c.MinMHz}-{c.MaxMHz} MHz editable={c.Editable} offset range {c.DeltaMinKHz / 1000}..{c.DeltaMaxKHz / 1000} MHz");
+    Console.WriteLine("CPU (Windows CPPC, vendor-neutral)");
+    Console.WriteLine($"  frequency cap   AC E {PowerControl.GetCpuFreqMax(true)} / P {PowerControl.GetCpuFreqMax(true, true)} MHz (0 = none)");
+    Console.WriteLine($"  EPP             AC E {PowerControl.GetEpp(true)} / P {PowerControl.GetEpp(true, true)} (0 = performance)");
+    Console.WriteLine($"  max state       AC {PowerControl.GetCpuMax(true)}%   boost {PowerControl.GetBoost(true)}");
+    Console.WriteLine("Package power (TDP)        : firmware-owned; not adjustable from Windows on this platform.");
+}
+
+void GpuClock()
+{
+    bool reset = Flag("--reset");
+    uint? max = uint.TryParse(Opt("--max"), out var mx) ? mx : null;
+    uint min = uint.TryParse(Opt("--min"), out var mn) ? mn : 0;
+    if (!reset && max is null) { Console.WriteLine("usage: spark gpu-clock --max MHz [--min MHz] | --reset"); return; }
+    if (!Elevation.IsElevated)
     {
-        var args = new List<string> { "fan-always-on" };
-        if (want != null) args.Add(want == "Enable" ? "on" : "off");
-        Console.WriteLine(HpBios.RunElevated(Environment.ProcessPath!, args));
+        var args = new List<string> { "gpu-clock" };
+        if (reset) args.Add("--reset"); else { args.AddRange(new[] { "--max", max!.ToString()!, "--min", min.ToString() }); }
+        Console.WriteLine(Elevation.RunElevated(Environment.ProcessPath!, args));
         return;
     }
-    string output;
-    try
-    {
-        if (want != null) output = $"Set Fan Always On -> {want}: {HpBios.Describe(HpBios.Set(HpBios.FanAlwaysOn, want))}\n";
-        else output = "";
-        output += $"Fan Always On: {HpBios.Get(HpBios.FanAlwaysOn) ?? "unknown"}";
-    }
-    catch (Exception e) { output = $"error: {e.Message}"; }
+    string output = reset
+        ? $"GPU clocks reset: {GpuTuning.Describe(GpuTuning.ResetClocks())}"
+        : $"GPU clocks locked to {min}-{max} MHz: {GpuTuning.Describe(GpuTuning.LockClocks(min, max!.Value))} (until reboot or --reset)";
     if (Opt("--result") is string file) File.WriteAllText(file, output); else Console.WriteLine(output);
 }
 
@@ -247,6 +275,7 @@ async Task RunPerfTest()
     var modes = (Opt("--modes") ?? "balanced,turbo").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 40;
     if (double.TryParse(Opt("--cool-to"), NumberStyles.Float, CultureInfo.InvariantCulture, out var cool)) PerfTest.CoolToC = cool;
+    if (Opt("--phases") is string ph) PerfTest.PhaseFilter = ph.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet();
     var bat = SensorHub.ReadBattery();
     Console.WriteLine($"Power: {(bat?.AcOnline == false ? "BATTERY" : "AC")}{(PowerControl.EnergySaverOn ? ", Energy Saver ON (power mode is pinned to Efficiency)" : "")}");
     var res = await PerfTest.RunAsync(cfg, modes, secs, !Flag("--no-gpu"), Console.WriteLine);

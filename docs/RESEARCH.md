@@ -126,11 +126,42 @@ Energy Saver off, each phase starts below 60 °C, 30 s sustained, FP16 8192² ma
   Combined load halves CPU throughput: CPU and GPU share one SoC budget.
 * Energy Saver / Efficiency cost ~3–4× GPU throughput (18.7 vs 59 TFLOPS sustained).
 
+### Tuning: power limit, undervolt, TDP (driver 621.24, 2026-11-21)
+
+Vendor-neutral interfaces only (NVML, NVAPI, Windows CPPC) so SparkHelper works on any RTX Spark laptop.
+
+| Interface | Call | Result on N1X |
+|---|---|---|
+| NVML | `GetPowerManagementLimitConstraints`, `…DefaultLimit`, `…Mode` | NOT_SUPPORTED |
+| NVML | `GetGpcClkMinMaxVfOffset`, `GetMemClkMinMaxVfOffset`, `GetGpcClkVfOffset` | NOT_SUPPORTED |
+| NVML | application clocks, auto-boost, supported clock lists | NOT_SUPPORTED |
+| NVML | `GetMinMaxClockOfPState` | P0 208–3003 MHz, P8 208–2125 MHz |
+| NVML | `SetGpuLockedClocks` / `nvidia-smi -lgc` (admin) | **works**; `-rgc` resets |
+| NVAPI (`nvapia64.dll`, ARM64) | `GPU_GetPstates20` v3 | P0 graphics `editable=1` but **offset range 0..0 kHz**; P4/P8 not editable; **0 voltage domains** |
+| Windows CPPC | `PROCFREQMAX`/`PROCFREQMAX1` (MHz), `PERFEPP`/`PERFEPP1` (%), autonomous mode on | **work, no admin** |
+
+* NVML is not outdated (it ships with the driver, 621.24 / CUDA 13.5). Offsets, voltage and power limits are
+  **locked by driver policy** for this SoC; the firmware owns the shared CPU+GPU budget. `spark tune` re-checks this every
+  run, so if a future driver opens a non-zero offset range the capability is detected.
+* `nvapi64.dll` is the x64 build (BadImageFormat from ARM64); use `nvapia64.dll`.
+* Available levers: GPU clock cap (lower clock → lower voltage point → better perf/W, the practical "undervolt"),
+  CPU frequency cap and EPP per core class. All only lower power; nothing can raise the firmware package limit.
+
+Measured (Turbo, AC, 25 s sustained, each phase from < 60 °C):
+
+| | CPU Mit/s | GPU TFLOPS FP16 | GPU W | TFLOPS/W | max SoC °C |
+|---|---|---|---|---|---|
+| uncapped | 629 | 81.1 | 62.8 | 1.29 | 98 (CPU) / 98 (GPU, SwThermal) |
+| CPU 2600 MHz, GPU 1500 MHz | 511 (−19 %) | 68.5 (−16 %) | 43.1 (−31 %) | **1.59 (+23 %)** | 70 (CPU) / 87 (GPU, no SwThermal) |
+
+The GPU cap trades 16 % throughput for 31 % less power and removes thermal throttling; the CPU cap trades 19 % for
+−28 °C. Sustained uncapped GPU throughput varies run to run (59–81 TFLOPS) with the firmware's thermal state.
+
 ### Fan levers
 
 * ACPI **system cooling policy** (`SYSCOOLPOL`, per power scheme, no admin): Windows default Active on AC, Passive on battery.
   Turbo now sets Active on both (fan ramps before CPU throttling on battery too); Silent sets Passive.
-* HP BIOS **Fan Always On** (documented `SetBIOSSetting`, admin): keeps the fan running at idle so loads start cooler.
+* (OEM-specific, not shipped) HP BIOS **Fan Always On** via `SetBIOSSetting`. Removed to keep SparkHelper vendor-neutral.
 * No fan curve / RPM interface exists on this model.
 
 ## 4. Case studies

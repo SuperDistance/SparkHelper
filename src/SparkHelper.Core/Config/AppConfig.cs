@@ -20,14 +20,20 @@ public sealed class ModeProfile
     /// <summary>ACPI cooling policy (Active = fan before throttling); null = restore captured value.</summary>
     public CoolingPolicy? CoolingAc { get; set; }
     public CoolingPolicy? CoolingDc { get; set; }
+    /// <summary>Energy/performance preference for all cores, 0 (performance) .. 100 (efficiency); null = restore captured.</summary>
+    public uint? EppAc { get; set; }
+    public uint? EppDc { get; set; }
+    /// <summary>CPU frequency cap in MHz for all cores; 0 = no cap; null = restore captured.</summary>
+    public uint? CpuFreqMaxAc { get; set; }
+    public uint? CpuFreqMaxDc { get; set; }
 
     public static List<ModeProfile> Defaults() => new()
     {
         new() { Name = "Silent", Overlay = "efficiency", CpuMaxAc = 80, CpuMaxDc = 70, BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled,
-                CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive },
+                CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive, EppAc = 70, EppDc = 80 },
         new() { Name = "Balanced", Overlay = "balanced", CpuMaxAc = 100, CpuMaxDc = 100 },
         new() { Name = "Turbo", Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
-                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active },
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
     };
 }
 
@@ -44,9 +50,33 @@ public sealed class OriginalSettings
     /// <summary>Windows defaults: Active on AC, Passive on battery.</summary>
     public CoolingPolicy? CoolingAc { get; set; }
     public CoolingPolicy? CoolingDc { get; set; }
+    /// <summary>EPP and frequency cap per efficiency class (E = class 0, P = class 1).</summary>
+    public uint? EppEAc { get; set; }
+    public uint? EppEDc { get; set; }
+    public uint? EppPAc { get; set; }
+    public uint? EppPDc { get; set; }
+    public uint? FreqMaxEAc { get; set; }
+    public uint? FreqMaxEDc { get; set; }
+    public uint? FreqMaxPAc { get; set; }
+    public uint? FreqMaxPDc { get; set; }
     public DateTime CapturedAt { get; set; }
 
-    public static OriginalSettings Capture() => new()
+    public void CaptureCppc()
+    {
+        EppEAc ??= PowerControl.GetEpp(true); EppEDc ??= PowerControl.GetEpp(false);
+        EppPAc ??= PowerControl.GetEpp(true, true); EppPDc ??= PowerControl.GetEpp(false, true);
+        FreqMaxEAc ??= PowerControl.GetCpuFreqMax(true); FreqMaxEDc ??= PowerControl.GetCpuFreqMax(false);
+        FreqMaxPAc ??= PowerControl.GetCpuFreqMax(true, true); FreqMaxPDc ??= PowerControl.GetCpuFreqMax(false, true);
+    }
+
+    public static OriginalSettings Capture()
+    {
+        var o = CaptureBase();
+        o.CaptureCppc();
+        return o;
+    }
+
+    static OriginalSettings CaptureBase() => new()
     {
         Overlay = PowerControl.GetOverlay().ToString().ToLowerInvariant(),
         CpuMaxAc = PowerControl.GetCpuMax(true) ?? 100,
@@ -70,7 +100,7 @@ public sealed class AppConfig
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 2;
+    public const int CurrentConfigVersion = 3;
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -100,6 +130,17 @@ public sealed class AppConfig
             cfg.Originals.CoolingAc ??= CoolingPolicy.Active;
             cfg.Originals.CoolingDc ??= CoolingPolicy.Passive;
             cfg.ConfigVersion = 2;
+            dirty = true;
+        }
+        if (cfg.ConfigVersion < 3)
+        {
+            // v3: EPP + CPU frequency cap per mode. Built-in modes get the new defaults if not customised.
+            foreach (var d in ModeProfile.Defaults())
+                if (cfg.Find(d.Name) is { } m && m.EppAc is null && m.EppDc is null && m.CpuFreqMaxAc is null && m.CpuFreqMaxDc is null)
+                { m.EppAc = d.EppAc; m.EppDc = d.EppDc; m.CpuFreqMaxAc = d.CpuFreqMaxAc; m.CpuFreqMaxDc = d.CpuFreqMaxDc; }
+            // Originals: these settings were never touched before v3, so the current values are Windows' own.
+            cfg.Originals!.CaptureCppc();
+            cfg.ConfigVersion = 3;
             dirty = true;
         }
         if (dirty) cfg.Save();

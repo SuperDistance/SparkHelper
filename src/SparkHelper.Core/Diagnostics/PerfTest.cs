@@ -50,6 +50,9 @@ public static class PerfTest
 
     static string ToWslPath(string win) => "/mnt/" + char.ToLowerInvariant(win[0]) + win[2..].Replace('\\', '/');
 
+    /// <summary>Phases to run: any of "cpu", "gpu", "cpu+gpu". Null = all available.</summary>
+    public static HashSet<string>? PhaseFilter { get; set; }
+
     public static async Task<List<PerfResult>> RunAsync(AppConfig cfg, IEnumerable<string> modes, int seconds,
         bool gpu, Action<string>? progress = null, CancellationToken ct = default)
     {
@@ -62,13 +65,19 @@ public static class PerfTest
         {
             foreach (var name in modes)
             {
-                var mode = cfg.Find(name) ?? throw new ArgumentException($"No mode named '{name}'.");
-                foreach (var line in await ModeManager.ApplyAsync(cfg, mode))
-                    if (!line.EndsWith("OK")) progress?.Invoke($"  {line}");
-                await Task.Delay(5000, ct);
+                // "current" measures the system as it is right now (e.g. after manual caps) without applying a mode.
+                bool keep = name.Equals("current", StringComparison.OrdinalIgnoreCase);
+                var mode = keep ? new ModeProfile { Name = "current" } : cfg.Find(name) ?? throw new ArgumentException($"No mode named '{name}'.");
+                if (!keep)
+                {
+                    foreach (var line in await ModeManager.ApplyAsync(cfg, mode))
+                        if (!line.EndsWith("OK")) progress?.Invoke($"  {line}");
+                    await Task.Delay(5000, ct);
+                }
 
                 var phases = new List<(string Name, bool Cpu, bool Gpu)> { ("cpu", true, false) };
                 if (script != null) { phases.Add(("gpu", false, true)); phases.Add(("cpu+gpu", true, true)); }
+                if (PhaseFilter is { Count: > 0 } pf) phases = phases.Where(p => pf.Contains(p.Name)).ToList();
                 foreach (var ph in phases)
                 {
                     // Every phase starts from the same temperature, otherwise later phases run on a heat-soaked SoC
@@ -81,9 +90,11 @@ public static class PerfTest
         }
         finally
         {
-            var prev = cfg.Find(previous);
-            if (prev != null) await ModeManager.ApplyAsync(cfg, prev);
-            progress?.Invoke($"Restored mode: {previous}");
+            if (modes.Any(m => !m.Equals("current", StringComparison.OrdinalIgnoreCase)) && cfg.Find(previous) is { } prev)
+            {
+                await ModeManager.ApplyAsync(cfg, prev);
+                progress?.Invoke($"Restored mode: {previous}");
+            }
         }
         return results;
     }

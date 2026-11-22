@@ -31,6 +31,11 @@ public static class PowerControl
     static readonly Guid ProcThrottleMax1 = new("bc5038f7-23e0-4960-96da-33abaf5935ed");  // efficiency class 1 (P cores)
     static readonly Guid PerfBoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
     static readonly Guid SysCoolPol = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
+    // CPPC controls; "...1" variants apply to efficiency class 1 (the P cores on hybrid CPUs).
+    static readonly Guid ProcFreqMax = new("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
+    static readonly Guid ProcFreqMax1 = new("75b0ae3f-bce0-45a7-8c89-c9611c25e101");
+    static readonly Guid PerfEpp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
+    static readonly Guid PerfEpp1 = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
     static readonly Guid SubButtons = new("4f971e89-eebd-4455-a8de-9e59040e7347");
     static readonly Guid LidActionSetting = new("5ca83367-6e45-459f-a27b-476b1d01c936");
 
@@ -117,6 +122,19 @@ public static class PowerControl
 
     public static BoostMode? GetBoost(bool ac) => Read(SubProcessor, PerfBoostMode, ac) is uint v ? (BoostMode)v : null;
     public static uint SetBoost(bool ac, BoostMode mode) => Write(SubProcessor, PerfBoostMode, ac, (uint)mode);
+
+    // ---- CPU frequency cap (MHz, 0 = no cap): a vendor-neutral CPU power limit on CPPC systems.
+    public static uint? GetCpuFreqMax(bool ac, bool pCores = false) => Read(SubProcessor, pCores ? ProcFreqMax1 : ProcFreqMax, ac);
+    public static uint SetCpuFreqMax(bool ac, uint mhz, bool? pCoresOnly = null)
+    {
+        uint a = pCoresOnly == true ? 0 : Write(SubProcessor, ProcFreqMax, ac, mhz);
+        uint b = pCoresOnly == false ? 0 : Write(SubProcessor, ProcFreqMax1, ac, mhz);
+        return a != 0 ? a : b;
+    }
+
+    // ---- Energy/performance preference (0 = performance ... 100 = efficiency). Honoured by firmware in autonomous CPPC.
+    public static uint? GetEpp(bool ac, bool pCores = false) => Read(SubProcessor, pCores ? PerfEpp1 : PerfEpp, ac);
+    public static uint SetEpp(bool ac, uint value, bool pCores) => Write(SubProcessor, pCores ? PerfEpp1 : PerfEpp, ac, Math.Min(value, 100u));
 
     public static CoolingPolicy? GetCooling(bool ac) => Read(SubProcessor, SysCoolPol, ac) is uint v ? (CoolingPolicy)v : null;
     public static uint SetCooling(bool ac, CoolingPolicy policy) => Write(SubProcessor, SysCoolPol, ac, (uint)policy);

@@ -5,14 +5,19 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        // Elevated helper mode: "SparkHelper.exe --bios-fan on|off --result <file>" (launched via UAC by the UI).
-        int bf = Array.IndexOf(args, "--bios-fan");
-        if (bf >= 0)
+        // Elevated helper mode (launched through UAC by the UI):
+        //   SparkHelper.exe --gpu-lock <min> <max> --result <file>   |   SparkHelper.exe --gpu-reset --result <file>
+        int gl = Array.IndexOf(args, "--gpu-lock"), gr = Array.IndexOf(args, "--gpu-reset");
+        if (gl >= 0 || gr >= 0)
         {
-            string value = bf + 1 < args.Length && args[bf + 1] == "on" ? "Enable" : "Disable";
             int ri = Array.IndexOf(args, "--result");
             string output;
-            try { output = $"Fan Always On -> {value}: {Core.Firmware.HpBios.Describe(Core.Firmware.HpBios.Set(Core.Firmware.HpBios.FanAlwaysOn, value))}"; }
+            try
+            {
+                output = gr >= 0
+                    ? $"GPU clocks reset: {Core.Tuning.GpuTuning.Describe(Core.Tuning.GpuTuning.ResetClocks())}"
+                    : $"GPU clock cap {args[gl + 1]}-{args[gl + 2]} MHz: {Core.Tuning.GpuTuning.Describe(Core.Tuning.GpuTuning.LockClocks(uint.Parse(args[gl + 1]), uint.Parse(args[gl + 2])))} (until reboot)";
+            }
             catch (Exception e) { output = $"error: {e.Message}"; }
             if (ri >= 0 && ri + 1 < args.Length) File.WriteAllText(args[ri + 1], output);
             return;

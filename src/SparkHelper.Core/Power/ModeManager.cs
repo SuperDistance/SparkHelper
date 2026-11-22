@@ -23,6 +23,19 @@ public static class ModeManager
         log.Add(Step($"Cooling policy (AC) -> {cAc}", PowerControl.SetCooling(true, cAc)));
         log.Add(Step($"Cooling policy (battery) -> {cDc}", PowerControl.SetCooling(false, cDc)));
 
+        // CPPC: EPP and frequency cap. A mode value applies to both core classes; null restores each class's original.
+        foreach (bool ac in new[] { true, false })
+        {
+            string where = ac ? "AC" : "battery";
+            uint? epp = ac ? mode.EppAc : mode.EppDc;
+            uint eppE = epp ?? (ac ? orig.EppEAc : orig.EppEDc) ?? 30, eppP = epp ?? (ac ? orig.EppPAc : orig.EppPDc) ?? 30;
+            log.Add(Step($"EPP ({where}) -> E {eppE} / P {eppP}", PowerControl.SetEpp(ac, eppE, false) | PowerControl.SetEpp(ac, eppP, true)));
+            uint? f = ac ? mode.CpuFreqMaxAc : mode.CpuFreqMaxDc;
+            uint fE = f ?? (ac ? orig.FreqMaxEAc : orig.FreqMaxEDc) ?? 0, fP = f ?? (ac ? orig.FreqMaxPAc : orig.FreqMaxPDc) ?? 0;
+            log.Add(Step($"CPU freq cap ({where}) -> {(fE == 0 && fP == 0 ? "none" : $"E {fE} / P {fP} MHz")}",
+                PowerControl.SetCpuFreqMax(ac, fE, false) | PowerControl.SetCpuFreqMax(ac, fP, true)));
+        }
+
         if (mode.BatteryBoost is bool bb)
         {
             try
@@ -53,6 +66,12 @@ public static class ModeManager
             Step($"Lid action -> {o.LidAc}/{o.LidDc}", PowerControl.SetLid(true, o.LidAc) | PowerControl.SetLid(false, o.LidDc)),
             Step($"Cooling policy -> {o.CoolingAc ?? CoolingPolicy.Active}/{o.CoolingDc ?? CoolingPolicy.Passive}",
                 PowerControl.SetCooling(true, o.CoolingAc ?? CoolingPolicy.Active) | PowerControl.SetCooling(false, o.CoolingDc ?? CoolingPolicy.Passive)),
+            Step($"EPP -> E {o.EppEAc}/{o.EppEDc}, P {o.EppPAc}/{o.EppPDc}",
+                PowerControl.SetEpp(true, o.EppEAc ?? 30, false) | PowerControl.SetEpp(false, o.EppEDc ?? 30, false) |
+                PowerControl.SetEpp(true, o.EppPAc ?? 30, true) | PowerControl.SetEpp(false, o.EppPDc ?? 30, true)),
+            Step($"CPU freq cap -> E {o.FreqMaxEAc}/{o.FreqMaxEDc}, P {o.FreqMaxPAc}/{o.FreqMaxPDc} MHz (0 = none)",
+                PowerControl.SetCpuFreqMax(true, o.FreqMaxEAc ?? 0, false) | PowerControl.SetCpuFreqMax(false, o.FreqMaxEDc ?? 0, false) |
+                PowerControl.SetCpuFreqMax(true, o.FreqMaxPAc ?? 0, true) | PowerControl.SetCpuFreqMax(false, o.FreqMaxPDc ?? 0, true)),
         };
     }
 

@@ -10,7 +10,8 @@ Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-
 | Area | Feature | How |
 |---|---|---|
 | Modes | Silent / Balanced / Turbo + custom modes (JSON) | Windows power-mode overlay + CPU max state + boost policy + ACPI cooling policy |
-| Fan | Active cooling in Turbo, HP BIOS "Fan Always On" | `SYSCOOLPOL` power setting; HP InstrumentedBIOS `SetBIOSSetting` (UAC) |
+| Fan | Active cooling policy in Turbo, Passive in Silent | ACPI `SYSCOOLPOL` power setting |
+| Tuning | GPU clock cap (UAC), CPU frequency cap and EPP per mode, capability report (`spark tune`) | NVML `SetGpuLockedClocks`, NVAPI Pstates20 (read), Windows CPPC |
 | CPU | Max processor state (AC / battery), boost policy | `powrprof.dll` power-scheme values |
 | Sensors | CPU util (P vs E cores), clock, GPU/NPU power, clocks, P-state, clock-limit reasons, SoC thermal zones, system draw | PDH counters, NVML, CPU-set API, battery fuel gauge |
 | Memory | Unified-memory split: GPU dedicated carve-out, what the GPU may borrow, CPU-only RAM, DXGI budgets, what-if table | DXGI + NVML + NVIDIA's published split rule |
@@ -20,7 +21,7 @@ Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-
 
 ### Not (yet) possible on this platform — honestly reported in the UI
 
-* **Package power limit / TDP** — owned by firmware (45–80 W class on N1X laptops). NVML reports `NotSupported` for every power-limit query.
+* **Package power limit / TDP override, GPU undervolt/overclock** — the N1X driver reports power limits and VF offsets as `NotSupported` (NVML) and an offset range of 0..0 with no voltage domains (NVAPI); the firmware owns the shared package budget. SparkHelper offers the levers that do work (GPU clock cap, CPU frequency cap, EPP) and re-checks on every run in case a later driver unlocks more.
 * **Fan curve** — EC-managed. Windows only sees a generic ACPI fan; NVML has no fan.
 * **Changing the RAM/VRAM split** — only via the NVIDIA app (System › Advanced › GPU Memory Allocation, applied at restart). SparkHelper shows the live split, the firmware's allowed range/step and any pending restart (read from the NVIDIA app's log), and opens the app. A direct bridge was investigated and is not possible through a supported route — see `docs/RESEARCH.md`.
 
@@ -35,6 +36,9 @@ spark status                       one-shot overview
 spark monitor --csv log.csv        live sensors (1 Hz)
 spark mode turbo                   apply a mode
 spark cpu --max 80 --dc 60         cap CPU max state
+spark cpu --freq-max 2600 --epp 20 CPU frequency cap (MHz, 0 = none) and energy/performance preference
+spark gpu-clock --max 1500         cap GPU clock (UAC, until reboot); --reset to undo
+spark tune                         what this driver/CPU allows (power limit, offsets, voltage, caps)
 spark lid nothing                  keep running when the lid closes
 spark battery-boost on
 spark memory                       unified-memory split + what-if table

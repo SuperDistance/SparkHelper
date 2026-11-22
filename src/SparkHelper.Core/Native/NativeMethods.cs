@@ -30,6 +30,12 @@ internal static class NvmlApi
     [DllImport(Dll)] public static extern int nvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong reasons);
     [DllImport(Dll)] public static extern int nvmlDeviceGetFieldValues(IntPtr device, int count, [In, Out] NvmlFieldValue[] values);
     [DllImport(Dll)] public static extern int nvmlDeviceGetFanSpeed(IntPtr device, out uint percent);
+    [DllImport(Dll)] public static extern int nvmlDeviceGetMinMaxClockOfPState(IntPtr device, int clockType, int pstate, out uint minMHz, out uint maxMHz);
+    // Admin only. The one GPU tuning control the N1X driver accepts (power limit / VF offsets are NotSupported).
+    [DllImport(Dll)] public static extern int nvmlDeviceSetGpuLockedClocks(IntPtr device, uint minMHz, uint maxMHz);
+    [DllImport(Dll)] public static extern int nvmlDeviceResetGpuLockedClocks(IntPtr device);
+    [DllImport(Dll)] public static extern int nvmlDeviceGetPowerManagementLimitConstraints(IntPtr device, out uint minMw, out uint maxMw);
+    [DllImport(Dll)] public static extern int nvmlDeviceGetGpcClkMinMaxVfOffset(IntPtr device, out int minOffset, out int maxOffset);
 }
 
 [StructLayout(LayoutKind.Sequential)] internal struct NvmlUtilization { public uint Gpu; public uint Memory; }
