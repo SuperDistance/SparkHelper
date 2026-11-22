@@ -32,6 +32,7 @@ try
         case "perftest": await RunPerfTest(); break;
         case "tune": Tune(); break;
         case "service": Service(); break;
+        case "auto": await Auto(); break;
         case "apply-tuning": Console.WriteLine(TuningHelper.ApplyFromConfig()); break;
         case "gpu-clock": GpuClock(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
@@ -63,6 +64,9 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
   spark tune                           what can be tuned on this GPU/driver/CPU (NVML + NVAPI + CPPC)
+  spark auto [on|off] [--ac <profile>] [--battery <profile>]
+                                       switch profile automatically on AC / battery (picking a profile
+                                       manually also sets it for the current power source)
   spark service install|uninstall|status
                                        tuning helper: applies the profile's GPU cap at logon/resume and on
                                        profile switch without UAC (one-time UAC to install)
@@ -260,6 +264,20 @@ static void Tune()
     Console.WriteLine($"  EPP             AC E {PowerControl.GetEpp(true)} / P {PowerControl.GetEpp(true, true)} (0 = performance)");
     Console.WriteLine($"  max state       AC {PowerControl.GetCpuMax(true)}%   boost {PowerControl.GetBoost(true)}");
     Console.WriteLine("Package power (TDP)        : firmware-owned; not adjustable from Windows on this platform.");
+}
+
+async Task Auto()
+{
+    var cfg = AppConfig.Load();
+    if (a.Count >= 2 && a[1] is "on" or "off") cfg.AutoSwitch = a[1] == "on";
+    if (Opt("--ac") is string acp) cfg.AcProfile = cfg.Find(acp)?.Name ?? throw new ArgumentException($"No profile '{acp}'.");
+    if (Opt("--battery") is string bp) cfg.BatteryProfile = cfg.Find(bp)?.Name ?? throw new ArgumentException($"No profile '{bp}'.");
+    cfg.Save();
+    bool ac = ModeManager.OnAc();
+    Console.WriteLine($"Auto-switch: {(cfg.AutoSwitch ? "on" : "off")}   AC -> {cfg.AcProfile}   battery -> {cfg.BatteryProfile}   (now on {(ac ? "AC" : "battery")}, profile {cfg.CurrentMode})");
+    if (!TuningHelper.IsInstalled) Console.WriteLine("Note: the tuning helper is not installed; switching then only happens while the tray app runs (spark service install).");
+    if (cfg.AutoSwitch && !cfg.ProfileFor(ac).Equals(cfg.CurrentMode, StringComparison.OrdinalIgnoreCase) && cfg.Find(cfg.ProfileFor(ac)) is { } target)
+        foreach (var l in await ModeManager.ApplyAsync(cfg, target, remember: false)) Console.WriteLine($"  {l}");
 }
 
 void Service()

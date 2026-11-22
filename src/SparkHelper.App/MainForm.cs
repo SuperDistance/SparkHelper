@@ -18,7 +18,7 @@ internal sealed class MainForm : Form
     static readonly Color Bg = Color.FromArgb(28, 28, 30), Card = Color.FromArgb(40, 40, 44), Fg = Color.FromArgb(235, 235, 235),
         Dim = Color.FromArgb(150, 150, 155), Accent = Color.FromArgb(118, 185, 0) /* NVIDIA green */, Warn = Color.FromArgb(230, 160, 60);
 
-    readonly AppConfig _cfg = AppConfig.Load();
+    AppConfig _cfg = AppConfig.Load();
     readonly SensorHub _hub = new();
     readonly System.Windows.Forms.Timer _timer = new();
     readonly NotifyIcon _tray = new();
@@ -35,7 +35,7 @@ internal sealed class MainForm : Form
     Label _modeDesc = null!, _helperLbl = null!;
     readonly ToolTip _tips = new();
     ComboBox _boost = null!;
-    CheckBox _lid = null!, _batteryBoost = null!, _log = null!;
+    CheckBox _lid = null!, _batteryBoost = null!, _log = null!, _auto = null!;
     bool _loading;
 
     public MainForm(bool startHidden)
@@ -58,6 +58,7 @@ internal sealed class MainForm : Form
         BuildTray();
         LoadControls();
 
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _timer.Interval = Math.Max(500, _cfg.RefreshMs);
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
@@ -94,6 +95,14 @@ internal sealed class MainForm : Form
         modes.Controls.Add(modeRow);
         _modeDesc = Note("", w);
         modes.Controls.Add(_modeDesc);
+        _auto = Check(modes, "", w);
+        _auto.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _cfg.AutoSwitch = _auto.Checked; _cfg.Save();
+            Status($"Auto-switch {(_auto.Checked ? "on" : "off")}");
+            LoadControls();
+        };
 
         // Sensors
         var sensors = Section(root, "Sensors", w);
@@ -322,6 +331,7 @@ internal sealed class MainForm : Form
     {
         if (!_exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
         _timer.Stop();
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _csv?.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
@@ -342,6 +352,8 @@ internal sealed class MainForm : Form
             _lid.Checked = PowerControl.GetLid(true) == LidAction.DoNothing && PowerControl.GetLid(false) == LidAction.DoNothing;
             _cooling.Text = $"Cooling policy  AC {PowerControl.GetCooling(true)} · battery {PowerControl.GetCooling(false)}";
             _cpuFreq.Value = Math.Min(_cpuFreq.Maximum, PowerControl.GetCpuFreqMax(true) ?? 0);
+            _auto.Checked = _cfg.AutoSwitch;
+            _auto.Text = $"Auto-switch: plugged in → {_cfg.AcProfile}, battery → {_cfg.BatteryProfile}";
             var cur = _cfg.Find(_cfg.CurrentMode);
             _modeDesc.Text = cur?.Description ?? (_cfg.CurrentMode == "Windows" ? "Windows defaults (restored)" : "");
             if (cur?.GpuMaxClockMHz is uint gc && gc > 0) _gpuMax.Value = Math.Clamp(gc, _gpuMax.Minimum, _gpuMax.Maximum);
@@ -374,6 +386,25 @@ internal sealed class MainForm : Form
     {
         uint st = PowerControl.SetCpuMax(ac, (uint)value);
         Status(st == 0 ? $"CPU max ({(ac ? "AC" : "battery")}) -> {value}%" : $"CPU max change failed (0x{st:X})");
+    }
+
+    /// <summary>
+    /// AC/battery change. With the helper installed its event-triggered task switches the profile (elevated, incl.
+    /// GPU cap) and we only reload; without it we switch in-process (no GPU cap).
+    /// </summary>
+    void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != Microsoft.Win32.PowerModes.StatusChange) return;
+        BeginInvoke(async () =>
+        {
+            if (Core.Service.TuningHelper.IsInstalled) await Task.Delay(5000);
+            else if (_cfg.AutoSwitch && _cfg.Find(_cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != _cfg.CurrentMode)
+                await ModeManager.ApplyAsync(_cfg, target, remember: false);
+            _cfg = AppConfig.Load();
+            LoadControls();
+            UpdateTrayIcon();
+            Status($"Power source: {(ModeManager.OnAc() ? "AC" : "battery")} → {_cfg.CurrentMode}");
+        });
     }
 
     /// <summary>Stores the cap in the current profile, then applies it via the helper (or one UAC prompt without it).</summary>

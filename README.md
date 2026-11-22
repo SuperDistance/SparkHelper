@@ -11,6 +11,7 @@ Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-
 |---|---|---|
 | Profiles | **Performance**, **Efficient** (default), **Battery Saver** + custom profiles (JSON) | Windows power mode, CPU max state, boost, EPP, CPU frequency cap, GPU clock cap, cooling policy |
 | Auto-apply | GPU cap re-applied at logon, on resume and on every profile switch — no UAC after a one-time install | Scheduled task (highest privileges) running `C:\Program Files\SparkHelper\spark.exe apply-tuning` |
+| Auto-switch | Plugged in → Efficient, battery → Battery Saver; picking a profile remembers it for the current power source | Same task, triggered by Kernel-Power event 105 (works without the tray app); tray refreshes on `PowerModeChanged` |
 | Fan | Active cooling policy in Turbo, Passive in Silent | ACPI `SYSCOOLPOL` power setting |
 | Tuning | GPU clock cap (UAC), CPU frequency cap and EPP per mode, capability report (`spark tune`) | NVML `SetGpuLockedClocks`, NVAPI Pstates20 (read), Windows CPPC |
 | CPU | Max processor state (AC / battery), boost policy | `powrprof.dll` power-scheme values |
@@ -49,6 +50,8 @@ spark status                       one-shot overview
 spark monitor --csv log.csv        live sensors (1 Hz)
 spark mode efficient               apply a profile (performance | efficient | "battery saver" | custom)
 spark service install              one-time: auto-apply GPU caps at logon/resume/profile switch (UAC once)
+spark auto on --ac efficient --battery "battery saver"
+                                   auto-switch profiles on AC/battery change
 spark cpu --max 80 --dc 60         cap CPU max state
 spark cpu --freq-max 2600 --epp 20 CPU frequency cap (MHz, 0 = none) and energy/performance preference
 spark gpu-clock --max 1500         cap GPU clock (UAC, until reboot); --reset to undo

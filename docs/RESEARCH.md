@@ -205,7 +205,8 @@ SparkHelper is an independent implementation; no source was copied from the GPL 
 - [ ] Elevated one-shot HP BIOS WMI inventory (read-only) to look for thermal-profile settings.
 - [x] Elevated tuning helper via Task Scheduler (logon + resume + on-demand), like G-Helper.
 - [ ] Start the tray app with Windows (user-level Run key or task).
-- [ ] Auto-switch profile on AC/battery change.
+- [x] Auto-switch profile on AC/battery change (task trigger: System log, Microsoft-Windows-Kernel-Power, event 105).
+- [ ] Verify the event trigger with a real unplug / replug.
 - [ ] Battery-drain comparison of the profiles (needs an unplugged run: `spark powertest`).
 - [ ] Per-process GPU memory (gputaskman approach).
 - [ ] Auto-switch modes on AC/battery change.

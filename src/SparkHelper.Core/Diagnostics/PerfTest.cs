@@ -68,7 +68,7 @@ public static class PerfTest
                 var mode = keep ? new ModeProfile { Name = "current" } : cfg.Find(name) ?? throw new ArgumentException($"No mode named '{name}'.");
                 if (!keep)
                 {
-                    foreach (var line in await ModeManager.ApplyAsync(cfg, mode))
+                    foreach (var line in await ModeManager.ApplyAsync(cfg, mode, remember: false))
                         if (!line.EndsWith("OK")) progress?.Invoke($"  {line}");
                     await Task.Delay(5000, ct);
                 }
@@ -90,7 +90,7 @@ public static class PerfTest
         {
             if (modes.Any(m => !m.Equals("current", StringComparison.OrdinalIgnoreCase)) && cfg.Find(previous) is { } prev)
             {
-                await ModeManager.ApplyAsync(cfg, prev);
+                await ModeManager.ApplyAsync(cfg, prev, remember: false);
                 progress?.Invoke($"Restored mode: {previous}");
             }
         }

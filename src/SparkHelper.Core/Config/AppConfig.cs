@@ -113,7 +113,16 @@ public sealed class AppConfig
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 4;
+    public const int CurrentConfigVersion = 5;
+
+    /// <summary>Switch profile automatically when the power source changes (applied by the tuning helper / tray app).</summary>
+    public bool AutoSwitch { get; set; } = true;
+    /// <summary>Profile used on AC; updated whenever the user picks a profile while plugged in.</summary>
+    public string AcProfile { get; set; } = ModeProfile.DefaultModeName;
+    /// <summary>Profile used on battery; updated whenever the user picks a profile on battery.</summary>
+    public string BatteryProfile { get; set; } = "Battery Saver";
+
+    public string ProfileFor(bool onAc) => onAc ? AcProfile : BatteryProfile;
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -173,6 +182,18 @@ public sealed class AppConfig
             cfg.ConfigVersion = 4;
             dirty = true;
         }
+        if (cfg.ConfigVersion < 5)
+        {
+            // v5: per-power-source profiles with auto-switch (on by default).
+            cfg.AutoSwitch = true;
+            cfg.AcProfile = cfg.Find(ModeProfile.DefaultModeName)?.Name ?? cfg.Modes[0].Name;
+            cfg.BatteryProfile = cfg.Find("Battery Saver")?.Name ?? cfg.AcProfile;
+            cfg.ConfigVersion = 5;
+            dirty = true;
+        }
+        // Profiles referenced by auto-switch must exist (a custom one may have been deleted).
+        if (cfg.Find(cfg.AcProfile) is null) { cfg.AcProfile = cfg.Find(ModeProfile.DefaultModeName)?.Name ?? cfg.Modes[0].Name; dirty = true; }
+        if (cfg.Find(cfg.BatteryProfile) is null) { cfg.BatteryProfile = cfg.AcProfile; dirty = true; }
         if (dirty) cfg.Save();
         return cfg;
     }

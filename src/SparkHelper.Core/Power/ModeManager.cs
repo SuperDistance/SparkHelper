@@ -5,9 +5,19 @@ namespace SparkHelper.Core.Power;
 
 public static class ModeManager
 {
-    /// <summary>Applies a mode and returns a human-readable log of each step.</summary>
-    public static async Task<List<string>> ApplyAsync(AppConfig cfg, ModeProfile mode)
+    /// <summary>True when the system is on AC (or has no battery).</summary>
+    public static bool OnAc() => Sensors.SensorHub.ReadBattery() is not { AcOnline: false };
+
+    /// <summary>
+    /// Applies a mode and returns a human-readable log of each step. A user choice (<paramref name="remember"/>)
+    /// becomes the profile for the current power source, like G-Helper's per-source modes.
+    /// </summary>
+    public static async Task<List<string>> ApplyAsync(AppConfig cfg, ModeProfile mode, bool remember = true)
     {
+        if (remember)
+        {
+            if (OnAc()) cfg.AcProfile = mode.Name; else cfg.BatteryProfile = mode.Name;
+        }
         var log = new List<string>();
         var orig = cfg.Originals ?? OriginalSettings.Capture();
 
