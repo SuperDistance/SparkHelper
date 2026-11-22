@@ -99,7 +99,9 @@ public static class HpThermalProfile
                 inParams["InData"] = dataIn;
                 using var result = bios.InvokeMethod(method, inParams, null);
                 if (result?["OutData"] is not ManagementBaseObject outData) return (uint.MaxValue, null);
-                return (Convert.ToUInt32(outData["rwReturnCode"]), outData["Data"] as byte[]);
+                // hpqBIOSInt0's output class (hpqBDataOut0) has no Data property.
+                byte[]? bytes = outData.Properties.Cast<PropertyData>().FirstOrDefault(p => p.Name == "Data")?.Value as byte[];
+                return (Convert.ToUInt32(outData["rwReturnCode"]), bytes);
             }
         }
         return (uint.MaxValue, null);
