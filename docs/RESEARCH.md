@@ -79,6 +79,20 @@ Writes are performed by an elevated helper launched with `ShellExecuteEx(runas)`
 Conclusion: reading is solved (DXGI for the live split, console.log for firmware limits). **Changing** the split stays in the
 NVIDIA app until NVIDIA exposes it through a supported interface (e.g. an MCP tool). Same for NvPerfMon CPU power and NvOc fan.
 
+### HP firmware inventory (elevated, read-only, 2026-11-21)
+
+* `HP_BIOSSetting` (documented HP InstrumentedBIOS WMI): 128 settings. **No** UMA / graphics memory / carve-out,
+  thermal profile, performance mode or power-limit setting. Relevant writable ones: **Fan Always On** (Disable/Enable),
+  **Adaptive Battery Extender**, **Battery Health Manager**, Power on when Lid is opened, Keyboard Backlight Timeout.
+* `hpqBIntM` (GUID 5FB7F034-…, the interface Linux `hp-wmi` uses for thermal profiles on x86 HP laptops): class present,
+  READ query 0x4C did not return an instance/data on this ARM64 BIOS.
+* `hpCpsPubGetSetCommand` (GUID 928b5a30-…, HP "CPS"): string-command interface `Get/SetCommand(SignIn, Command)`.
+  Command names are not documented and no readable HP component on the machine references it. Not probed by guessing.
+* ACPI thermal zones: TZ01 (critical 105 °C) and TSOC.
+
+Consequences: the RAM/VRAM split has no BIOS or OEM interface — only NVIDIA's firmware path (elevated helper). There is no
+software TDP / power-limit control exposed by HP or NVIDIA on this model.
+
 ## 3. Measured power (on battery, fuel gauge)
 
 | Phase | System W |
