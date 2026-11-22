@@ -86,10 +86,14 @@ static void PrintMemory(MemoryReport m, bool table)
     Console.WriteLine($"DXGI     local budget {F(m.LocalBudgetGB)} GB (usage {F(m.LocalUsageGB, "0.00")}) | non-local budget {F(m.NonLocalBudgetGB)} GB (usage {F(m.NonLocalUsageGB, "0.00")})");
     Console.WriteLine();
     Console.WriteLine("What-if (NVIDIA rule: shared = clamp(post-carveout - 16 GB, 50%..80%)):");
-    Console.WriteLine("  GPU dedicated | OS RAM | GPU can borrow | CPU-only | GPU total");
-    Console.WriteLine($"  (firmware-reserved {m.FirmwareReservedGB:0.0} GB assumed constant; {(fw is null ? "16 GB steps shown, real steps come from the NVIDIA app" : "firmware-allowed values")})");
+    Console.WriteLine("  GPU dedicated (MiB)   | OS RAM | GPU can borrow | CPU-only | GPU total");
+    Console.WriteLine($"  (firmware-reserved {m.FirmwareReservedGB:0.0} GB assumed constant; {(fw is null ? "16 GB steps shown, real steps come from the NVIDIA app" : $"firmware allows {fw.StepMiB} MiB steps, round values shown")})");
     foreach (var p in UnifiedMemory.ProjectOptions(m, fw))
-        Console.WriteLine($"  {p.CarveoutGB,8:0.#} GB   | {p.OsVisibleGB,5:0} GB | {p.SharedGB,9:0.0} GB   | {p.CpuOnlyGB,5:0.0} GB | {p.GpuTotalGB,5:0.0} GB");
+    {
+        int mib = (int)Math.Round(p.CarveoutGB * 1024);
+        string tag = fw is null ? "" : mib == fw.ActiveMiB ? "  <- active" : mib == fw.CurrentMiB ? "  <- requested" : mib == fw.DefaultMiB ? "  (default)" : "";
+        Console.WriteLine($"  {p.CarveoutGB,5:0.#} GB ({mib,6})  | {p.OsVisibleGB,5:0} GB | {p.SharedGB,9:0.0} GB   | {p.CpuOnlyGB,5:0.0} GB | {p.GpuTotalGB,5:0.0} GB{tag}");
+    }
     Console.WriteLine();
     Console.WriteLine("Change it in NVIDIA app > System > Advanced > GPU Memory Allocation (applies after restart).");
 }
@@ -230,6 +234,18 @@ static int SelfTest()
     Check("restart pending when current != active", fw?.RestartPending == true);
     Check("timestamp", fw?.LoggedAt == new DateTime(2026, 11, 21, 18, 50, 2, 501));
     Check("options from firmware step", fw?.Options().Count() == 21);
+
+    // Real entry captured from the OmniBook X 14 (NVIDIA app 11.0.9.588, 2026-11-21).
+    const string real = "2026-11-21 18:51:19.405 INFO  nvapp/GpuMemoryAllocationService  GPU Memory Allocation info received {\n" +
+        "\t\"currentAllocation\": 64000,\n\t\"activeAllocation\": 64000,\n\t\"minAllocation\": 4096,\n\t\"maxAllocation\": 98304,\n" +
+        "\t\"defaultAllocation\": 64000,\n\t\"stepAllocation\": 512,\n\t\"restoreAvailable\": false,\n\t\"restorePending\": false,\n" +
+        "\t\"totalSystemMemoryGB\": 128,\n\t\"intelligentCarveoutSupported\": true,\n\t\"currentIntelligentCarveoutEnabled\": true,\n" +
+        "\t\"activeIntelligentCarveoutEnabled\": true\n} \n2026-11-21 18:51:19.405 INFO  telemetryService  Sending event PluginAPIStatus \n";
+    var rf = NvAppAllocationLog.Parse(real);
+    Check("real NVIDIA app entry", rf is { ActiveMiB: 64000, MinMiB: 4096, MaxMiB: 98304, StepMiB: 512, IntelligentCarveoutActive: true, RestartPending: false });
+    var mr = new MemoryReport(128, 63.9, 40, 62.5, 1, 47.9, null, null, null, null);
+    var rows = UnifiedMemory.ProjectOptions(mr, rf).Select(r => (int)Math.Round(r.CarveoutGB * 1024)).ToList();
+    Check("what-if rows: round 8 GiB + min/max/active", rows.First() == 4096 && rows.Last() == 98304 && rows.Contains(64000) && rows.Contains(65536) && rows.Count <= 16);
     Check("wrapped shape tolerated", NvAppAllocationLog.Parse("x GPU Memory Allocation info received {\"gpuMemoryAllocationInfo\":{\"activeAllocation\":1,\"stepAllocation\":1}}")?.ActiveMiB == 1);
     Check("absent -> null", NvAppAllocationLog.Parse("nothing here") is null);
 

@@ -71,10 +71,11 @@ public static class UnifiedMemory
     {
         double installed = Math.Round(m.InstalledGB);
         if (fw is null || fw.StepMiB <= 0) return ProjectOptions(installed, m.FirmwareReservedGB);
-        var opts = fw.Options().ToList();
-        // Thin very fine-grained steps to at most ~12 rows, always keeping min, max and the active value.
-        int stride = Math.Max(1, opts.Count / 12);
-        var pick = opts.Where((v, i) => i % stride == 0 || v == fw.MaxMiB || v == fw.ActiveMiB || v == fw.CurrentMiB).Distinct();
+        // Firmware steps can be fine (512 MiB on the OmniBook = 185 values). Show round 8 GiB points that the
+        // firmware actually allows, plus min, max, default and the active / requested values.
+        const int Row = 8192;
+        var keep = new HashSet<int> { fw.MinMiB, fw.MaxMiB, fw.DefaultMiB, fw.ActiveMiB, fw.CurrentMiB };
+        var pick = fw.Options().Where(v => v % Row == 0 || keep.Contains(v)).Distinct().OrderBy(v => v);
         return pick.Select(mib => Project(installed, mib / 1024.0, m.FirmwareReservedGB)).ToList();
     }
 
