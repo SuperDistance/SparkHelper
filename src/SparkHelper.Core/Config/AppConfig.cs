@@ -88,6 +88,39 @@ public sealed class OriginalSettings
         FreqMaxPAc ??= PowerControl.GetCpuFreqMax(true, true); FreqMaxPDc ??= PowerControl.GetCpuFreqMax(false, true);
     }
 
+    /// <summary>
+    /// True when the captured CPU settings are exactly one of SparkHelper's built-in profiles: they were captured after a
+    /// profile had been applied (older versions captured CPPC values late), so they are not the user's originals.
+    /// </summary>
+    internal bool LooksLikeProfile() => ModeProfile.Defaults().Any(p =>
+        p.EppAc == EppPAc && p.EppDc == EppPDc && p.CpuFreqMaxAc == FreqMaxPAc && p.CpuFreqMaxDc == FreqMaxPDc && FreqMaxPAc is > 0);
+
+    /// <summary>Replaces the CPU settings with the active power scheme's Windows defaults (lid and power mode are kept).</summary>
+    internal void ResetCpuToWindowsDefaults(Func<string, (uint Ac, uint Dc)?> schemeDefault)
+    {
+        const string epp = "36687f9e-e3a5-4dbf-b1dc-15eb381c6863", epp1 = "36687f9e-e3a5-4dbf-b1dc-15eb381c6864";
+        const string freq = "75b0ae3f-bce0-45a7-8c89-c9611c25e100", freq1 = "75b0ae3f-bce0-45a7-8c89-c9611c25e101";
+        const string boost = "be337238-0d82-4146-a960-4f3749d470c7", cooling = "94d3a615-a899-4ac5-ae2b-e4d8f634367f";
+        (EppEAc, EppEDc) = schemeDefault(epp) is { } e ? (e.Ac, e.Dc) : ((uint?)null, (uint?)null);
+        (EppPAc, EppPDc) = schemeDefault(epp1) is { } e1 ? (e1.Ac, e1.Dc) : (EppEAc, EppEDc);
+        (FreqMaxEAc, FreqMaxEDc) = schemeDefault(freq) is { } f ? (f.Ac, f.Dc) : (0u, 0u);
+        (FreqMaxPAc, FreqMaxPDc) = schemeDefault(freq1) is { } f1 ? (f1.Ac, f1.Dc) : (FreqMaxEAc, FreqMaxEDc);
+        if (schemeDefault(boost) is { } b) { BoostAc = (BoostMode)b.Ac; BoostDc = (BoostMode)b.Dc; }
+        if (schemeDefault(cooling) is { } c) { CoolingAc = (CoolingPolicy)c.Ac; CoolingDc = (CoolingPolicy)c.Dc; }
+    }
+
+    /// <summary>Windows' default AC/DC index for a processor power setting in the active scheme (registry, read-only).</summary>
+    internal static (uint Ac, uint Dc)? SchemeDefault(string setting)
+    {
+        try
+        {
+            string key = $@"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\54533251-82be-4824-96c1-47b60b740d00\{setting}\DefaultPowerSchemeValues\{PowerControl.ActiveScheme()}";
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(key);
+            return k?.GetValue("ACSettingIndex") is int ac && k.GetValue("DCSettingIndex") is int dc ? ((uint)ac, (uint)dc) : null;
+        }
+        catch { return null; }
+    }
+
     public static OriginalSettings Capture()
     {
         var o = CaptureBase();
@@ -119,7 +152,7 @@ public sealed class AppConfig
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 7;
+    public const int CurrentConfigVersion = 8;
 
     /// <summary>Switch profile automatically when the power source changes (applied by the tuning helper / tray app).</summary>
     public bool AutoSwitch { get; set; } = true;
@@ -191,7 +224,7 @@ public sealed class AppConfig
     /// Brings a config of any older version up to <see cref="CurrentConfigVersion"/>. Pure apart from
     /// <paramref name="capture"/> (Windows defaults) and the v3 CPPC capture. Returns true when anything changed.
     /// </summary>
-    public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture)
+    public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture, Func<string, (uint Ac, uint Dc)?>? schemeDefault = null)
     {
         if (cfg.Modes.Count == 0) cfg.Modes = ModeProfile.Defaults();
         bool dirty = false;
@@ -264,6 +297,14 @@ public sealed class AppConfig
             // v7: firmware fan mode. The built-in Performance profile uses the firmware's Performance fan table.
             if (cfg.Find("Performance") is { FanMode: null } perf) perf.FanMode = Platform.FirmwareThermal.Performance;
             cfg.ConfigVersion = 7;
+            dirty = true;
+        }
+        if (cfg.ConfigVersion < 8)
+        {
+            // v8: CPU "originals" captured after a profile was applied are that profile, not Windows' values; restoring
+            // them left the profile's caps in place. Use the power scheme's Windows defaults instead.
+            if (cfg.Originals is { } o && o.LooksLikeProfile()) o.ResetCpuToWindowsDefaults(schemeDefault ?? OriginalSettings.SchemeDefault);
+            cfg.ConfigVersion = 8;
             dirty = true;
         }
         // Profiles referenced by auto-switch must exist (a custom one may have been deleted).

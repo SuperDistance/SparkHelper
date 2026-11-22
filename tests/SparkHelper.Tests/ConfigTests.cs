@@ -136,6 +136,38 @@ public class ConfigTests
     }
 
     [Fact]
+    public void V7OriginalsCapturedAfterAProfile_AreReplacedByWindowsDefaults()
+    {
+        // Captured while Efficient was active (EPP 25/40, 3000/2600 MHz): restoring those kept Efficient's caps.
+        var o = new OriginalSettings { LidAc = LidAction.DoNothing, LidDc = LidAction.DoNothing, Overlay = "performance",
+            BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.EfficientAggressive, CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active,
+            EppEAc = 25, EppEDc = 40, EppPAc = 25, EppPDc = 40, FreqMaxEAc = 3000, FreqMaxEDc = 2600, FreqMaxPAc = 3000, FreqMaxPDc = 2600 };
+        var cfg = new AppConfig { ConfigVersion = 7, Originals = o, Modes = ModeProfile.Defaults() };
+        (uint, uint)? Defaults(string g) => g switch
+        {
+            "36687f9e-e3a5-4dbf-b1dc-15eb381c6863" or "36687f9e-e3a5-4dbf-b1dc-15eb381c6864" => (33u, 50u),
+            "be337238-0d82-4146-a960-4f3749d470c7" => (2u, 2u),
+            "94d3a615-a899-4ac5-ae2b-e4d8f634367f" => (1u, 0u),
+            _ => (0u, 0u),
+        };
+        Assert.True(AppConfig.Migrate(cfg, FakeOriginals, Defaults));
+        Assert.Equal((33u, 50u, 33u, 50u), (o.EppEAc, o.EppEDc, o.EppPAc, o.EppPDc));
+        Assert.Equal((0u, 0u, 0u, 0u), (o.FreqMaxEAc, o.FreqMaxEDc, o.FreqMaxPAc, o.FreqMaxPDc));
+        Assert.Equal((BoostMode.Aggressive, BoostMode.Aggressive), (o.BoostAc, o.BoostDc));
+        Assert.Equal((CoolingPolicy.Active, CoolingPolicy.Passive), (o.CoolingAc, o.CoolingDc));
+        Assert.Equal((LidAction.DoNothing, "performance"), (o.LidAc, o.Overlay));   // user choices kept
+    }
+
+    [Fact]
+    public void V7RealOriginals_AreKept()
+    {
+        var o = new OriginalSettings { EppEAc = 33, EppEDc = 50, EppPAc = 33, EppPDc = 50, FreqMaxEAc = 0, FreqMaxEDc = 0, FreqMaxPAc = 0, FreqMaxPDc = 0 };
+        var cfg = new AppConfig { ConfigVersion = 7, Originals = o, Modes = ModeProfile.Defaults() };
+        AppConfig.Migrate(cfg, FakeOriginals, _ => throw new InvalidOperationException("must not be read"));
+        Assert.Equal((33u, 50u, 0u), (o.EppPAc, o.EppPDc, o.FreqMaxPAc));
+    }
+
+    [Fact]
     public void OldConfigWithHelperStateStillLoads()
     {
         // Before helper-state.json, config.json carried the helper's last GPU cap; it is now ignored.
