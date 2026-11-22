@@ -116,8 +116,8 @@ public static class TuningHelper
             var cfg = AppConfig.Load();
             if (cfg.Suspended)
             {
-                // The app was exited from the tray and restored Windows defaults: driver defaults too, no auto-switch.
-                string d = Log($"SparkHelper exited: {ApplyGpuCap(cfg)}" +
+                // Exit from the tray or "Restore Windows defaults": driver defaults too, and no auto-switch.
+                string d = Log($"Windows defaults (exit/restore): {ApplyGpuCap(cfg)}" +
                                (Platform.HpThermalProfile.IsPresent ? "; " + Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive) : "") +
                                $" [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
                 return WaitForPendingGpu(sw) ?? d;

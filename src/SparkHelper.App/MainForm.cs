@@ -207,7 +207,8 @@ internal sealed class MainForm : Form
     async Task ResumeAfterExitAsync()
     {
         Cfg = AppConfig.Load();
-        if (!Cfg.Suspended) return;
+        // Suspended with no profile = the user chose "Restore Windows defaults": stay on Windows settings.
+        if (!Cfg.Suspended || Cfg.Find(Cfg.CurrentMode) is null) return;
         string name = Cfg.AutoSwitch ? Cfg.ProfileFor(ModeManager.OnAc()) : Cfg.CurrentMode;
         if (Cfg.Find(name) is { } mode) await ApplyModeAsync(mode, remember: false, notify: false);
         else Cfg = AppConfig.Update(c => c.Suspended = false);
@@ -341,7 +342,7 @@ internal sealed class MainForm : Form
             else
             {
                 Cfg = AppConfig.Load();
-                if (Cfg.AutoSwitch && Cfg.Find(Cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != Cfg.CurrentMode)
+                if (Cfg.AutoSwitch && !Cfg.Suspended && Cfg.Find(Cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != Cfg.CurrentMode)
                     await ModeManager.ApplyAsync(Cfg, target, remember: false);
             }
             Cfg = AppConfig.Load();

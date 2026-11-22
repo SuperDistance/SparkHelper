@@ -180,17 +180,20 @@ public static class ModeManager
 
     /// <summary>
     /// Puts every Windows setting SparkHelper touches back to what it found on first run, and (through the tuning helper)
-    /// uncaps the GPU and returns the firmware fan mode to Adaptive. With <paramref name="forExit"/> the profile choice is
-    /// kept and marked <see cref="AppConfig.Suspended"/>, so the app re-applies it on its next start; otherwise the
-    /// current profile becomes "Windows" and the lid toggle is cleared.
+    /// uncaps the GPU and returns the firmware fan mode to Adaptive. Both forms set <see cref="AppConfig.Suspended"/> so
+    /// nothing auto-switches back. With <paramref name="forExit"/> the profile choice is kept and the app re-applies it on
+    /// its next start; otherwise the current profile becomes "Windows" (stays until the user picks a profile) and the lid
+    /// toggle is cleared.
     /// </summary>
     public static List<string> RestoreWindowsDefaults(AppConfig cfg, bool forExit = false)
     {
         var o = cfg.Originals ?? throw new InvalidOperationException("No captured originals.");
+        // Suspended stops the tuning helper (and the app) from auto-switching straight back to a profile: the helper run
+        // triggered below would otherwise see "no profile" on AC and re-apply the AC profile within seconds.
         var saved = AppConfig.Update(c =>
         {
-            if (forExit) c.Suspended = true;
-            else { c.CurrentMode = "Windows"; c.LidKeepOn = false; }
+            c.Suspended = true;
+            if (!forExit) { c.CurrentMode = "Windows"; c.LidKeepOn = false; }
         });
         cfg.CurrentMode = saved.CurrentMode; cfg.Suspended = saved.Suspended; cfg.LidKeepOn = saved.LidKeepOn;
         string gpu = Elevation.IsElevated ? $"GPU clocks reset: {Tuning.GpuTuning.Describe(Tuning.GpuTuning.ResetClocks())}"

@@ -168,8 +168,9 @@ public sealed class AppConfig
     public DateTime? LastAllocationSeen { get; set; }
 
     /// <summary>
-    /// SparkHelper was exited from the tray and put Windows defaults back. The tuning helper then applies driver defaults
-    /// (GPU uncapped, firmware fan Adaptive) and skips auto-switch; the app clears it and re-applies the profile on start.
+    /// Windows defaults are in effect: SparkHelper was exited from the tray, or "Restore Windows defaults" was used. The
+    /// tuning helper then applies driver defaults (GPU uncapped, firmware fan Adaptive) and skips auto-switch. Picking a
+    /// profile clears it; after an exit (profile still set) the app re-applies the profile on its next start.
     /// </summary>
     public bool Suspended { get; set; }
 
