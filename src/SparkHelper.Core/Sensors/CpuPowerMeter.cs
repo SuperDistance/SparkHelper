@@ -5,6 +5,9 @@ namespace SparkHelper.Core.Sensors;
 public sealed record CpuPowerReading(double Watts, string Scope)
 {
     public string Source { get; init; } = "Windows energy meter";
+    /// <summary>Performance-core and efficiency-core share of <see cref="Watts"/>, when the source splits it.</summary>
+    public double? PCoreWatts { get; init; }
+    public double? ECoreWatts { get; init; }
 }
 
 internal static partial class CpuPowerMeter

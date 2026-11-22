@@ -96,12 +96,14 @@ static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt
 static async Task Status()
 {
     using var hub = new SensorHub();
-    await Task.WhenAll(Task.Delay(1000), hub.WaitForCpuPowerAsync(TimeSpan.FromSeconds(3)));
+    await Task.WhenAll(Task.Delay(1000), hub.WaitForCpuPowerAsync(TimeSpan.FromSeconds(6)));
     var s = hub.Sample();
     var c = s.Cpu;
     Console.WriteLine($"CPU      util {F(c.UtilPct, "0")}%  (P {F(c.PCoreUtilPct, "0")}% / E {F(c.ECoreUtilPct, "0")}%)  freq {F(c.FreqMHz, "0")} MHz  perf {F(c.PerfPct, "0")}%");
-    Console.WriteLine(c.Power is { } cpuPower ? $"CPU W    {cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})"
-        : $"CPU W    unavailable (no readable Windows CPU rail; {hub.NvidiaCpuPowerStatus})");
+    Console.WriteLine(c.Power is { } cpuPower
+        ? $"CPU W    {cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})" +
+          (cpuPower.PCoreWatts is double pw && cpuPower.ECoreWatts is double ew ? $"  P {pw:0.###} W / E {ew:0.###} W" : "")
+        : $"CPU W    unavailable (no readable Windows CPU rail; {hub.CpuPowerStatus})");
     foreach (var g in s.Gpus)
         Console.WriteLine($"{(g.IsNpu ? "NPU" : "GPU"),-8} {F(g.PowerW, "0.00")} W  {g.TempC?.ToString() ?? "-"} C  {g.ClockMHz?.ToString() ?? "-"}/{g.MaxClockMHz?.ToString() ?? "-"} MHz  util {g.UtilPct?.ToString() ?? "-"}%  P{g.PState?.ToString() ?? "-"}  limits: {g.ReasonsText}");
     if (s.Battery is { } b)

@@ -15,7 +15,7 @@ namespace SparkHelper.App;
 internal sealed class MainForm : Form
 {
     internal AppConfig Cfg = AppConfig.Load();
-    readonly SensorHub _hub = new();
+    readonly SensorHub _hub = new(cpuPower: false);   // CPU watts only while something shows or logs them
     readonly System.Windows.Forms.Timer _timer = new();
     readonly NotifyIcon _tray = new();
     readonly bool _startHidden;
@@ -376,6 +376,7 @@ internal sealed class MainForm : Form
     void Tick()
     {
         SensorSnapshot s;
+        _hub.CpuPowerWanted = Visible || _ball is not null || Csv is not null;
         try { s = _hub.Sample(); } catch (Exception e) { Status(e.Message); return; }
         _last = s;
         var c = s.Cpu; var g = s.Gpu; var b = s.Battery;
@@ -390,7 +391,9 @@ internal sealed class MainForm : Form
 
         _cpu.Caption = c.Power?.Scope ?? "CPU load · watts unavailable";
         if (c.Power is { } cpuPower)
-            _cpu.Set(F(cpuPower.Watts, "0.0"), "W", $"Load {F(c.UtilPct)}% · {cpuPower.Source}");
+            _cpu.Set(F(cpuPower.Watts, "0.0"), "W", cpuPower.PCoreWatts is double pw && cpuPower.ECoreWatts is double ew
+                ? $"Load {F(c.UtilPct)}% · P {F(pw, "0.0")} W · E {F(ew, "0.0")} W"
+                : $"Load {F(c.UtilPct)}% · {cpuPower.Source}");
         else
             _cpu.Set(F(c.UtilPct), "%", $"P {F(c.PCoreUtilPct)}% · E {F(c.ECoreUtilPct)}% · {F(c.FreqMHz)} MHz");
         _gpu.Set(F(g?.PowerW, "0.0"), "W", g is null ? "n/a" : $"{g.ClockMHz} MHz · {g.UtilPct}% · {g.TempC}°C · P{g.PState}");

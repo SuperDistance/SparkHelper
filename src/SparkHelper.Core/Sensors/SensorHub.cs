@@ -35,12 +35,17 @@ public sealed class SensorHub : IDisposable
     const string PowerMeter = @"\Power Meter(_Total)\Power";
 
     readonly PdhQuery _pdh = new();
-    readonly NvidiaAppCpuPower _nvidiaCpuPower = new();
+    readonly FrameViewCpuPower _frameView;
+    NvidiaAppCpuPower? _nvidiaCpuPower;     // fallback, created only when FrameView cannot report
     readonly List<(string Path, LogicalCpu Cpu)> _cores = new();
     readonly List<(string Path, string Name, bool Tenths)> _zones = new();
+    bool _hasCpuRail;
 
-    public SensorHub()
+    /// <param name="cpuPower">Start reading CPU watts right away (see <see cref="CpuPowerWanted"/>).</param>
+    public SensorHub(bool cpuPower = true)
     {
+        _cpuPowerWanted = cpuPower;
+        _frameView = new FrameViewCpuPower(cpuPower);
         _pdh.Add(CpuUtil); _pdh.Add(CpuFreq); _pdh.Add(CpuPerf); _pdh.Add(PowerMeter);
         _pdh.Add(CpuPowerMeter.Counter);
         foreach (var cpu in CpuTopology.Cpus)
@@ -65,9 +70,11 @@ public sealed class SensorHub : IDisposable
             pUtil = Avg(_cores.Where(c => c.Cpu.EfficiencyClass == max).Select(c => _pdh.Get(c.Path)));
             eUtil = Avg(_cores.Where(c => c.Cpu.EfficiencyClass != max).Select(c => _pdh.Get(c.Path)));
         }
+        var rail = CpuPowerMeter.Read(_pdh.GetInstances(CpuPowerMeter.Counter));
+        if (rail is not null && !_hasCpuRail) { _hasCpuRail = true; UpdateCpuPowerSources(); }
         var cpu = new CpuReading(_pdh.Get(CpuUtil), _pdh.Get(CpuFreq), _pdh.Get(CpuPerf), pUtil, eUtil)
         {
-            Power = CpuPowerMeter.Read(_pdh.GetInstances(CpuPowerMeter.Counter)) ?? _nvidiaCpuPower.Reading,
+            Power = rail ?? _frameView.Reading ?? NvidiaFallback()?.Reading,
         };
 
         var zones = new Dictionary<string, double>();
@@ -96,12 +103,46 @@ public sealed class SensorHub : IDisposable
             b.Rate / 1000.0, b.RemainingCapacity / 1000.0, b.MaxCapacity / 1000.0);
     }
 
-    public Task WaitForCpuPowerAsync(TimeSpan timeout) => _nvidiaCpuPower.WaitAsync(timeout);
-    public string NvidiaCpuPowerStatus => _nvidiaCpuPower.Status;
+    bool _cpuPowerWanted;
+
+    /// <summary>
+    /// Whether CPU watts are needed. The FrameView session (and the NVIDIA helper processes it starts) and the NVIDIA app
+    /// fallback only run while this is true; a Windows energy-meter rail is read regardless.
+    /// </summary>
+    public bool CpuPowerWanted
+    {
+        get => _cpuPowerWanted;
+        set { if (_cpuPowerWanted == value) return; _cpuPowerWanted = value; UpdateCpuPowerSources(); }
+    }
+
+    void UpdateCpuPowerSources()
+    {
+        _frameView.Active = _cpuPowerWanted && !_hasCpuRail;
+        if (!_frameView.Active && _nvidiaCpuPower is not null) { _nvidiaCpuPower.Dispose(); _nvidiaCpuPower = null; }
+    }
+
+    NvidiaAppCpuPower? NvidiaFallback()
+    {
+        if (_frameView.Broken && _frameView.Active) _nvidiaCpuPower ??= new NvidiaAppCpuPower();
+        return _nvidiaCpuPower;
+    }
+
+    public async Task WaitForCpuPowerAsync(TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        await _frameView.WaitAsync(timeout).ConfigureAwait(false);
+        if (_frameView.Reading is null && NvidiaFallback() is { } app)
+            await app.WaitAsync(deadline - DateTime.UtcNow is { Ticks: > 0 } left ? left : TimeSpan.Zero).ConfigureAwait(false);
+    }
+
+    /// <summary>Why CPU watts are unavailable (or which source reports them).</summary>
+    public string CpuPowerStatus => !_cpuPowerWanted ? "CPU power reading paused"
+        : _nvidiaCpuPower is { } app ? $"{_frameView.Status}; {app.Status}" : _frameView.Status;
 
     public void Dispose()
     {
-        _nvidiaCpuPower.Dispose();
+        _frameView.Dispose();
+        _nvidiaCpuPower?.Dispose();
         _pdh.Dispose();
     }
 }

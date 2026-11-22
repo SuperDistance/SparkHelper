@@ -21,7 +21,7 @@ Native ARM64 · no kernel driver · no background service besides an optional ti
 | **Cooling** | Set a profile's Windows cooling policy for AC and battery in Tuning & settings. Use `spark fan trace` to capture ACPI RPM events when available. [Fan investigation](docs/FAN.md) |
 | **Auto-switch** | Plugged in → Efficient, battery → Battery Saver. Picking a profile remembers it for the current power source. |
 | **GPU clock cap** | The practical "undervolt" on N1X: lower clock → lower voltage point → ~25–30 % more work per watt. Applied without UAC prompts by the optional tuning helper. |
-| **Sensors** | CPU load (performance vs efficiency cores), CPU watts from Windows energy rails or the NVIDIA app's Performance page, GPU/NPU power, clocks and throttle reasons, SoC temperature, whole-system draw on battery, live graphs, CSV logging. |
+| **Sensors** | CPU load (performance vs efficiency cores), CPU watts (P/E cores) from Windows energy rails or NVIDIA FrameView, no NVIDIA app needed, GPU/NPU power, clocks and throttle reasons, SoC temperature, whole-system draw on battery, live graphs, CSV logging. |
 | **Unified memory** | Shows the RAM/VRAM split, the firmware's allowed range and pending restarts, and a **memory planner** that recommends a split for a workload (e.g. "70B LLM at 4-bit"). |
 | **Hover ball** | Floating live-stats bubble: watts in the centre, SoC temperature ring in the profile colour. Click = next profile, drag = move (snaps to edges), double-click = open. |
 | **Battery** | Health (wear %, cycles), runtime estimate, `spark draintest` measures idle drain per profile on battery. |

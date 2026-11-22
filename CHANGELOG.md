@@ -6,7 +6,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 - CPU watts in the CPU tile, CLI and sensor CSV when a Windows EMI rail reports CPU package or core power. The CPU tile shows when watts are unavailable.
-- CPU power on RTX Spark can also come from the NVIDIA app's open Performance page. The reading expires when the source stops updating, and CSV identifies the source.
+- CPU watts on RTX Spark come from NVIDIA FrameView, which the driver installs: P-core and E-core power, no admin rights, no NVIDIA app window. The session runs only while the window, hover ball or CSV log shows watts. If FrameView is unavailable, the NVIDIA app's open Performance page is the fallback. CSV identifies the source.
 - Per-profile Windows cooling policy for plugged-in and battery operation in Tuning & settings and `spark fan policy`.
 - `spark fan trace` captures or imports Windows ACPI fan RPM events and can export them to CSV.
 - **New UI without scrolling**: compact main window (profile cards, auto-switch, live tiles + graphs, memory, quick
@@ -34,6 +34,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   DPI size, readable on light and dark taskbars. `SparkHelper.exe --export-brand <dir>` regenerates all assets.
 
 ### Fixed
+- `docs/RESEARCH.md`: repaired arrows, dashes and number ranges garbled by an earlier encoding round trip.
 - Tuning helper on battery: the first GPU locked-clocks call can block ~40 s while the power-gated GPU wakes. GPU calls
   are now time-boxed (15 s) on a background thread, the helper logs "pending" and waits for the driver (up to 150 s),
   task triggers are queued instead of dropped, and the task time limit is 3 min (was 1 min).

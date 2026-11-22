@@ -49,7 +49,7 @@ public static class CapabilityProbe
         r.Add(new("Power", "Battery fuel gauge", bat is null ? ProbeStatus.Missing : ProbeStatus.Ok,
             bat is null ? "no battery" : $"{bat.Percent:0}% {(bat.AcOnline ? "AC" : "battery")}, rate {bat.RateW:+0.0;-0.0} W (system draw is exact only on battery)"));
         using (var q = new PdhQuery())
-        using (var nvidiaCpuPower = new NvidiaAppCpuPower())
+        using (var hub = new SensorHub())
         {
             bool ok = q.Add(@"\Power Meter(_Total)\Power");
             q.Add(CpuPowerMeter.Counter);
@@ -58,13 +58,13 @@ public static class CapabilityProbe
             var cpuPower = CpuPowerMeter.Read(rails);
             if (cpuPower is null)
             {
-                await nvidiaCpuPower.WaitAsync(TimeSpan.FromSeconds(2));
-                cpuPower = nvidiaCpuPower.Reading;
+                await hub.WaitForCpuPowerAsync(TimeSpan.FromSeconds(6));
+                cpuPower = hub.Sample().Cpu.Power;
             }
             r.Add(new("CPU", "Energy Meter (EMI) rails", rails.Count > 0 ? ProbeStatus.Ok : ProbeStatus.Missing,
                 rails.Count > 0 ? string.Join(", ", rails.Select(rail => rail.Name)) : "no instances"));
             r.Add(new("CPU", "Measured power", cpuPower is null ? ProbeStatus.Missing : ProbeStatus.Ok,
-                cpuPower is null ? $"no readable Windows CPU rail; {nvidiaCpuPower.Status}" : $"{cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})"));
+                cpuPower is null ? $"no readable Windows CPU rail; {hub.CpuPowerStatus}" : $"{cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})"));
             r.Add(new("Power", "ACPI Power Meter", ok ? ProbeStatus.Limited : ProbeStatus.Missing,
                 ok ? $"{q.Get(@"\Power Meter(_Total)\Power") / 1000.0:0.0} W (noisy; not correlated with load in testing)" : "absent"));
         }
