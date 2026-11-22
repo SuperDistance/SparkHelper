@@ -36,6 +36,9 @@ public static class TuningHelper
             File.Copy(sourceExe, HelperExe, overwrite: true);
 
         string sid = WindowsIdentity.GetCurrent().User!.Value;
+        // S4U ("run whether the user is logged on or not", no stored password): the task runs as this user with their
+        // profile and config, but in the non-interactive session. spark.exe is a console program, and with an
+        // interactive token every profile switch flashed a console/Terminal window for the length of the run.
         string xml = $"""
             <?xml version="1.0" encoding="UTF-16"?>
             <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -49,7 +52,7 @@ public static class TuningHelper
                   <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=105]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
                 </EventTrigger>
               </Triggers>
-              <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+              <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>S4U</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
               <Settings>
                 <MultipleInstancesPolicy>Queue</MultipleInstancesPolicy>
                 <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>

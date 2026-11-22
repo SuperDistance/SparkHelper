@@ -36,6 +36,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   DPI size, readable on light and dark taskbars. `SparkHelper.exe --export-brand <dir>` regenerates all assets.
 
 ### Fixed
+- Switching profiles no longer flashes a console/Terminal window: the tuning helper task now runs non-interactively (S4U, no stored password) instead of with the interactive token. Reinstall the helper to update the task.
 - FrameView is released (deinit) whenever CPU watts are not shown, not only on exit, so NVIDIA's FrameView service can stop when no other client uses it.
 - `docs/RESEARCH.md`: repaired arrows, dashes and number ranges garbled by an earlier encoding round trip.
 - Tuning helper on battery: the first GPU locked-clocks call can block ~40 s while the power-gated GPU wakes. GPU calls

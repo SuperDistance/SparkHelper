@@ -68,7 +68,8 @@ public static class ModeManager
             catch (Exception e) { log.Add($"Battery Boost: {e.Message}"); }
         }
 
-        if (cfg.AutoRefreshRate)
+        // Display modes belong to the user's desktop; the tuning helper task runs in session 0 and leaves this to the app.
+        if (cfg.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId != 0)
             log.Add(DisplayRefresh.Apply(mode.Name.Equals("Battery Saver", StringComparison.OrdinalIgnoreCase) ? "60" : "max"));
 
         cfg.CurrentMode = mode.Name;
