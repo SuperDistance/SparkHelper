@@ -5,8 +5,19 @@ namespace SparkHelper.Core.Power;
 
 public static class ModeManager
 {
-    /// <summary>True when the system is on AC (or has no battery).</summary>
-    public static bool OnAc() => Sensors.SensorHub.ReadBattery() is not { AcOnline: false };
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct SystemPowerStatus { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SystemPowerStatus s);
+
+    /// <summary>
+    /// True when the system is on AC (or has no battery). Uses GetSystemPowerStatus, which flips with the power-source
+    /// event; the battery fuel gauge can lag a few seconds behind it.
+    /// </summary>
+    public static bool OnAc()
+    {
+        if (GetSystemPowerStatus(out var s) && s.ACLineStatus is 0 or 1) return s.ACLineStatus == 1;
+        return Sensors.SensorHub.ReadBattery() is not { AcOnline: false };
+    }
 
     /// <summary>
     /// Applies a mode and returns a human-readable log of each step. A user choice (<paramref name="remember"/>)
@@ -65,7 +76,7 @@ public static class ModeManager
         {
             string what = cap == 0 ? "GPU clock -> uncapped" : $"GPU clock cap -> {cap} MHz";
             if (Elevation.IsElevated)
-                log.Add($"{what}: {Tuning.GpuTuning.Describe(cap == 0 ? Tuning.GpuTuning.ResetClocks() : Tuning.GpuTuning.LockClocks(Tuning.GpuTuning.Capabilities().MinMHz, cap))}");
+                log.Add($"{what}: {Tuning.GpuTuning.Describe(cap == 0 ? Tuning.GpuTuning.ResetClocks() : Tuning.GpuTuning.LockClocks(0, cap))}");
             else if (Service.TuningHelper.TriggerApply())
                 log.Add($"{what}: OK (via tuning helper)");
             else

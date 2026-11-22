@@ -5,6 +5,9 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        int eb = Array.IndexOf(args, "--export-brand");
+        if (eb >= 0) { Branding.ExportAll(eb + 1 < args.Length ? args[eb + 1] : "brand"); return; }
+
         // Elevated helper mode (launched through UAC by the UI):
         //   SparkHelper.exe --gpu-lock <min> <max> --result <file>   |   SparkHelper.exe --gpu-reset --result <file>
         int gl = Array.IndexOf(args, "--gpu-lock"), gr = Array.IndexOf(args, "--gpu-reset");

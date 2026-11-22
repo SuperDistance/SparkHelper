@@ -16,7 +16,8 @@ namespace SparkHelper.App;
 internal sealed class MainForm : Form
 {
     static readonly Color Bg = Color.FromArgb(28, 28, 30), Card = Color.FromArgb(40, 40, 44), Fg = Color.FromArgb(235, 235, 235),
-        Dim = Color.FromArgb(150, 150, 155), Accent = Color.FromArgb(118, 185, 0) /* NVIDIA green */, Warn = Color.FromArgb(230, 160, 60);
+        Dim = Color.FromArgb(150, 150, 155), Accent = Branding.Mint, Warn = Color.FromArgb(230, 160, 60);
+    Branding.IconHandle? _trayIcon, _windowIcon;
 
     AppConfig _cfg = AppConfig.Load();
     readonly SensorHub _hub = new();
@@ -290,31 +291,21 @@ internal sealed class MainForm : Form
         UpdateTrayIcon();
     }
 
+    /// <summary>Tray: the spark glyph in the profile colour, rendered at the exact small-icon size for this DPI.</summary>
     void UpdateTrayIcon()
     {
-        var letter = string.IsNullOrEmpty(_cfg.CurrentMode) ? "S" : _cfg.CurrentMode[..1].ToUpperInvariant();
-        var color = _cfg.CurrentMode.ToLowerInvariant() switch
+        int px = Math.Max(16, (int)Math.Round(16 * DeviceDpi / 96f));
+        using var bmp = Branding.RenderTrayGlyph(px, Branding.ProfileColor(_cfg.CurrentMode));
+        var next = Branding.ToIcon(bmp);
+        _tray.Icon = next.Icon;
+        _trayIcon?.Dispose();
+        _trayIcon = next;
+        if (_windowIcon is null)
         {
-            "battery saver" => Color.FromArgb(80, 160, 255),
-            "performance" => Color.FromArgb(255, 90, 60),
-            "windows" => Dim,
-            _ => Accent,
-        };
-        using var bmp = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            using var br = new SolidBrush(color);
-            g.FillEllipse(br, 1, 1, 30, 30);
-            using var f = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
-            var sz = g.MeasureString(letter, f);
-            g.DrawString(letter, f, Brushes.Black, (32 - sz.Width) / 2, (32 - sz.Height) / 2);
+            using var app = Branding.RenderAppIcon(Math.Max(32, (int)Math.Round(32 * DeviceDpi / 96f)));
+            _windowIcon = Branding.ToIcon(app);
+            Icon = _windowIcon.Icon;
         }
-        var old = _tray.Icon;
-        _tray.Icon = Icon.FromHandle(bmp.GetHicon());
-        Icon = _tray.Icon;
-        old?.Dispose();
     }
 
     void ToggleWindow() { if (Visible) Hide(); else ShowWindow(); }
@@ -347,6 +338,8 @@ internal sealed class MainForm : Form
         _timer.Stop();
         if (IsHandleCreated) UnregisterHotKey(Handle, HotkeyId);
         _osd?.Dispose();
+        _tray.Icon = null;
+        _trayIcon?.Dispose();
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _csv?.Dispose();
         _tray.Visible = false;
@@ -406,13 +399,7 @@ internal sealed class MainForm : Form
         _osd.ShowMessage(title, subtitle, ModeColor(title));
     }
 
-    static Color ModeColor(string mode) => mode.ToLowerInvariant() switch
-    {
-        "battery saver" => Color.FromArgb(80, 160, 255),
-        "performance" => Color.FromArgb(255, 90, 60),
-        "windows" => Dim,
-        _ => Accent,
-    };
+    static Color ModeColor(string mode) => Branding.ProfileColor(mode);
 
     // ---- global hotkey: cycle profiles (like G-Helper's Fn+F5)
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);

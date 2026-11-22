@@ -4,6 +4,20 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+- Brand: "spark in a tuning dial" mark (`assets/brand`: SVG, 512 px PNG, multi-size `app.ico`, GitHub social preview),
+  embedded as the exe/window icon; mint brand accent replaces NVIDIA green in the UI.
+- Tray icon is now the spark glyph in the active profile's colour (ember / mint / sky / slate), rendered at the exact
+  DPI size, readable on light and dark taskbars. `SparkHelper.exe --export-brand <dir>` regenerates all assets.
+
+### Fixed
+- Tuning helper on battery: the first GPU locked-clocks call can block ~40 s while the power-gated GPU wakes. GPU calls
+  are now time-boxed (15 s) on a background thread, the helper logs "pending" and waits for the driver (up to 150 s),
+  task triggers are queued instead of dropped, and the task time limit is 3 min (was 1 min).
+- Power source is read with `GetSystemPowerStatus` (flips with the event; the battery gauge can lag).
+- Helper install/uninstall stop a running helper instance first (the exe could be locked).
+- Helper log now includes timing and power source, and logs errors instead of failing silently.
+
 ## [0.2.0]
 
 ### Added

@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/brand/logo.svg" width="128" alt="SparkHelper logo"></p>
+
 # SparkHelper
 
 **Lightweight control tool for NVIDIA RTX Spark (N1X) laptops on Windows on Arm** — in the spirit of

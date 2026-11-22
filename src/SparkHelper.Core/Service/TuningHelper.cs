@@ -31,6 +31,7 @@ public static class TuningHelper
         if (!Elevation.IsElevated) return "install needs administrator rights";
         if (!IsSingleFile(sourceExe)) return "install from the published single-file spark.exe (dotnet publish), not a debug build";
         Directory.CreateDirectory(InstallDir);
+        StopRunningHelper();
         if (!string.Equals(Path.GetFullPath(sourceExe), Path.GetFullPath(HelperExe), StringComparison.OrdinalIgnoreCase))
             File.Copy(sourceExe, HelperExe, overwrite: true);
 
@@ -50,9 +51,9 @@ public static class TuningHelper
               </Triggers>
               <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
               <Settings>
-                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <MultipleInstancesPolicy>Queue</MultipleInstancesPolicy>
                 <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-                <ExecutionTimeLimit>PT1M</ExecutionTimeLimit><Hidden>true</Hidden><StartWhenAvailable>true</StartWhenAvailable>
+                <ExecutionTimeLimit>PT3M</ExecutionTimeLimit><Hidden>true</Hidden><StartWhenAvailable>true</StartWhenAvailable>
               </Settings>
               <Actions Context="Author"><Exec><Command>"{HelperExe}"</Command><Arguments>apply-tuning</Arguments></Exec></Actions>
             </Task>
@@ -67,9 +68,26 @@ public static class TuningHelper
         finally { File.Delete(tmp); }
     }
 
+    /// <summary>Ends a running task instance and any helper process so the binary can be replaced or removed.</summary>
+    static void StopRunningHelper()
+    {
+        Schtasks("/end", "/tn", FullTaskName);
+        foreach (var p in Process.GetProcessesByName("spark"))
+        {
+            try
+            {
+                if (p.Id != Environment.ProcessId && string.Equals(p.MainModule?.FileName, HelperExe, StringComparison.OrdinalIgnoreCase))
+                { p.Kill(); p.WaitForExit(5000); }
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+    }
+
     public static string Uninstall()
     {
         if (!Elevation.IsElevated) return "uninstall needs administrator rights";
+        StopRunningHelper();
         var r = Schtasks("/delete", "/tn", FullTaskName, "/f");
         try { if (Directory.Exists(InstallDir)) Directory.Delete(InstallDir, true); } catch (Exception e) { return $"task removed ({r.Code}); folder: {e.Message}"; }
         return "Uninstalled helper and task.";
@@ -85,19 +103,42 @@ public static class TuningHelper
     /// </summary>
     public static string ApplyFromConfig()
     {
-        var cfg = AppConfig.Load();
-        if (cfg.AutoSwitch)
+        var sw = Stopwatch.StartNew();
+        try
         {
+            var cfg = AppConfig.Load();
             bool ac = Power.ModeManager.OnAc();
-            string want = cfg.ProfileFor(ac);
-            if (!want.Equals(cfg.CurrentMode, StringComparison.OrdinalIgnoreCase) && cfg.Find(want) is { } target)
+            if (cfg.AutoSwitch)
             {
-                var steps = Power.ModeManager.ApplyAsync(cfg, target, remember: false).GetAwaiter().GetResult();
-                var problems = steps.Where(s => !s.EndsWith("OK") && !s.Contains("OK (")).ToList();
-                return Log($"auto-switch ({(ac ? "AC" : "battery")}) -> '{target.Name}'{(problems.Count == 0 ? ": OK" : ": " + string.Join(" | ", problems))}");
+                string want = cfg.ProfileFor(ac);
+                if (!want.Equals(cfg.CurrentMode, StringComparison.OrdinalIgnoreCase) && cfg.Find(want) is { } target)
+                {
+                    // Windows settings are applied first; the GPU step is time-boxed (see GpuTuning.CallTimeout).
+                    var steps = Power.ModeManager.ApplyAsync(cfg, target, remember: false).GetAwaiter().GetResult();
+                    var problems = steps.Where(s => !s.EndsWith("OK") && !s.Contains("OK (")).ToList();
+                    string result = Log($"auto-switch ({(ac ? "AC" : "battery")}) -> '{target.Name}'{(problems.Count == 0 ? ": OK" : ": " + string.Join(" | ", problems))} [{sw.ElapsedMilliseconds} ms]");
+                    return WaitForPendingGpu(sw) ?? result;
+                }
             }
+            string r = Log($"{ApplyGpuCap(cfg)} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
+            return WaitForPendingGpu(sw) ?? r;
         }
-        return Log(ApplyGpuCap(cfg));
+        catch (Exception e)
+        {
+            return Log($"error: {e.GetType().Name}: {e.Message} [{sw.ElapsedMilliseconds} ms]");
+        }
+    }
+
+    /// <summary>
+    /// A GPU clock call that timed out is still running inside the driver (GPU power-gated on battery). Everything else
+    /// is already applied and logged; wait for the driver to finish so the outcome is logged and the process exits cleanly.
+    /// </summary>
+    static string? WaitForPendingGpu(Stopwatch sw)
+    {
+        if (GpuTuning.Pending is not { } pending) return null;
+        bool done = pending.Wait(TimeSpan.FromSeconds(150));
+        return Log(done ? $"  GPU clock call finished after {sw.Elapsed.TotalSeconds:0} s: {GpuTuning.Describe(pending.Result)}"
+                        : $"  GPU clock call still blocked after {sw.Elapsed.TotalSeconds:0} s; it will complete when the GPU wakes");
     }
 
     static string Log(string result)
@@ -120,7 +161,7 @@ public static class TuningHelper
         {
             null => $"profile '{cfg.CurrentMode}': no GPU cap setting, left unchanged",
             0 => $"profile '{cfg.CurrentMode}': GPU uncapped -> {GpuTuning.Describe(GpuTuning.ResetClocks())}",
-            _ => $"profile '{cfg.CurrentMode}': GPU cap {cap} MHz -> {GpuTuning.Describe(GpuTuning.LockClocks(GpuTuning.Capabilities().MinMHz, cap.Value))}",
+            _ => $"profile '{cfg.CurrentMode}': GPU cap {cap} MHz -> {GpuTuning.Describe(GpuTuning.LockClocks(0, cap.Value))}",
         };
         return result;
     }

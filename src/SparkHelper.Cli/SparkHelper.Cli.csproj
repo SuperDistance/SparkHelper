@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>spark</AssemblyName>
     <RootNamespace>SparkHelper.Cli</RootNamespace>
+    <ApplicationIcon>..\..\assets\brand\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SparkHelper.Core\SparkHelper.Core.csproj" />

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="SparkHelper">
+  <!-- SparkHelper mark: a spark at the centre of a tuning dial (270° arc, ~76 % level). Same geometry as Branding.cs. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232830"/>
+      <stop offset="1" stop-color="#0E1013"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="80" y1="0" x2="432" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#14A99A"/>
+      <stop offset="1" stop-color="#9CF7C6"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="153.6" y1="156.1" x2="358.4" y2="376.3" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9CF7C6"/>
+      <stop offset="1" stop-color="#14A99A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="256" cy="266.2" r="130" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3FE0A8" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#3FE0A8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tipglow" cx="407.3" cy="211.1" r="25" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9CF7C6" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#9CF7C6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="20.5" y="20.5" width="471" height="471" rx="112.6" fill="url(#tile)" stroke="#343B45" stroke-width="4"/>
+
+  <!-- dial: empty track, then the level arc and its bright tip -->
+  <path d="M142.2 380 A161 161 0 1 1 369.8 380" fill="none" stroke="#C8D7E1" stroke-opacity="0.15" stroke-width="30.7" stroke-linecap="round"/>
+  <path d="M142.2 380 A161 161 0 1 1 407.3 211.1" fill="none" stroke="url(#arc)" stroke-width="30.7" stroke-linecap="round"/>
+  <circle cx="407.3" cy="211.1" r="25" fill="url(#tipglow)"/>
+  <circle cx="407.3" cy="211.1" r="17.7" fill="#CEFBE3"/>
+
+  <!-- spark -->
+  <circle cx="256" cy="266.2" r="130" fill="url(#glow)"/>
+  <path fill="url(#spark)" d="M256 156.1
+    C270.3 222.2 297 250.8 358.4 266.2
+    C297 281.6 270.3 310.2 256 376.3
+    C241.7 310.2 215 281.6 153.6 266.2
+    C215 250.8 241.7 222.2 256 156.1 Z"/>
+</svg>

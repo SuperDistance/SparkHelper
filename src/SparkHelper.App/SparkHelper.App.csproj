@@ -5,6 +5,7 @@
     <AssemblyName>SparkHelper</AssemblyName>
     <RootNamespace>SparkHelper.App</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>..\..\assets\brand\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SparkHelper.Core\SparkHelper.Core.csproj" />
