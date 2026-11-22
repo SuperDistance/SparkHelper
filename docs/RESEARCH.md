@@ -47,14 +47,37 @@ The command map in `www\main.*.js` routes, among 911 commands:
 | Fan | CrimsonNative / NvOc / GetFanSettings, OverClockingNvc / SetFanSettings |
 | Perf / OC | NvOc / GetPerfProfiles, GetManualOCLimits; OverClockingNvc / SetPerfProfile, SetManualOCLimits; NvCplPlugin / GetDynamicBoost |
 
-The plugin (`CEF\plugins\Base\NvCplDisplayPlugin.dll`) runs **inside `NVIDIA App.exe`**; writes trigger the backend's own UAC prompt.
-These are not reachable from other processes. Options evaluated:
+The plugin (`CEF\plugins\Base\NvCplDisplayPlugin.dll`) runs **inside `NVIDIA App.exe`** and is invoked from the page via CEF's
+message router:
 
-1. **CEF DevTools bridge (opt-in)** — add `remote-debugging-port` to the app's user-level `overrides.json` switches, then send the
-   same bridge commands from SparkHelper. Keeps NVIDIA's validation + UAC, but any local process could drive the NVIDIA app while
-   the port is open. Needs explicit user consent; not enabled.
-2. Loading the plugin DLLs directly — private C++ ABI tied to the CEF host. Rejected (fragile).
-3. Private NVAPI calls — undocumented, bypasses NVIDIA's checks. Rejected.
+```js
+window.cefQuery({ request: JSON.stringify({ command: "QUERY_IPC_EXTENSION_MESSAGE", system: "CrimsonNative",
+                  module: "NvCplDisplayPlugin", method: "GetGpuMemoryAllocationInfo", payload: {} }),
+                  persistent: false, onSuccess, onFailure })
+// responses: JSON string, sometimes wrapped as { reference_uniqueid, method, payload }
+```
+
+The plugin embeds its JSON schema. `GpuMemoryAllocationInfo` (all MiB): `currentAllocation` (requested, stored in firmware),
+`activeAllocation` (in effect), `minAllocation` / `stepAllocation` (firmware-provided), `maxAllocation` / `defaultAllocation`
+(NDUP SKU fallback), `restoreAvailable`, `restorePending`, `totalSystemMemoryGB`, `intelligentCarveoutSupported`,
+`currentIntelligentCarveoutEnabled`, `activeIntelligentCarveoutEnabled`.
+
+Writes are performed by an elevated helper launched with `ShellExecuteEx(runas)`:
+`CEF\NvidiaAppPermissionOc\NVIDIA App Permission.exe` (NVIDIA-signed, shared with overclocking; undocumented argument format).
+
+### Bridge attempts (2026-11-21)
+
+| Route | Result |
+|---|---|
+| MCP server | No memory / fan / perf-stats tools (fixed tool set compiled into `McpServerPlugin.dll`). |
+| CEF DevTools via `overrides.json` switches | Not applied — the switches never reach the CEF command line. Reverted from backup. |
+| CEF DevTools via `--remote-debugging-port=… --remote-debugging-address=127.0.0.1` | Flag reaches the browser process, **no port opens**: NVIDIA's CEF build disables remote debugging. Not pursued further (would mean defeating a vendor hardening). |
+| Calling `NVIDIA App Permission.exe` directly | Rejected: undocumented elevated helper that writes firmware; would skip the plugin's validation. |
+| Loading plugin DLLs / private NVAPI / D3DKMT escapes | Rejected: private ABI, bypasses NVIDIA's checks. |
+| **NVIDIA app `console.log`** | ✅ Read-only. The UI logs `"GPU Memory Allocation info received"` + the full info object whenever System › Advanced loads. `NvAppAllocationLog` parses the newest entry (min/max/step, active vs requested, restart pending, Intelligent Carveout). |
+
+Conclusion: reading is solved (DXGI for the live split, console.log for firmware limits). **Changing** the split stays in the
+NVIDIA app until NVIDIA exposes it through a supported interface (e.g. an MCP tool). Same for NvPerfMon CPU power and NvOc fan.
 
 ## 3. Measured power (on battery, fuel gauge)
 
@@ -82,7 +105,9 @@ SparkHelper is an independent implementation; no source was copied from the GPL 
 
 ## 5. Roadmap
 
-- [ ] NVIDIA-app bridge (opt-in): memory allocation get/set/restore, NvPerfMon CPU/GPU power, fan settings.
+- [x] Firmware allocation info (read-only, via NVIDIA app console.log).
+- [ ] Verify the console.log format against a real entry (open System › Advanced once).
+- [ ] Ask NVIDIA (feedback / forum) for MCP tools: GPU memory allocation get/set, perf stats incl. CPU power, fan settings.
 - [ ] Elevated one-shot HP BIOS WMI inventory (read-only) to look for thermal-profile settings.
 - [ ] Start with Windows (Task Scheduler, like G-Helper).
 - [ ] Per-process GPU memory (gputaskman approach).

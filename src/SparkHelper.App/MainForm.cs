@@ -357,8 +357,11 @@ internal sealed class MainForm : Form
             "NVIDIA rule: GPU may borrow (OS RAM - 16 GB), clamped to 50-80% of OS RAM.", "",
             "GPU dedicated   OS RAM   GPU can borrow   CPU-only   GPU total",
         };
-        foreach (var p in UnifiedMemory.ProjectOptions(Math.Round(m.InstalledGB), m.FirmwareReservedGB))
-            lines.Add($"{p.CarveoutGB,8:0} GB   {p.OsVisibleGB,6:0} GB   {p.SharedGB,9:0.0} GB   {p.CpuOnlyGB,7:0.0} GB   {p.GpuTotalGB,6:0.0} GB");
+        var fw = NvAppAllocationLog.TryRead();
+        foreach (var p in UnifiedMemory.ProjectOptions(m, fw))
+            lines.Add($"{p.CarveoutGB,8:0.#} GB   {p.OsVisibleGB,6:0} GB   {p.SharedGB,9:0.0} GB   {p.CpuOnlyGB,7:0.0} GB   {p.GpuTotalGB,6:0.0} GB");
+        lines.Add(fw is null ? "(16 GB steps; open NVIDIA app › System › Advanced once for the firmware's real steps)"
+                             : $"(firmware-allowed values, {fw.StepMiB / 1024.0:0.#} GB steps)");
         lines.Add(""); lines.Add("Apply in NVIDIA app > System > Advanced > GPU Memory Allocation, then restart.");
         MessageBox.Show(this, string.Join(Environment.NewLine, lines), "Unified memory what-if", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -393,7 +396,13 @@ internal sealed class MainForm : Form
         {
             var m = UnifiedMemory.Read();
             _mem.Text = $"GPU {F(m.CarveoutGB, "0.0")} GB dedicated  |  OS RAM {m.OsVisibleGB:0.0} GB";
-            _memDetail.Text = $"GPU used {F(m.CarveoutUsedGB, "0.0")} GB · GPU may also borrow {F(m.SharedGpuGB, "0.0")} GB of OS RAM · CPU-only {F(m.CpuOnlyGB, "0.0")} GB · RAM free {m.OsAvailableGB:0.0} GB · installed {m.InstalledGB:0} GB";
+            var fw = NvAppAllocationLog.TryRead();
+            string fwText = fw is null
+                ? "Firmware range: open NVIDIA app › System › Advanced once to load it."
+                : $"Firmware: active {fw.ActiveMiB / 1024.0:0.#} GB, range {fw.MinMiB / 1024.0:0.#}–{fw.MaxMiB / 1024.0:0.#} GB in {fw.StepMiB / 1024.0:0.#} GB steps" +
+                  (fw.RestartPending ? $" · RESTART PENDING → {fw.CurrentMiB / 1024.0:0.#} GB" : "");
+            _memDetail.Text = $"GPU used {F(m.CarveoutUsedGB, "0.0")} GB · GPU may also borrow {F(m.SharedGpuGB, "0.0")} GB of OS RAM · CPU-only {F(m.CpuOnlyGB, "0.0")} GB · RAM free {m.OsAvailableGB:0.0} GB · installed {m.InstalledGB:0} GB\n{fwText}";
+            _memDetail.ForeColor = fw?.RestartPending == true ? Warn : Dim;
         }
 
         var tip = $"SparkHelper · {_cfg.CurrentMode}\nGPU {F(g?.PowerW, "0.0")} W {g?.TempC}°C · SoC {F(s.MaxThermalC)}°C" + (b?.SystemDrawW is double w ? $"\nSystem {w:0.0} W" : "");

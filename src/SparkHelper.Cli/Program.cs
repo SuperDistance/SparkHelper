@@ -27,6 +27,7 @@ try
         case "stress": await Stress(); break;
         case "powertest": await RunPowerTest(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
+        case "selftest": return SelfTest();
         case "help": case "-h": case "--help": Help(); break;
         default: Console.Error.WriteLine($"Unknown command '{cmd}'."); Help(); return 2;
     }
@@ -76,14 +77,19 @@ static void Status()
 static void PrintMemory(MemoryReport m, bool table)
 {
     Console.WriteLine($"Memory   installed {m.InstalledGB:0} GB | GPU dedicated {F(m.CarveoutGB)} GB (used {F(m.CarveoutUsedGB)}) | OS RAM {m.OsVisibleGB:0.0} GB (free {m.OsAvailableGB:0.0}) | GPU may borrow {F(m.SharedGpuGB)} GB | CPU-only {F(m.CpuOnlyGB)} GB");
+    var fw = NvAppAllocationLog.TryRead();
+    if (fw is not null)
+        Console.WriteLine($"Firmware active {fw.ActiveMiB} MiB, requested {fw.CurrentMiB} MiB{(fw.RestartPending ? "  ** RESTART PENDING **" : "")} | range {fw.MinMiB}-{fw.MaxMiB} MiB step {fw.StepMiB} | default {fw.DefaultMiB} | Intelligent Carveout {(fw.IntelligentCarveoutSupported ? (fw.IntelligentCarveoutActive ? "on" : "off") : "n/a")}  (NVIDIA app, {fw.LoggedAt:g})");
+    else if (table)
+        Console.WriteLine("Firmware (not seen yet: open NVIDIA app > System > Advanced once so SparkHelper can read min/max/step)");
     if (!table) return;
     Console.WriteLine($"DXGI     local budget {F(m.LocalBudgetGB)} GB (usage {F(m.LocalUsageGB, "0.00")}) | non-local budget {F(m.NonLocalBudgetGB)} GB (usage {F(m.NonLocalUsageGB, "0.00")})");
     Console.WriteLine();
     Console.WriteLine("What-if (NVIDIA rule: shared = clamp(post-carveout - 16 GB, 50%..80%)):");
     Console.WriteLine("  GPU dedicated | OS RAM | GPU can borrow | CPU-only | GPU total");
-    Console.WriteLine($"  (firmware-reserved {m.FirmwareReservedGB:0.0} GB assumed constant; NVIDIA app's real step size may differ)");
-    foreach (var p in UnifiedMemory.ProjectOptions(Math.Round(m.InstalledGB), m.FirmwareReservedGB))
-        Console.WriteLine($"  {p.CarveoutGB,8:0} GB   | {p.OsVisibleGB,5:0} GB | {p.SharedGB,9:0.0} GB   | {p.CpuOnlyGB,5:0.0} GB | {p.GpuTotalGB,5:0.0} GB");
+    Console.WriteLine($"  (firmware-reserved {m.FirmwareReservedGB:0.0} GB assumed constant; {(fw is null ? "16 GB steps shown, real steps come from the NVIDIA app" : "firmware-allowed values")})");
+    foreach (var p in UnifiedMemory.ProjectOptions(m, fw))
+        Console.WriteLine($"  {p.CarveoutGB,8:0.#} GB   | {p.OsVisibleGB,5:0} GB | {p.SharedGB,9:0.0} GB   | {p.CpuOnlyGB,5:0.0} GB | {p.GpuTotalGB,5:0.0} GB");
     Console.WriteLine();
     Console.WriteLine("Change it in NVIDIA app > System > Advanced > GPU Memory Allocation (applies after restart).");
 }
@@ -204,3 +210,30 @@ async Task RunPowerTest()
 }
 
 static string Code(uint st) => st == 0 ? "OK" : $"failed (0x{st:X})";
+
+static int SelfTest()
+{
+    int fails = 0;
+    void Check(string name, bool ok) { Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {name}"); if (!ok) fails++; }
+
+    // console.log shape: "<timestamp> INFO  <component>  <message>  {multi-line JSON}"
+    const string log = "2026-11-21 18:41:25.114 INFO  libraries/ConfigStoreService  Reading config file for overrides.json [\"overrides\"]\n" +
+        "2026-11-21 18:50:02.501 INFO  GpuMemoryAllocationService  GPU Memory Allocation info received  {\n" +
+        "\t\"currentAllocation\": 81920,\n\t\"activeAllocation\": 64000,\n\t\"minAllocation\": 16384,\n\t\"maxAllocation\": 98304,\n" +
+        "\t\"defaultAllocation\": 64000,\n\t\"stepAllocation\": 4096,\n\t\"restoreAvailable\": true,\n\t\"restorePending\": false,\n" +
+        "\t\"totalSystemMemoryGB\": 128,\n\t\"intelligentCarveoutSupported\": true,\n\t\"currentIntelligentCarveoutEnabled\": false,\n" +
+        "\t\"activeIntelligentCarveoutEnabled\": false,\n\t\"note\": \"brace } inside string\"\n}\n" +
+        "2026-11-21 18:50:03.000 INFO  Other  something else {\"x\":1}\n";
+    var fw = NvAppAllocationLog.Parse(log);
+    Check("parses allocation block", fw is not null);
+    Check("values in MiB", fw is { ActiveMiB: 64000, CurrentMiB: 81920, MinMiB: 16384, MaxMiB: 98304, StepMiB: 4096 });
+    Check("restart pending when current != active", fw?.RestartPending == true);
+    Check("timestamp", fw?.LoggedAt == new DateTime(2026, 11, 21, 18, 50, 2, 501));
+    Check("options from firmware step", fw?.Options().Count() == 21);
+    Check("wrapped shape tolerated", NvAppAllocationLog.Parse("x GPU Memory Allocation info received {\"gpuMemoryAllocationInfo\":{\"activeAllocation\":1,\"stepAllocation\":1}}")?.ActiveMiB == 1);
+    Check("absent -> null", NvAppAllocationLog.Parse("nothing here") is null);
+
+    var p = UnifiedMemory.Project(128, 62.5, 1.6);
+    Check("NVIDIA split rule matches DXGI on this laptop (47.9 GB shared)", Math.Abs(p.SharedGB - 47.9) < 0.05);
+    return fails == 0 ? 0 : 1;
+}

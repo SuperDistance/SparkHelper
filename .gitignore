@@ -6,3 +6,4 @@ artifacts/
 .vs/
 *.csv
 publish/
+*.log

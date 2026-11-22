@@ -21,7 +21,7 @@ Developed and tested on an **HP OmniBook X Laptop 14-ks000** (RTX Spark N1X, 20-
 
 * **Package power limit / TDP** — owned by firmware (45–80 W class on N1X laptops). NVML reports `NotSupported` for every power-limit query.
 * **Fan curve** — EC-managed. Windows only sees a generic ACPI fan; NVML has no fan.
-* **Changing the RAM/VRAM split** — only via the NVIDIA app (System › Advanced › GPU Memory Allocation, applied at restart). SparkHelper shows the split and opens the app. The NVIDIA app's internal plugin calls are documented in `docs/RESEARCH.md` as the route for a future bridge.
+* **Changing the RAM/VRAM split** — only via the NVIDIA app (System › Advanced › GPU Memory Allocation, applied at restart). SparkHelper shows the live split, the firmware's allowed range/step and any pending restart (read from the NVIDIA app's log), and opens the app. A direct bridge was investigated and is not possible through a supported route — see `docs/RESEARCH.md`.
 
 ## Usage
 
@@ -40,6 +40,7 @@ spark memory                       unified-memory split + what-if table
 spark probe                        what this machine exposes
 spark powertest --seconds 30       on battery: idle / E / P / all-core system watts
 spark restore                      undo everything (values captured on first run)
+spark selftest                     parser / memory-rule checks
 ```
 
 Config and logs: `%APPDATA%\SparkHelper\` (`config.json` holds modes and the captured Windows defaults).

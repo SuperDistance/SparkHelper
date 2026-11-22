@@ -63,6 +63,21 @@ public static class UnifiedMemory
         for (double c = step; c <= installedGB * 0.75 + 0.01; c += step) yield return Project(installedGB, c, firmwareReservedGB);
     }
 
+    /// <summary>
+    /// Projections for the exact values the firmware allows (from the NVIDIA app's allocation info),
+    /// falling back to 16 GB steps when that info has not been seen yet.
+    /// </summary>
+    public static IEnumerable<SplitProjection> ProjectOptions(MemoryReport m, NvApp.GpuAllocationInfo? fw)
+    {
+        double installed = Math.Round(m.InstalledGB);
+        if (fw is null || fw.StepMiB <= 0) return ProjectOptions(installed, m.FirmwareReservedGB);
+        var opts = fw.Options().ToList();
+        // Thin very fine-grained steps to at most ~12 rows, always keeping min, max and the active value.
+        int stride = Math.Max(1, opts.Count / 12);
+        var pick = opts.Where((v, i) => i % stride == 0 || v == fw.MaxMiB || v == fw.ActiveMiB || v == fw.CurrentMiB).Distinct();
+        return pick.Select(mib => Project(installed, mib / 1024.0, m.FirmwareReservedGB)).ToList();
+    }
+
     public static string NvidiaAppPath => @"C:\Program Files\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe";
 
     public static bool OpenNvidiaApp()
