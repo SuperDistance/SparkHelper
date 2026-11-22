@@ -60,6 +60,8 @@ your own machine.
 
 ```
 spark status                        one-shot overview
+spark settings schema               machine-readable settings, accepted values and command syntax
+spark settings get                  saved settings, hardware capabilities and live Windows readback
 spark monitor --csv log.csv         live sensors (1 Hz)
 spark mode efficient                apply a profile (performance | efficient | "battery saver" | custom)
 spark auto on --ac efficient --battery "battery saver"
@@ -80,6 +82,32 @@ spark events                        display-driver stalls and what preceded them
 spark restore                       undo every Windows setting SparkHelper changed
 spark selftest                      (unit tests: dotnet test)
 ```
+
+### Agent and automation controls
+
+Use `spark settings schema` to discover writable keys and accepted values. Use `spark settings get` to inspect
+profile names, saved preferences, live Windows readback and the installed tuning helper. Installed copies have
+`spark.exe` beside `SparkHelper.exe`. Use that full path if the CLI is outside `PATH`.
+
+```powershell
+$spark = "$env:LOCALAPPDATA\Programs\SparkHelper\spark.exe"
+& $spark settings get
+'{"stallAlerts":true}' | & $spark settings set
+'{"eppDc":65,"coolingDc":"active"}' | & $spark settings set --profile Efficient
+& $spark settings apply Efficient
+```
+
+Pass one JSON object to `set` over stdin. A patch updates only the keys it contains. A saved profile edit takes
+effect the next time the profile is applied. The tuning helper can pick up a saved GPU cap or fan mode for the
+current profile on a scheduled run. `apply` applies the whole named profile and remembers it for the current
+power source, like clicking a profile in the app. The tray updates in the same Windows session.
+
+Each command writes one JSON object with `schemaVersion`, `command`, `status` and `data`. Exit code 0 means the
+command succeeded or accepted queued helper work. Exit code 2 means invalid input, 3 means a profile apply
+had skipped or failed steps, and 1 means an execution error. Inspect `data.steps` on apply. A `queued` step
+means Task Scheduler accepted the request. Use `spark service status` to check its later GPU and fan
+results. `get` reports the last recorded GPU cap request with its timestamp. Live firmware fan mode readback
+requires elevation and a responding HP firmware interface.
 
 ## Documentation
 

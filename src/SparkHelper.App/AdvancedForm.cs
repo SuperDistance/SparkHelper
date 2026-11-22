@@ -143,6 +143,13 @@ internal sealed class AdvancedForm : Form
         {
             if (_fanMode.SelectedIndex < 0) return;
             var want = FanModes[_fanMode.SelectedIndex];
+            if (HpThermalProfile.LimitsPower(want) &&
+                MessageBox.Show(this, HpThermalProfile.PowerLimitWarning + $"\n\nUse {want} for the {Cfg.CurrentMode} profile anyway?",
+                    "Fan mode limits power", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            {
+                ReloadCooling();
+                return;
+            }
             Status($"Fan mode {want}…");
             try { Status(await Task.Run(() => ModeManager.SaveFanMode(AppConfig.Load(), want))); }
             catch (Exception ex) { Status(ex.Message); }

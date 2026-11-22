@@ -49,17 +49,21 @@ public static class DisplayRefresh
     }
 
     /// <summary>"max", "60" or a number; returns a log line. No-op when already at that rate.</summary>
-    public static string Apply(string target)
+    public static string Apply(string target) => ApplyWithResult(target).Message;
+
+    internal static ProfileApplyStep ApplyWithResult(string target)
     {
+        const string setting = "autoRefreshRate";
         var rates = AvailableHz();
-        if (rates.Count == 0) return "refresh rate: no modes";
+        if (rates.Count == 0) return new(setting, ProfileStepStatus.Skipped, "refresh rate: no modes");
         int want = target.Equals("max", StringComparison.OrdinalIgnoreCase) ? rates.Max()
                  : int.TryParse(target, out int n) ? rates.Where(r => r <= n).DefaultIfEmpty(rates.Min()).Max() : rates.Max();
         var cur = Current();
-        if (cur.dmDisplayFrequency == want) return $"refresh rate {want} Hz: already set";
+        if (cur.dmDisplayFrequency == want) return new(setting, ProfileStepStatus.Applied, $"refresh rate {want} Hz: already set");
         cur.dmDisplayFrequency = want;
         cur.dmFields = DM_DISPLAYFREQUENCY;
         int rc = ChangeDisplaySettingsEx(null, ref cur, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
-        return $"refresh rate -> {want} Hz: {(rc == 0 ? "OK" : $"failed ({rc})")}";
+        return new(setting, rc == 0 ? ProfileStepStatus.Applied : ProfileStepStatus.Failed,
+            $"refresh rate -> {want} Hz: {(rc == 0 ? "OK" : $"failed ({rc})")}");
     }
 }

@@ -9,8 +9,17 @@ Windows on Arm has no generic way to set a fan curve. Laptops run their own fan 
 | Adaptive (firmware default) | 5 | 8 | Efficient, Battery Saver, custom profiles |
 | Performance | 1 | 0 | Performance |
 | Balanced | 0 | 1 | — |
-| Cool | 2 | 2 | — |
-| Quiet | 3 | 3 | — |
+| Cool | 2 | 2 | — (**limits power**, see below) |
+| Quiet | 3 | 3 | — (**limits power**, see below) |
+
+**Cool and Quiet are not "more cooling".** They are HP's power-limited tables. On 2026-11-22, a steady CUDA matmul load ran at 95–96 % utilization while only the fan mode changed (no GPU clock calls, no power-scheme writes). Each change took effect within 2 s:
+
+| Fan mode | GPU under load | Throughput |
+|---|---|---|
+| Adaptive / Performance / Balanced | P0–P4, 1.6–2.3 GHz, 45–71 W | 60–92 TFLOPS |
+| Cool / Quiet | **P8, 730–890 MHz, 6–11 W**, clock reason 0x400 | 2.5–17 TFLOPS |
+
+The EC keeps the mode across a warm reboot. If a profile uses Cool or Quiet, the app warns when you pick it. The app also shows a tray warning, and `spark status` prints a hint, when the GPU stays in P8 below 1 GHz while busy without a configured cap.
 
 ```powershell
 spark fan status

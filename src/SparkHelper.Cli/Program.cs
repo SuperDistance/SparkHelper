@@ -1,4 +1,5 @@
 using System.Globalization;
+using SparkHelper.Cli;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Diagnostics;
 using SparkHelper.Core.Fan;
@@ -13,6 +14,7 @@ using SparkHelper.Core.Sensors;
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 var a = args.Select(x => x.Trim()).ToList();
 string cmd = a.Count > 0 ? a[0].ToLowerInvariant() : "status";
+if (cmd == "settings") return await SettingsCommand.RunAsync(args.Skip(1).ToArray());
 string? Opt(string name) { int i = a.IndexOf(name); return i >= 0 && i + 1 < a.Count ? a[i + 1] : null; }
 bool Flag(string name) => a.Contains(name);
 
@@ -56,6 +58,9 @@ static void Help() => Console.WriteLine("""
 SparkHelper CLI (RTX Spark / Windows on ARM)
 
   spark status                         one-shot sensors, power settings and memory split
+  spark settings schema|get            JSON settings contract or saved profiles and live Windows values
+  spark settings set [--profile NAME]  save a JSON settings patch from stdin
+  spark settings apply NAME            apply a saved profile and report outcomes as JSON
   spark monitor [--interval ms] [--csv file] [--duration s]
   spark mode [silent|balanced|turbo|<custom>]   show or apply a mode
   spark cpu [--max N] [--dc N] [--boost <mode>] [--freq-max MHz] [--freq-max-dc MHz] [--epp 0-100] [--epp-dc 0-100]
@@ -106,6 +111,12 @@ static async Task Status()
         : $"CPU W    unavailable (no readable Windows CPU rail; {hub.CpuPowerStatus})");
     foreach (var g in s.Gpus)
         Console.WriteLine($"{(g.IsNpu ? "NPU" : "GPU"),-8} {F(g.PowerW, "0.00")} W  {g.TempC?.ToString() ?? "-"} C  {g.ClockMHz?.ToString() ?? "-"}/{g.MaxClockMHz?.ToString() ?? "-"} MHz  util {g.UtilPct?.ToString() ?? "-"}%  P{g.PState?.ToString() ?? "-"}  limits: {g.ReasonsText}");
+    var statusCfg = AppConfig.Load();
+    var statusMode = statusCfg.Suspended ? null : statusCfg.Find(statusCfg.CurrentMode);
+    if (s.Gpu is { } sg && GpuClampCheck.LooksClamped(sg, statusMode))
+        Console.WriteLine("Warning  " + GpuClampCheck.Explain(sg, statusMode));
+    else if (SparkHelper.Core.Platform.HpThermalProfile.LimitsPower(statusMode?.FanMode))
+        Console.WriteLine($"Note     the {statusMode!.Name} profile uses fan mode {statusMode.FanMode}: " + SparkHelper.Core.Platform.HpThermalProfile.PowerLimitWarning);
     if (s.Battery is { } b)
         Console.WriteLine($"Battery  {b.Percent:0}%  {(b.AcOnline ? "AC" : "battery")}  rate {b.RateW:+0.0;-0.0} W{(b.SystemDrawW is double w ? $"  (system draw {w:0.0} W)" : "")}");
     if (BatteryInfo.Read() is { } bh)
@@ -279,7 +290,10 @@ async Task<int> Fan()
             Console.WriteLine(ModeManager.SaveCoolingPolicy(ac, policy));
             return 0;
         case "mode" when a.Count == 3:
-            Console.WriteLine(ModeManager.SaveFanMode(AppConfig.Load(), SparkHelper.Core.Platform.HpThermalProfile.Parse(a[2])));
+            var fanMode = SparkHelper.Core.Platform.HpThermalProfile.Parse(a[2]);
+            if (SparkHelper.Core.Platform.HpThermalProfile.LimitsPower(fanMode))
+                Console.WriteLine("Warning: " + SparkHelper.Core.Platform.HpThermalProfile.PowerLimitWarning);
+            Console.WriteLine(ModeManager.SaveFanMode(AppConfig.Load(), fanMode));
             return 0;
         case "trace":
             await FanTrace();

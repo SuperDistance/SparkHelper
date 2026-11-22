@@ -56,7 +56,7 @@ public static class TuningHelper
               <Settings>
                 <MultipleInstancesPolicy>Queue</MultipleInstancesPolicy>
                 <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-                <ExecutionTimeLimit>PT3M</ExecutionTimeLimit><Hidden>true</Hidden><StartWhenAvailable>true</StartWhenAvailable>
+                <ExecutionTimeLimit>PT5M</ExecutionTimeLimit><Hidden>true</Hidden><StartWhenAvailable>true</StartWhenAvailable>
               </Settings>
               <Actions Context="Author"><Exec><Command>"{HelperExe}"</Command><Arguments>apply-tuning</Arguments></Exec></Actions>
             </Task>
@@ -113,6 +113,9 @@ public static class TuningHelper
             // Debounce: a flapping USB-C charger fires several AC/battery events within seconds, and every transition
             // also makes the display driver reconfigure. Wait until the power source has been stable for 8 s.
             bool ac = WaitForStablePowerSource(TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(60));
+            // Going to battery downgrades (low GPU clock lock, passive cooling): only after 45 s on battery, so a brief
+            // unplug or a flaky USB-C connection does not throttle a running job. Returning to AC stays fast.
+            if (!ac) ac = WaitForStablePowerSource(BatteryDebounce, TimeSpan.FromSeconds(90));
             var cfg = AppConfig.Load();
             if (cfg.Suspended)
             {
@@ -168,6 +171,8 @@ public static class TuningHelper
         catch { }
         return result;
     }
+
+    public static readonly TimeSpan BatteryDebounce = TimeSpan.FromSeconds(45);
 
     static bool WaitForStablePowerSource(TimeSpan stable, TimeSpan max)
     {

@@ -206,6 +206,7 @@ public sealed class AppConfig
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SparkHelper");
     public static string FilePath => Path.Combine(Folder, "config.json");
     public static string LogFolder => Path.Combine(Folder, "logs");
+    public const string SettingsChangedEvent = @"Local\SparkHelper.SettingsChanged";
 
     public static AppConfig Load() => Load(locked: false);
 
@@ -214,7 +215,14 @@ public sealed class AppConfig
         AppConfig cfg;
         try { cfg = File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath)) : new(); }
         catch { cfg = new(); }
-        if (Migrate(cfg, OriginalSettings.Capture)) { if (locked) cfg.SaveUnlocked(); else cfg.Save(); }
+        if (Migrate(cfg, OriginalSettings.Capture))
+        {
+            if (locked) cfg.SaveUnlocked();
+            else
+            {
+                using (ConfigLock.Acquire()) return Load(locked: true);
+            }
+        }
         return cfg;
     }
 

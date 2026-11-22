@@ -100,10 +100,12 @@ public sealed class NvAppClient : IDisposable
         return (bb.TryGetProperty("supported", out var s) && s.GetBoolean(), bb.TryGetProperty("enabled", out var en) && en.GetBoolean());
     }
 
-    public async Task<string> SetBatteryBoostAsync(bool enabled)
+    public async Task<string> SetBatteryBoostAsync(bool enabled) => (await SetBatteryBoostWithResultAsync(enabled)).Message;
+
+    internal async Task<(bool Succeeded, string Message)> SetBatteryBoostWithResultAsync(bool enabled)
     {
         var (err, text, _) = await CallToolAsync("nvapp_client_set_laptop_feature", new { batteryBoost = enabled });
-        return err ? $"error: {text}" : (string.IsNullOrWhiteSpace(text) ? "OK" : text);
+        return (!err, err ? $"error: {text}" : (string.IsNullOrWhiteSpace(text) ? "OK" : text));
     }
 
     public void Dispose() => _http.Dispose();

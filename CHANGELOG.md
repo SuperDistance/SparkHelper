@@ -5,6 +5,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 ## [Unreleased]
 
 ### Added
+- `spark settings` provides a versioned JSON contract for tooling to discover, read and edit saved settings and explicitly apply profiles. Results distinguish completed steps from queued helper work and partial failures. The tray refreshes when settings change.
 - CPU watts in the CPU tile, CLI and sensor CSV when a Windows EMI rail reports CPU package or core power. The CPU tile shows when watts are unavailable.
 - CPU watts on RTX Spark come from NVIDIA FrameView, which the driver installs: P-core and E-core power, no admin rights, no NVIDIA app window. The session runs only while the window, hover ball or CSV log shows watts. If FrameView is unavailable, the NVIDIA app's open Performance page is the fallback. CSV identifies the source.
 - **Firmware fan mode** per profile on HP laptops (HP BIOS WMI thermal profile: Performance, Balanced, Cool, Quiet, Adaptive), applied by the tuning helper at every profile switch, at logon and after resume. The Performance profile uses the firmware's Performance fan table; on the OmniBook X N1X it removed ~13 % more heat at the same temperature limit. `spark fan mode`, and a Fan mode setting in Tuning & settings. Restore and helper removal return it to Adaptive.
@@ -40,6 +41,9 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 - **Restore Windows defaults** now stays in effect: auto-switch no longer re-applies a profile right after it (or on the next AC/battery change or start) until you pick a profile again.
 
 ### Fixed
+- **GPU stuck at ~800 MHz / 6 W under load**: traced to the HP firmware fan mode Cool (also Quiet), which are power-limited tables; measured P8 at 730–890 MHz versus 1.6–2.3 GHz in Adaptive/Performance/Balanced. The fan-mode list now says "limits power", picking Cool/Quiet asks first, and a self-check warns (tray, `spark status`) when the GPU sits in P8 below 1 GHz while busy without a configured cap.
+- A profile apply re-activated the Windows power scheme once per value (~16 "reset policy scheme" events per apply). Unchanged values are no longer written, and the scheme is re-activated once per apply.
+- Auto-switch waits 45 s on battery before switching to the battery profile, so a short unplug does not lock the GPU to Battery Saver clocks; switching back to AC stays fast. Helper task time limit raised to 5 min.
 - Settings could be lost when the tray app, the CLI and the tuning helper wrote `config.json` at the same time (each saved its own full copy). Changes are now locked read-modify-writes, and the helper's own state moved to `helper-state.json`. This also fixes re-capping the GPU after Uncap being skipped as "already active".
 - Tuning & settings sliders now also apply after keyboard changes (arrows, PgUp/PgDn, Home/End), not only on mouse release.
 - CSV logs write empty fields for missing values instead of "–".

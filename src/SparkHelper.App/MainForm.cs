@@ -53,7 +53,7 @@ internal sealed class MainForm : Form
         if (dpi > 1.01f) Scale(new SizeF(dpi, dpi));
         BuildTray();
         LoadControls();
-        if (Cfg.HoverBall) ShowBall(true);
+        SyncHoverBall();
 
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _timer.Interval = Math.Max(500, Cfg.RefreshMs);
@@ -74,7 +74,10 @@ internal sealed class MainForm : Form
     /// <summary>A second launch shows this window; <c>SparkHelper.exe --exit</c> quits cleanly (closes the FrameView session).</summary>
     void ListenForSecondInstance()
     {
-        foreach (var (name, action) in new (string, Action)[] { (ShowEvent, ShowWindow), (ExitEvent, ExitWithCleanup) })
+        foreach (var (name, action) in new (string, Action)[]
+        {
+            (ShowEvent, ShowWindow), (ExitEvent, ExitWithCleanup), (AppConfig.SettingsChangedEvent, ReloadSettings),
+        })
         {
             var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
             var wait = ThreadPool.RegisterWaitForSingleObject(ev, (_, _) =>
@@ -83,6 +86,16 @@ internal sealed class MainForm : Form
             }, null, Timeout.Infinite, executeOnlyOnce: false);
             _signals.Add((ev, wait));
         }
+    }
+
+    void ReloadSettings()
+    {
+        if (_exiting) return;
+        Cfg = AppConfig.Load();
+        SyncHoverBall();
+        LoadControls();
+        UpdateTrayIcon();
+        if (_advanced is { IsDisposed: false }) _advanced.Reload();
     }
 
     // ------------------------------------------------------------------ layout (96-dpi units, scaled once)
@@ -312,17 +325,28 @@ internal sealed class MainForm : Form
 
     internal void ShowBall(bool on)
     {
-        if (on && _ball is null)
+        Cfg = AppConfig.Update(c => c.HoverBall = on);
+        SyncHoverBall();
+        LoadControls();
+    }
+
+    void SyncHoverBall()
+    {
+        if (Cfg.HoverBall && _ball is null)
         {
             _ball = new HoverBall(this);
-            _ball.FormClosed += (_, _) => { _ball = null; if (!_exiting) { Cfg = AppConfig.Update(c => c.HoverBall = false); LoadControls(); } };
+            _ball.FormClosed += (_, _) =>
+            {
+                _ball = null;
+                if (_exiting || !Cfg.HoverBall) return;
+                Cfg = AppConfig.Update(c => c.HoverBall = false);
+                LoadControls();
+            };
             _ball.Show();
             _ball.SetProfile(Cfg.CurrentMode);
             if (_last is not null) _ball.Update(_last);
         }
-        else if (!on && _ball is not null) _ball.Close();
-        Cfg = AppConfig.Update(c => c.HoverBall = on);
-        LoadControls();
+        else if (!Cfg.HoverBall) _ball?.Close();
     }
 
     internal async Task CycleProfileAsync()
@@ -338,9 +362,12 @@ internal sealed class MainForm : Form
         BeginInvoke(async () =>
         {
             string before = Cfg.CurrentMode;
-            if (Core.Service.TuningHelper.IsInstalled) await Task.Delay(12000);   // helper debounces 8 s, then applies
+            // The helper waits 8 s on AC, and 45 s on battery so a short unplug does not downgrade a running job.
+            var settle = ModeManager.OnAc() ? TimeSpan.FromSeconds(12) : Core.Service.TuningHelper.BatteryDebounce + TimeSpan.FromSeconds(15);
+            if (Core.Service.TuningHelper.IsInstalled) await Task.Delay(settle);
             else
             {
+                if (!ModeManager.OnAc()) { await Task.Delay(Core.Service.TuningHelper.BatteryDebounce); if (ModeManager.OnAc()) return; }
                 Cfg = AppConfig.Load();
                 if (Cfg.AutoSwitch && !Cfg.Suspended && Cfg.Find(Cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != Cfg.CurrentMode)
                     await ModeManager.ApplyAsync(Cfg, target, remember: false);
@@ -433,6 +460,8 @@ internal sealed class MainForm : Form
     // ------------------------------------------------------------------ sampling
     static string F(double? v, string fmt = "0") => v is double d ? d.ToString(fmt, CultureInfo.InvariantCulture) : "–";
 
+    readonly GpuClampCheck _clamp = new();
+
     void Tick()
     {
         SensorSnapshot s;
@@ -446,6 +475,11 @@ internal sealed class MainForm : Form
         _tray.Text = tip.Length > 127 ? tip[..127] : tip;
         WriteCsv(s);
         CheckStalls();
+        if (_clamp.Observe(g, Cfg.Suspended ? null : Cfg.Find(Cfg.CurrentMode), DateTime.Now) is string clamp)
+        {
+            Status(clamp);
+            _tray.ShowBalloonTip(10_000, "GPU held at low clocks", clamp, ToolTipIcon.Warning);
+        }
         if (!Visible) return;
         if (!_boost.Enabled && DateTime.Now - _boostChecked > TimeSpan.FromSeconds(60)) _ = RefreshBatteryBoostAsync();
 

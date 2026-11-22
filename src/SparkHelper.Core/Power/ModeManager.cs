@@ -3,6 +3,10 @@ using SparkHelper.Core.NvApp;
 
 namespace SparkHelper.Core.Power;
 
+public enum ProfileStepStatus { Applied, Queued, Skipped, Failed }
+
+public sealed record ProfileApplyStep(string Setting, ProfileStepStatus Status, string Message);
+
 public static class ModeManager
 {
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -23,35 +27,49 @@ public static class ModeManager
     /// Applies a mode and returns a human-readable log of each step. A user choice (<paramref name="remember"/>)
     /// becomes the profile for the current power source, like G-Helper's per-source modes.
     /// </summary>
-    public static async Task<List<string>> ApplyAsync(AppConfig cfg, ModeProfile mode, bool remember = true)
+    public static async Task<List<string>> ApplyAsync(AppConfig cfg, ModeProfile mode, bool remember = true) =>
+        (await ApplyWithResultsAsync(cfg, mode, remember)).Select(step => step.Message).ToList();
+
+    public static async Task<List<ProfileApplyStep>> ApplyWithResultsAsync(AppConfig cfg, ModeProfile mode, bool remember = true)
     {
         bool onAc = OnAc();
-        var log = new List<string>();
+        var log = new List<ProfileApplyStep>();
         var orig = cfg.Originals ?? OriginalSettings.Capture();
+        void Add(string setting, string message, uint status) => log.Add(new(setting, status switch
+        {
+            0 => ProfileStepStatus.Applied,
+            PowerControl.StatusEnergySaver => ProfileStepStatus.Skipped,
+            _ => ProfileStepStatus.Failed,
+        }, Step(message, status)));
 
+        // One power-scheme re-activation for the whole profile (not one per value), and none if nothing changed.
+        using (PowerControl.BeginBatch())
+        {
         var overlay = PowerControl.ParseOverlay(mode.Overlay);
-        log.Add(Step($"Power mode -> {overlay}", PowerControl.SetOverlay(overlay)));
-        log.Add(Step($"CPU max (AC) -> {mode.CpuMaxAc}%", PowerControl.SetCpuMax(true, mode.CpuMaxAc)));
-        log.Add(Step($"CPU max (battery) -> {mode.CpuMaxDc}%", PowerControl.SetCpuMax(false, mode.CpuMaxDc)));
+        Add("overlay", $"Power mode -> {overlay}", PowerControl.SetOverlay(overlay));
+        Add("cpuMaxAc", $"CPU max (AC) -> {mode.CpuMaxAc}%", PowerControl.SetCpuMax(true, mode.CpuMaxAc));
+        Add("cpuMaxDc", $"CPU max (battery) -> {mode.CpuMaxDc}%", PowerControl.SetCpuMax(false, mode.CpuMaxDc));
         var bAc = mode.BoostAc ?? orig.BoostAc; var bDc = mode.BoostDc ?? orig.BoostDc;
-        log.Add(Step($"CPU boost (AC) -> {bAc}", PowerControl.SetBoost(true, bAc)));
-        log.Add(Step($"CPU boost (battery) -> {bDc}", PowerControl.SetBoost(false, bDc)));
+        Add("boostAc", $"CPU boost (AC) -> {bAc}", PowerControl.SetBoost(true, bAc));
+        Add("boostDc", $"CPU boost (battery) -> {bDc}", PowerControl.SetBoost(false, bDc));
         var cAc = ResolveCooling(true, mode.CoolingAc, orig);
         var cDc = ResolveCooling(false, mode.CoolingDc, orig);
-        log.Add(Step($"Cooling policy (AC) -> {cAc}", PowerControl.SetCooling(true, cAc)));
-        log.Add(Step($"Cooling policy (battery) -> {cDc}", PowerControl.SetCooling(false, cDc)));
+        Add("coolingAc", $"Cooling policy (AC) -> {cAc}", PowerControl.SetCooling(true, cAc));
+        Add("coolingDc", $"Cooling policy (battery) -> {cDc}", PowerControl.SetCooling(false, cDc));
 
         // CPPC: EPP and frequency cap. A mode value applies to both core classes; null restores each class's original.
         foreach (bool ac in new[] { true, false })
         {
             string where = ac ? "AC" : "battery";
+            string suffix = ac ? "Ac" : "Dc";
             uint? epp = ac ? mode.EppAc : mode.EppDc;
             uint eppE = epp ?? (ac ? orig.EppEAc : orig.EppEDc) ?? 30, eppP = epp ?? (ac ? orig.EppPAc : orig.EppPDc) ?? 30;
-            log.Add(Step($"EPP ({where}) -> E {eppE} / P {eppP}", PowerControl.SetEpp(ac, eppE, false) | PowerControl.SetEpp(ac, eppP, true)));
+            Add("epp" + suffix, $"EPP ({where}) -> E {eppE} / P {eppP}", PowerControl.SetEpp(ac, eppE, false) | PowerControl.SetEpp(ac, eppP, true));
             uint? f = ac ? mode.CpuFreqMaxAc : mode.CpuFreqMaxDc;
             uint fE = f ?? (ac ? orig.FreqMaxEAc : orig.FreqMaxEDc) ?? 0, fP = f ?? (ac ? orig.FreqMaxPAc : orig.FreqMaxPDc) ?? 0;
-            log.Add(Step($"CPU freq cap ({where}) -> {(fE == 0 && fP == 0 ? "none" : $"E {fE} / P {fP} MHz")}",
-                PowerControl.SetCpuFreqMax(ac, fE, false) | PowerControl.SetCpuFreqMax(ac, fP, true)));
+            Add("cpuFreqMax" + suffix, $"CPU freq cap ({where}) -> {(fE == 0 && fP == 0 ? "none" : $"E {fE} / P {fP} MHz")}",
+                PowerControl.SetCpuFreqMax(ac, fE, false) | PowerControl.SetCpuFreqMax(ac, fP, true));
+        }
         }
 
         if (mode.BatteryBoost is bool bb)
@@ -59,15 +77,20 @@ public static class ModeManager
             try
             {
                 using var nv = new NvAppClient();
-                log.Add(await nv.ConnectAsync() ? $"Battery Boost -> {(bb ? "on" : "off")}: {await nv.SetBatteryBoostAsync(bb)}"
-                                                : "Battery Boost: NVIDIA app MCP server not reachable");
+                if (await nv.ConnectAsync())
+                {
+                    var (succeeded, message) = await nv.SetBatteryBoostWithResultAsync(bb);
+                    log.Add(new("batteryBoost", succeeded ? ProfileStepStatus.Applied : ProfileStepStatus.Failed,
+                        $"Battery Boost -> {(bb ? "on" : "off")}: {message}"));
+                }
+                else log.Add(new("batteryBoost", ProfileStepStatus.Skipped, "Battery Boost: NVIDIA app MCP server not reachable"));
             }
-            catch (Exception e) { log.Add($"Battery Boost: {e.Message}"); }
+            catch (Exception e) { log.Add(new("batteryBoost", ProfileStepStatus.Failed, $"Battery Boost: {e.Message}")); }
         }
 
         // Display modes belong to the user's desktop; the tuning helper task runs in session 0 and leaves this to the app.
         if (cfg.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId != 0)
-            log.Add(DisplayRefresh.Apply(mode.Name.Equals("Battery Saver", StringComparison.OrdinalIgnoreCase) ? "60" : "max"));
+            log.Add(DisplayRefresh.ApplyWithResult(mode.Name.Equals("Battery Saver", StringComparison.OrdinalIgnoreCase) ? "60" : "max"));
 
         // Save only what this call owns (read-modify-write), so a stale in-memory copy cannot undo other changes.
         var saved = AppConfig.Update(c =>
@@ -79,6 +102,7 @@ public static class ModeManager
         cfg.CurrentMode = mode.Name; cfg.AcProfile = saved.AcProfile; cfg.BatteryProfile = saved.BatteryProfile; cfg.Suspended = false;
 
         // GPU clock cap needs admin: apply directly when elevated, otherwise via the installed helper task (no UAC).
+        bool helperTriggered = false;
         if (mode.GpuMaxClockMHz is uint cap)
         {
             string what = cap == 0 ? "GPU clock -> uncapped" : $"GPU clock cap -> {cap} MHz";
@@ -86,26 +110,32 @@ public static class ModeManager
             {
                 int rc = cap == 0 ? Tuning.GpuTuning.ResetClocks() : Tuning.GpuTuning.LockClocks(0, cap);
                 if (rc == 0) HelperState.Set(new GpuCapState(cap, DateTime.Now));
-                log.Add($"{what}: {Tuning.GpuTuning.Describe(rc)}");
+                var status = rc == 0 ? ProfileStepStatus.Applied : ProfileStepStatus.Failed;
+                log.Add(new("gpuMaxClockMHz", status, $"{what}: {Tuning.GpuTuning.Describe(rc)}"));
             }
-            else if (Service.TuningHelper.TriggerApply())
-                log.Add($"{what}: OK (via tuning helper)");
             else
-                log.Add($"{what}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)");
+            {
+                helperTriggered = Service.TuningHelper.TriggerApply();
+                log.Add(helperTriggered
+                    ? new("gpuMaxClockMHz", ProfileStepStatus.Queued, $"{what}: OK (via tuning helper)")
+                    : new("gpuMaxClockMHz", ProfileStepStatus.Skipped,
+                        $"{what}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)"));
+            }
         }
 
         // Firmware fan mode (HP thermal profile) also needs admin; the helper run triggered above applies it too.
         if (Platform.HpThermalProfile.IsPresent)
-            log.Add(ApplyFanMode(mode.FanMode ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: mode.GpuMaxClockMHz is not null));
+            log.Add(ApplyFanMode(mode.FanMode ?? Platform.FirmwareThermal.Adaptive, helperTriggered));
         return log;
     }
 
-    static string ApplyFanMode(Platform.FirmwareThermal fan, bool helperAlreadyTriggered)
+    static ProfileApplyStep ApplyFanMode(Platform.FirmwareThermal fan, bool helperAlreadyTriggered)
     {
-        if (Elevation.IsElevated) return Platform.HpThermalProfile.Apply(fan);
-        if (helperAlreadyTriggered ? Service.TuningHelper.IsInstalled : Service.TuningHelper.TriggerApply())
-            return $"Fan mode -> {fan}: OK (via tuning helper)";
-        return $"Fan mode -> {fan}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)";
+        if (Elevation.IsElevated) return Platform.HpThermalProfile.ApplyWithResult(fan);
+        if (helperAlreadyTriggered || Service.TuningHelper.TriggerApply())
+            return new("fanMode", ProfileStepStatus.Queued, $"Fan mode -> {fan}: OK (via tuning helper)");
+        return new("fanMode", ProfileStepStatus.Skipped,
+            $"Fan mode -> {fan}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)");
     }
 
     /// <summary>Saves the current profile's firmware fan mode (null = firmware default) and applies it.</summary>
@@ -121,7 +151,7 @@ public static class ModeManager
             name = mode.Name;
         });
         if (cfg.Find(name!) is { } mine) mine.FanMode = stored;
-        return $"{name}: {ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false)}";
+        return $"{name}: {ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false).Message}";
     }
 
     internal static CoolingPolicy ResolveCooling(bool ac, CoolingPolicy? policy, OriginalSettings? originals) =>
@@ -207,6 +237,7 @@ public static class ModeManager
         // user's session: the helper task runs in session 0, where display modes are not the user's.
         string? display = cfg.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId != 0
             ? DisplayRefresh.Apply("max") : null;
+        using var batch = PowerControl.BeginBatch();   // one scheme re-activation (synchronous method: same thread)
         return new List<string?>
         {
             gpu,

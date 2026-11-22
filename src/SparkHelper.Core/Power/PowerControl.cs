@@ -73,6 +73,7 @@ public static class PowerControl
     public static uint SetOverlay(PowerOverlay mode)
     {
         if (EnergySaverOn && mode != PowerOverlay.Efficiency) return StatusEnergySaver;
+        if (mode != PowerOverlay.Unknown && GetOverlay() == mode) return 0;   // already active: no policy reset
         var g = mode switch
         {
             PowerOverlay.Efficiency => OverlayEfficiency,
@@ -98,13 +99,38 @@ public static class PowerControl
         return st == 0 ? v : null;
     }
 
+    // Each PowerSetActiveScheme makes Windows reset the policy (System log, UserModePowerService event 12) and re-plumb
+    // power state to drivers; a profile used to cause ~16 of them in one second. Writes that change nothing are skipped,
+    // and inside BeginBatch() the scheme is re-activated once at the end.
+    [ThreadStatic] static int _batchDepth;
+    [ThreadStatic] static bool _batchDirty;
+
+    /// <summary>Defers re-activating the power scheme until the returned scope is disposed (once, and only if a value changed).</summary>
+    public static IDisposable BeginBatch() { _batchDepth++; return new BatchScope(); }
+
+    sealed class BatchScope : IDisposable
+    {
+        bool _done;
+        public void Dispose()
+        {
+            if (_done) return;
+            _done = true;
+            if (--_batchDepth > 0 || !_batchDirty) return;
+            _batchDirty = false;
+            var scheme = ActiveScheme();
+            Win32.PowerSetActiveScheme(IntPtr.Zero, ref scheme);
+        }
+    }
+
     static uint Write(Guid sub, Guid setting, bool ac, uint value)
     {
+        if (Read(sub, setting, ac) == value) return 0;   // already set: no write, no scheme reset
         var scheme = ActiveScheme();
         uint st = ac ? Win32.PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, value)
                      : Win32.PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, value);
-        if (st == 0) Win32.PowerSetActiveScheme(IntPtr.Zero, ref scheme);   // re-apply so the change takes effect now
-        return st;
+        if (st != 0) return st;
+        if (_batchDepth > 0) { _batchDirty = true; return 0; }
+        return Win32.PowerSetActiveScheme(IntPtr.Zero, ref scheme);   // re-apply so the change takes effect now
     }
 
     // ---- CPU cap (the only CPU power lever Windows exposes on this platform)

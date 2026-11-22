@@ -1,4 +1,5 @@
 using System.Management;
+using SparkHelper.Core.Power;
 
 namespace SparkHelper.Core.Platform;
 
@@ -41,8 +42,20 @@ public static class HpThermalProfile
     public static string Label(FirmwareThermal? mode) => mode switch
     {
         null or FirmwareThermal.Adaptive => "Adaptive (firmware default)",
+        FirmwareThermal.Performance => "Performance (strongest fan)",
+        FirmwareThermal.Cool or FirmwareThermal.Quiet => $"{mode} (limits power: GPU ~8 W)",
         _ => mode.Value.ToString(),
     };
+
+    /// <summary>
+    /// Cool and Quiet are HP's power-limited tables, not "more cooling": measured on the OmniBook X N1X under a steady CUDA
+    /// load, both held the GPU in P8 at ~730-890 MHz and 6-11 W within 2 s (5-17 TFLOPS instead of 60-90).
+    /// </summary>
+    public static bool LimitsPower(FirmwareThermal? mode) => mode is FirmwareThermal.Cool or FirmwareThermal.Quiet;
+
+    public const string PowerLimitWarning =
+        "Cool and Quiet are HP's power-limited fan tables: under load the GPU is held at ~800 MHz / ~8 W (about 1/5 of " +
+        "its throughput). For more cooling use Performance.";
 
     /// <summary>Parses CLI/config words: performance, balanced, cool, quiet, adaptive (or default/auto).</summary>
     public static FirmwareThermal? Parse(string s) => s.Trim().ToLowerInvariant() switch
@@ -63,19 +76,24 @@ public static class HpThermalProfile
     }
 
     /// <summary>Writes <paramref name="mode"/> unless it is already active; returns a log line. Needs administrator rights.</summary>
-    public static string Apply(FirmwareThermal mode)
+    public static string Apply(FirmwareThermal mode) => ApplyWithResult(mode).Message;
+
+    internal static ProfileApplyStep ApplyWithResult(FirmwareThermal mode)
     {
+        const string setting = "fanMode";
         try
         {
-            if (Get() == mode) return $"Fan mode {mode}: already active";
+            if (Get() == mode) return new(setting, ProfileStepStatus.Applied, $"Fan mode {mode}: already active");
             var (rc, _) = Call("hpqBIOSInt0", Write, [(byte)mode, 0, 0, 0]);
-            if (rc != 0) return $"Fan mode {mode}: HP BIOS returned {rc}";
-            return Get() == mode ? $"Fan mode -> {mode}: OK" : $"Fan mode {mode}: written, read-back differs";
+            if (rc != 0) return new(setting, ProfileStepStatus.Failed, $"Fan mode {mode}: HP BIOS returned {rc}");
+            return Get() == mode
+                ? new(setting, ProfileStepStatus.Applied, $"Fan mode -> {mode}: OK")
+                : new(setting, ProfileStepStatus.Failed, $"Fan mode {mode}: written, read-back differs");
         }
         catch (Exception e) when (e is ManagementException or UnauthorizedAccessException or InvalidOperationException
                                     or System.Runtime.InteropServices.COMException)
         {
-            return $"Fan mode {mode}: {e.Message.Trim()}";
+            return new(setting, ProfileStepStatus.Failed, $"Fan mode {mode}: {e.Message.Trim()}");
         }
     }
 
