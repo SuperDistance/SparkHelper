@@ -5,6 +5,25 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 ## [Unreleased]
 
 ### Added
+- **New UI without scrolling**: compact main window (profile cards, auto-switch, live tiles + graphs, memory, quick
+  toggles) and a two-column *Tuning & settings* window; custom-drawn cards, tiles, toggles and buttons.
+- **Hover ball**: floating per-pixel-alpha live-stats bubble (click = next profile, drag/snap, double-click = open).
+- **Battery health** (design vs full-charge capacity, cycles) via the battery class driver; runtime estimate.
+- `spark draintest`: idle drain and estimated runtime per profile, measured with the fuel gauge only.
+- `spark events` + tray **stall alerts**: summarises display-driver black-screen live dumps and what preceded them.
+- Opt-in **auto refresh rate** (60 Hz in Battery Saver, max otherwise).
+- **xUnit test project** (44 tests: parsers, memory model, planner, reconciliation, config migrations, descriptions);
+  CI and the release script run it.
+
+### Changed
+- Tuning helper debounces AC/battery flapping (8 s stable) and skips locked-clock calls when the cap is already active
+  since the last boot / standby exit.
+- Tray polls every 5 s on battery when hidden (each NVML call can wake a power-gated GPU).
+- Config is written atomically (temp file + rename); migrations are a pure, testable `AppConfig.Migrate`.
+- Shorter built-in profile descriptions (config v6, user-edited text kept).
+- Battery Boost retries every minute while the NVIDIA app's agent endpoint is unavailable and explains why in a tooltip.
+
+### Added (brand)
 - Brand: "spark in a tuning dial" mark (`assets/brand`: SVG, 512 px PNG, multi-size `app.ico`, GitHub social preview),
   embedded as the exe/window icon; mint brand accent replaces NVIDIA green in the UI.
 - Tray icon is now the spark glyph in the active profile's colour (ember / mint / sky / slate), rendered at the exact

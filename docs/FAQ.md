@@ -28,5 +28,23 @@ Sustained GPU throughput varies with the firmware's thermal state; run `spark pe
 **How do I undo everything?**
 System › Restore Windows defaults, then Tuning › Remove. GPU clock caps also reset on reboot.
 
+### The screen freezes / goes black for a moment
+
+On current RTX Spark drivers Windows records *black-screen live dumps* (codes 0x1A8 / 0x1B8, in
+`C:\Windows\LiveKernelReports\WATCHDOG`) when the display driver fails to bring the screen back. On the development
+machine this happened 19 times in one day — **hours before SparkHelper was first run** — after Modern Standby exit, after
+AC/battery changes and during heavy GPU work. It is a driver/platform issue, not caused by a profile.
+
+What SparkHelper does about it:
+- `spark events` lists every stall and what happened just before (standby, AC/battery change, or GPU work) — attach it to
+  an NVIDIA bug report together with the dump files.
+- The tray app alerts you when a new stall is recorded, so it is not mistaken for SparkHelper misbehaving.
+- The tuning helper waits until the power source has been stable for 8 s and skips GPU clock calls when the cap is
+  already active, so it does not poke the driver during a transition.
+
+What you can do: check the USB-C cable/charger if `spark events` shows many AC/battery changes within seconds (a loose
+connection makes the display driver re-initialise each time), keep the NVIDIA driver up to date, and leave
+*Auto refresh rate* off (display mode changes are also driver transitions).
+
 **Does it collect data?**
 No telemetry, no network access except the optional local NVIDIA app endpoint on `127.0.0.1`.

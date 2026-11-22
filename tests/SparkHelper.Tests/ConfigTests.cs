@@ -1,0 +1,102 @@
+using SparkHelper.Core.Config;
+using SparkHelper.Core.Power;
+using Xunit;
+
+namespace SparkHelper.Tests;
+
+public class ConfigTests
+{
+    static OriginalSettings FakeOriginals() => new()
+    {
+        Overlay = "balanced", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
+        LidAc = LidAction.Sleep, LidDc = LidAction.Sleep, CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Passive,
+        EppEAc = 30, EppEDc = 30, EppPAc = 45, EppPDc = 45, FreqMaxEAc = 0, FreqMaxEDc = 0, FreqMaxPAc = 0, FreqMaxPDc = 0,
+    };
+
+    [Fact]
+    public void Defaults_HaveThreeUniqueProfilesWithSaneCaps()
+    {
+        var d = ModeProfile.Defaults();
+        Assert.Equal(new[] { "Performance", "Efficient", "Battery Saver" }, d.Select(m => m.Name));
+        Assert.All(d, m => Assert.False(string.IsNullOrWhiteSpace(m.Description)));
+        Assert.All(d, m => Assert.InRange(m.GpuMaxClockMHz ?? 0, 0u, 3003u));
+        Assert.All(d, m => Assert.InRange(m.EppAc ?? 0, 0u, 100u));
+        Assert.Contains(d, m => m.Name == ModeProfile.DefaultModeName);
+    }
+
+    [Fact]
+    public void FreshConfig_CapturesOriginalsAndIsCurrent()
+    {
+        var cfg = new AppConfig();
+        Assert.True(AppConfig.Migrate(cfg, FakeOriginals));
+        Assert.Equal(AppConfig.CurrentConfigVersion, cfg.ConfigVersion);
+        Assert.NotNull(cfg.Originals);
+        Assert.Equal(ModeProfile.DefaultModeName, cfg.CurrentMode);
+        Assert.False(AppConfig.Migrate(cfg, FakeOriginals));   // idempotent
+    }
+
+    [Fact]
+    public void V1Config_MigratesLegacyModesAndKeepsCustomOnes()
+    {
+        const string v1 = """
+        {
+          "CurrentMode": "Silent",
+          "Modes": [
+            { "Name": "Silent", "Overlay": "efficiency", "CpuMaxAc": 80, "CpuMaxDc": 70 },
+            { "Name": "Balanced", "Overlay": "balanced", "CpuMaxAc": 100, "CpuMaxDc": 100 },
+            { "Name": "Turbo", "Overlay": "performance", "CpuMaxAc": 100, "CpuMaxDc": 100 },
+            { "Name": "My LLM", "Overlay": "performance", "CpuMaxAc": 100, "CpuMaxDc": 100, "GpuMaxClockMHz": 2100 }
+          ],
+          "Originals": { "Overlay": "balanced", "CpuMaxAc": 100, "CpuMaxDc": 100, "BoostAc": "Aggressive", "BoostDc": "Aggressive", "LidAc": "Sleep", "LidDc": "Sleep" }
+        }
+        """;
+        var cfg = AppConfig.FromJson(v1);
+        Assert.True(AppConfig.Migrate(cfg, FakeOriginals));
+        Assert.Equal(AppConfig.CurrentConfigVersion, cfg.ConfigVersion);
+        Assert.Equal(new[] { "Performance", "Efficient", "Battery Saver", "My LLM" }, cfg.Modes.Select(m => m.Name));
+        Assert.Equal("Battery Saver", cfg.CurrentMode);                 // Silent -> Battery Saver
+        Assert.Equal(2100u, cfg.Find("My LLM")!.GpuMaxClockMHz);         // custom profile untouched
+        Assert.True(cfg.AutoSwitch);
+        Assert.Equal(("Efficient", "Battery Saver"), (cfg.AcProfile, cfg.BatteryProfile));
+        Assert.Equal(CoolingPolicy.Active, cfg.Originals!.CoolingAc);
+    }
+
+    [Fact]
+    public void V5Config_GetsShortDescriptionsOnlyWhenUnedited()
+    {
+        var cfg = new AppConfig { ConfigVersion = 5, Originals = FakeOriginals(), Modes = ModeProfile.Defaults() };
+        cfg.Find("Performance")!.Description = "Highest sustained performance, no caps";   // old default text
+        cfg.Find("Efficient")!.Description = "my own words";                               // user edit
+        AppConfig.Migrate(cfg, FakeOriginals);
+        Assert.Equal("No caps, maximum boost", cfg.Find("Performance")!.Description);
+        Assert.Equal("my own words", cfg.Find("Efficient")!.Description);
+    }
+
+    [Fact]
+    public void AutoSwitchTargets_AreRepairedWhenProfileDeleted()
+    {
+        var cfg = new AppConfig { ConfigVersion = AppConfig.CurrentConfigVersion, Originals = FakeOriginals(), Modes = ModeProfile.Defaults(), AcProfile = "Gone", BatteryProfile = "Also gone" };
+        Assert.True(AppConfig.Migrate(cfg, FakeOriginals));
+        Assert.Equal("Efficient", cfg.AcProfile);
+        Assert.Equal("Efficient", cfg.BatteryProfile);
+    }
+
+    [Fact]
+    public void ProfileFor_FollowsPowerSource()
+    {
+        var cfg = new AppConfig { AcProfile = "Performance", BatteryProfile = "Battery Saver" };
+        Assert.Equal("Performance", cfg.ProfileFor(true));
+        Assert.Equal("Battery Saver", cfg.ProfileFor(false));
+    }
+
+    [Fact]
+    public void JsonRoundTrip_PreservesNewFields()
+    {
+        var cfg = new AppConfig { HoverBall = true, HoverBallX = 10, HoverBallY = 20, AutoRefreshRate = true, GpuCapApplied = new GpuCapState(1500, new DateTime(2026, 1, 2)) };
+        var back = AppConfig.FromJson(cfg.ToJson());
+        Assert.True(back.HoverBall);
+        Assert.Equal((10, 20), (back.HoverBallX, back.HoverBallY));
+        Assert.True(back.AutoRefreshRate);
+        Assert.Equal(1500u, back.GpuCapApplied!.Mhz);
+    }
+}

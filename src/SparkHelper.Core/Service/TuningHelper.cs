@@ -106,8 +106,10 @@ public static class TuningHelper
         var sw = Stopwatch.StartNew();
         try
         {
+            // Debounce: a flapping USB-C charger fires several AC/battery events within seconds, and every transition
+            // also makes the display driver reconfigure. Wait until the power source has been stable for 8 s.
+            bool ac = WaitForStablePowerSource(TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(60));
             var cfg = AppConfig.Load();
-            bool ac = Power.ModeManager.OnAc();
             if (cfg.AutoSwitch)
             {
                 string want = cfg.ProfileFor(ac);
@@ -152,7 +154,46 @@ public static class TuningHelper
         return result;
     }
 
+    static bool WaitForStablePowerSource(TimeSpan stable, TimeSpan max)
+    {
+        var total = Stopwatch.StartNew();
+        bool state = Power.ModeManager.OnAc();
+        var since = Stopwatch.StartNew();
+        while (since.Elapsed < stable && total.Elapsed < max)
+        {
+            Thread.Sleep(500);
+            bool now = Power.ModeManager.OnAc();
+            if (now != state) { state = now; since.Restart(); }
+        }
+        return state;
+    }
+
+    /// <summary>
+    /// Locked clocks persist until reboot, driver reset or (to be safe) standby. Skip the driver call when the same cap
+    /// was already applied after the last boot and the last Modern Standby exit: every NVML locked-clocks call during a
+    /// display transition is a chance to extend a stall.
+    /// </summary>
+    static bool AlreadyApplied(AppConfig cfg, uint cap)
+    {
+        if (cfg.GpuCapApplied is not { } a || a.Mhz != cap) return false;
+        var boot = DateTime.Now - TimeSpan.FromMilliseconds(Environment.TickCount64);
+        if (a.At < boot) return false;
+        var standbyExit = Diagnostics.EventReport.LastStandbyExit();
+        return standbyExit is null || a.At > standbyExit.Value;
+    }
+
     static string ApplyGpuCap(AppConfig cfg)
+    {
+        var mode0 = cfg.Find(cfg.CurrentMode);
+        uint want = mode0 is null ? 0 : mode0.GpuMaxClockMHz ?? uint.MaxValue;
+        if (want != uint.MaxValue && AlreadyApplied(cfg, want))
+            return $"profile '{cfg.CurrentMode}': GPU cap {(want == 0 ? "none" : $"{want} MHz")} already active, skipped";
+        string res = ApplyGpuCapCore(cfg);
+        if (want != uint.MaxValue && res.EndsWith("OK")) { cfg.GpuCapApplied = new GpuCapState(want, DateTime.Now); cfg.Save(); }
+        return res;
+    }
+
+    static string ApplyGpuCapCore(AppConfig cfg)
     {
         var mode = cfg.Find(cfg.CurrentMode);
         // No matching profile (e.g. "Windows" after Restore) means: driver defaults, i.e. uncapped.

@@ -49,7 +49,7 @@ public static class AllocationStore
     }
 
     /// <summary>DXGI is the ground truth for what is active right now (dedicated = carve-out, MiB).</summary>
-    static GpuAllocationInfo Reconcile(GpuAllocationInfo i, MemoryReport m)
+    internal static GpuAllocationInfo Reconcile(GpuAllocationInfo i, MemoryReport m)
     {
         if (m.CarveoutGB is not double gb) return i;
         int liveMiB = (int)Math.Round(gb * 1024);

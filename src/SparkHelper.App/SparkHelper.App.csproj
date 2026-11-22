@@ -6,6 +6,8 @@
     <RootNamespace>SparkHelper.App</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>..\..\assets\brand\app.ico</ApplicationIcon>
+    <!-- UI is built in code, never in the WinForms designer: designer-serialization attributes are not needed. -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SparkHelper.Core\SparkHelper.Core.csproj" />

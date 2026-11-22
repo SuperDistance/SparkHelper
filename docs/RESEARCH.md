@@ -178,6 +178,39 @@ Balanced→Efficient, Silent→Battery Saver, custom modes kept).
 Gotcha: WSL could not see `%LOCALAPPDATA%\shb\…` paths from an elevated run, so the GPU load script is now piped to
 `python -` over stdin instead of passed as a `/mnt/c/...` path.
 
+### Display stalls ("halts") — 2026-11-21
+
+Application log, WER `LiveKernelEvent`: 507 live dumps in 19 bursts over 12 h, always the triplet **0x1A8**
+(VIDEO_DXGKRNL_BLACK_SCREEN_LIVEDUMP), **0x1B8** (VIDEO_MINIPORT_BLACK_SCREEN_LIVEDUMP) and **0x31C8** (likely the
+power-button-hold live dump variant of 0x1C8), filed under `LiveKernelReports\WATCHDOG`.
+
+| Preceded by | Bursts |
+|---|---|
+| Modern Standby exit (Kernel-Power 507) | 13:11, 17:42, 17:47 |
+| AC/battery change, incl. flapping (105 ×3–6 within seconds) | 16:06, 16:25, 21:03, 21:16, 21:19 |
+| nothing (heavy GPU / WSL CUDA work) | 13:26, 16:09–16:37, 17:50, 19:00–20:20 |
+
+The first bursts predate SparkHelper (first run ~18:30). Conclusion: NVIDIA display-driver behaviour on display
+transitions; SparkHelper mitigations: power-source debounce (8 s stable), skip redundant locked-clock calls (state per
+boot + standby exit), time-boxed NVML calls, slower polling on battery, `spark events` + stall alerts for reporting.
+
+A separate finding: on battery the first `SetGpuLockedClocks` after the GPU power-gates can block ~40 s
+(nvidia-smi -lgc also > 25 s) — hence the time-box and the 3-minute task limit.
+
+### G-Helper feature comparison
+
+| G-Helper | SparkHelper |
+|---|---|
+| Silent/Balanced/Turbo with power limits + fan curves | Performance / Efficient / Battery Saver (EPP, CPU+GPU clock caps; no power limit/fan curve on N1X) |
+| Auto-switch on AC/battery | ✅ (per-source memory) |
+| Auto screen refresh (60 Hz on battery) | ✅ opt-in (display transitions trigger driver stalls) |
+| Temperatures, battery status | ✅ + battery health, drain test, runtime estimate |
+| NVIDIA OC / undervolt | GPU clock cap (offsets locked 0..0 by driver) |
+| Metrics overlay | Hover ball (live bubble) |
+| Hotkeys | ✅ Ctrl+Alt+Shift+P cycles profiles |
+| Driver/BIOS updates | — (idea: SparkHelper self-update check) |
+| Charge limit, RGB, Anime Matrix, peripherals, GPU modes | ✗ OEM/dGPU-specific |
+
 ### Fan levers
 
 * ACPI **system cooling policy** (`SYSCOOLPOL`, per power scheme, no admin): Windows default Active on AC, Passive on battery.
@@ -206,7 +239,11 @@ SparkHelper is an independent implementation; no source was copied from the GPL 
 - [x] Elevated tuning helper via Task Scheduler (logon + resume + on-demand), like G-Helper.
 - [ ] Start the tray app with Windows (user-level Run key or task).
 - [x] Auto-switch profile on AC/battery change (task trigger: System log, Microsoft-Windows-Kernel-Power, event 105).
-- [ ] Verify the event trigger with a real unplug / replug.
+- [x] Verified the event trigger with real unplug / replug (6–12 s to switch).
+- [ ] Per-app profiles (e.g. Performance while `ollama` / a game runs).
+- [ ] Show running LLM servers' GPU memory next to the memory planner.
+- [ ] Self-update check against GitHub releases.
+- [ ] Localization.
 - [ ] Battery-drain comparison of the profiles (needs an unplugged run: `spark powertest`).
 - [ ] Per-process GPU memory (gputaskman approach).
 - [ ] Auto-switch modes on AC/battery change.

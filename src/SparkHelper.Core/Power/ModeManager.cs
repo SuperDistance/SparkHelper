@@ -68,6 +68,9 @@ public static class ModeManager
             catch (Exception e) { log.Add($"Battery Boost: {e.Message}"); }
         }
 
+        if (cfg.AutoRefreshRate)
+            log.Add(DisplayRefresh.Apply(mode.Name.Equals("Battery Saver", StringComparison.OrdinalIgnoreCase) ? "60" : "max"));
+
         cfg.CurrentMode = mode.Name;
         cfg.Save();
 
@@ -76,7 +79,11 @@ public static class ModeManager
         {
             string what = cap == 0 ? "GPU clock -> uncapped" : $"GPU clock cap -> {cap} MHz";
             if (Elevation.IsElevated)
-                log.Add($"{what}: {Tuning.GpuTuning.Describe(cap == 0 ? Tuning.GpuTuning.ResetClocks() : Tuning.GpuTuning.LockClocks(0, cap))}");
+            {
+                int rc = cap == 0 ? Tuning.GpuTuning.ResetClocks() : Tuning.GpuTuning.LockClocks(0, cap);
+                if (rc == 0) { cfg.GpuCapApplied = new GpuCapState(cap, DateTime.Now); cfg.Save(); }
+                log.Add($"{what}: {Tuning.GpuTuning.Describe(rc)}");
+            }
             else if (Service.TuningHelper.TriggerApply())
                 log.Add($"{what}: OK (via tuning helper)");
             else

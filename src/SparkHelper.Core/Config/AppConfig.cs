@@ -38,13 +38,13 @@ public sealed class ModeProfile
     /// <summary>Tuned profiles. Cap values come from the AC sweep in docs/RESEARCH.md.</summary>
     public static List<ModeProfile> Defaults() => new()
     {
-        new() { Name = "Performance", Description = "Highest sustained performance, no caps",
+        new() { Name = "Performance", Description = "No caps, maximum boost",
                 Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
                 CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0, GpuMaxClockMHz = 0 },
-        new() { Name = DefaultModeName, Description = "Near-top performance at much lower power and heat (default)",
+        new() { Name = DefaultModeName, Description = "Near-top speed, cooler and quieter",
                 Overlay = "performance", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.EfficientAggressive,
                 CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 25, EppDc = 40, CpuFreqMaxAc = 3000, CpuFreqMaxDc = 2600, GpuMaxClockMHz = 1500 },
-        new() { Name = "Battery Saver", Description = "Lowest drain: efficiency mode, low clocks, quiet",
+        new() { Name = "Battery Saver", Description = "Lowest drain, low clocks",
                 Overlay = "efficiency", CpuMaxAc = 100, CpuMaxDc = 100, BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled,
                 CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive, EppAc = 80, EppDc = 100, CpuFreqMaxAc = 2000, CpuFreqMaxDc = 1800, GpuMaxClockMHz = 900 },
     };
@@ -104,6 +104,8 @@ public sealed class OriginalSettings
     };
 }
 
+public sealed record GpuCapState(uint Mhz, DateTime At);
+
 public sealed class AppConfig
 {
     public string CurrentMode { get; set; } = ModeProfile.DefaultModeName;
@@ -113,7 +115,7 @@ public sealed class AppConfig
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 5;
+    public const int CurrentConfigVersion = 6;
 
     /// <summary>Switch profile automatically when the power source changes (applied by the tuning helper / tray app).</summary>
     public bool AutoSwitch { get; set; } = true;
@@ -127,6 +129,23 @@ public sealed class AppConfig
     /// <summary>Last firmware GPU-memory allocation info seen (persisted so it survives NVIDIA app log resets).</summary>
     public NvApp.GpuAllocationInfo? LastAllocation { get; set; }
     public DateTime? LastAllocationSeen { get; set; }
+
+    /// <summary>Last GPU clock cap the helper applied (0 = uncapped) and when; lets it skip redundant driver calls.</summary>
+    public GpuCapState? GpuCapApplied { get; set; }
+
+    /// <summary>Hover ball: floating live-stats bubble.</summary>
+    public bool HoverBall { get; set; }
+    public int HoverBallX { get; set; } = -1;
+    public int HoverBallY { get; set; } = -1;
+
+    /// <summary>
+    /// Auto refresh rate: 60 Hz in Battery Saver, max Hz in other profiles. Off by default — display mode changes are
+    /// driver transitions, which is when RTX Spark's display driver stalls.
+    /// </summary>
+    public bool AutoRefreshRate { get; set; }
+
+    /// <summary>Notify when Windows records a display-driver stall (live kernel dump).</summary>
+    public bool StallAlerts { get; set; } = true;
 
     /// <summary>Global hotkey that cycles profiles, e.g. "Ctrl+Alt+Shift+P". Empty = off.</summary>
     public string CycleHotkey { get; set; } = "Ctrl+Alt+Shift+P";
@@ -147,11 +166,24 @@ public sealed class AppConfig
     public static AppConfig Load()
     {
         AppConfig cfg;
-        try { cfg = File.Exists(FilePath) ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Json) ?? new() : new(); }
+        try { cfg = File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath)) : new(); }
         catch { cfg = new(); }
+        if (Migrate(cfg, OriginalSettings.Capture)) cfg.Save();
+        return cfg;
+    }
+
+    public static AppConfig FromJson(string json) => JsonSerializer.Deserialize<AppConfig>(json, Json) ?? new();
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+
+    /// <summary>
+    /// Brings a config of any older version up to <see cref="CurrentConfigVersion"/>. Pure apart from
+    /// <paramref name="capture"/> (Windows defaults) and the v3 CPPC capture. Returns true when anything changed.
+    /// </summary>
+    public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture)
+    {
         if (cfg.Modes.Count == 0) cfg.Modes = ModeProfile.Defaults();
         bool dirty = false;
-        if (cfg.Originals is null) { cfg.Originals = OriginalSettings.Capture(); cfg.ConfigVersion = CurrentConfigVersion; dirty = true; }
+        if (cfg.Originals is null) { cfg.Originals = capture(); cfg.ConfigVersion = CurrentConfigVersion; dirty = true; }
         if (cfg.ConfigVersion < 2)
         {
             // v2: cooling policy per mode. Fill it into the built-in modes the user hasn't customised it for.
@@ -200,17 +232,34 @@ public sealed class AppConfig
             cfg.ConfigVersion = 5;
             dirty = true;
         }
+        if (cfg.ConfigVersion < 6)
+        {
+            // v6: shorter built-in descriptions (fit the profile cards). Only replaces text the user did not edit.
+            var old = new Dictionary<string, string>
+            {
+                ["Performance"] = "Highest sustained performance, no caps",
+                [ModeProfile.DefaultModeName] = "Near-top performance at much lower power and heat (default)",
+                ["Battery Saver"] = "Lowest drain: efficiency mode, low clocks, quiet",
+            };
+            foreach (var d in ModeProfile.Defaults())
+                if (cfg.Find(d.Name) is { } m && (m.Description is null || (old.TryGetValue(d.Name, out var o) && m.Description == o)))
+                    m.Description = d.Description;
+            cfg.ConfigVersion = 6;
+            dirty = true;
+        }
         // Profiles referenced by auto-switch must exist (a custom one may have been deleted).
         if (cfg.Find(cfg.AcProfile) is null) { cfg.AcProfile = cfg.Find(ModeProfile.DefaultModeName)?.Name ?? cfg.Modes[0].Name; dirty = true; }
         if (cfg.Find(cfg.BatteryProfile) is null) { cfg.BatteryProfile = cfg.AcProfile; dirty = true; }
-        if (dirty) cfg.Save();
-        return cfg;
+        return dirty;
     }
 
     public void Save()
     {
         Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        // Write-then-rename so the tray app and the elevated helper never read a half-written file.
+        string tmp = FilePath + ".tmp";
+        File.WriteAllText(tmp, ToJson());
+        File.Move(tmp, FilePath, overwrite: true);
     }
 
     public ModeProfile? Find(string name) => Modes.FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

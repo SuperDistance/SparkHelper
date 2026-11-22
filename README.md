@@ -22,7 +22,10 @@ Native ARM64 · no kernel driver · no background service besides an optional ti
 | **GPU clock cap** | The practical "undervolt" on N1X: lower clock → lower voltage point → ~25–30 % more work per watt. Applied without UAC prompts by the optional tuning helper. |
 | **Sensors** | CPU load (performance vs efficiency cores), GPU/NPU power, clocks and throttle reasons, SoC temperature, whole-system draw on battery, live graphs, CSV logging. |
 | **Unified memory** | Shows the RAM/VRAM split, the firmware's allowed range and pending restarts, and a **memory planner** that recommends a split for a workload (e.g. "70B LLM at 4-bit"). |
-| **Extras** | NVIDIA Battery Boost toggle, keep running with the lid closed, start with Windows, profile hotkey (Ctrl+Alt+Shift+P), on-screen notice, full CLI (`spark`). |
+| **Hover ball** | Floating live-stats bubble: watts in the centre, SoC temperature ring in the profile colour. Click = next profile, drag = move (snaps to edges), double-click = open. |
+| **Battery** | Health (wear %, cycles), runtime estimate, `spark draintest` measures idle drain per profile on battery. |
+| **Diagnostics** | Display-driver stall alerts and `spark events` (see [FAQ](docs/FAQ.md#the-screen-freezes--goes-black-for-a-moment)), capability probe, perf/power tests. |
+| **Extras** | NVIDIA Battery Boost toggle, keep running with the lid closed, optional auto refresh rate (60 Hz in Battery Saver), start with Windows, profile hotkey (Ctrl+Alt+Shift+P), on-screen notice, full CLI (`spark`). |
 
 ### What is *not* possible (yet)
 
@@ -69,8 +72,10 @@ spark gpu-clock --max 1500          GPU clock cap (UAC unless the helper is inst
 spark service install|uninstall|status
 spark probe                         which hardware interfaces this machine exposes
 spark perftest --modes performance,efficient
+spark draintest                     on battery: idle drain + runtime per profile
+spark events                        display-driver stalls and what preceded them
 spark restore                       undo every Windows setting SparkHelper changed
-spark selftest
+spark selftest                      (unit tests: dotnet test)
 ```
 
 ## Documentation

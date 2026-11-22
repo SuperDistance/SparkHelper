@@ -4,4 +4,7 @@
     <Project Path="src/SparkHelper.Cli/SparkHelper.Cli.csproj" />
     <Project Path="src/SparkHelper.Core/SparkHelper.Core.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SparkHelper.Tests/SparkHelper.Tests.csproj" />
+  </Folder>
 </Solution>

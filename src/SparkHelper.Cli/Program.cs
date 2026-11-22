@@ -30,6 +30,8 @@ try
         case "stress": await Stress(); break;
         case "powertest": await RunPowerTest(); break;
         case "perftest": await RunPerfTest(); break;
+        case "draintest": await RunDrainTest(); break;
+        case "events": Events(); break;
         case "tune": Tune(); break;
         case "service": Service(); break;
         case "auto": await Auto(); break;
@@ -76,6 +78,9 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        lock GPU clock range (power/undervolt-like cap; UAC; until reboot)
   spark perftest [--modes balanced,turbo] [--seconds N] [--no-gpu] [--csv file]
                                        throughput per mode: CPU-only, GPU-only (WSL PyTorch), both
+  spark draintest [--seconds 60] [--profiles "battery saver,efficient,performance"]
+                                       on battery: idle drain and estimated runtime per profile
+  spark events [--hours 24]            display-driver stalls (live kernel dumps) and what preceded them
   spark restore                        restore the Windows settings captured on first run
 """);
 
@@ -92,6 +97,9 @@ static void Status()
         Console.WriteLine($"{(g.IsNpu ? "NPU" : "GPU"),-8} {F(g.PowerW, "0.00")} W  {g.TempC?.ToString() ?? "-"} C  {g.ClockMHz?.ToString() ?? "-"}/{g.MaxClockMHz?.ToString() ?? "-"} MHz  util {g.UtilPct?.ToString() ?? "-"}%  P{g.PState?.ToString() ?? "-"}  limits: {g.ReasonsText}");
     if (s.Battery is { } b)
         Console.WriteLine($"Battery  {b.Percent:0}%  {(b.AcOnline ? "AC" : "battery")}  rate {b.RateW:+0.0;-0.0} W{(b.SystemDrawW is double w ? $"  (system draw {w:0.0} W)" : "")}");
+    if (BatteryInfo.Read() is { } bh)
+        Console.WriteLine($"Health   {bh.HealthPct:0}% ({bh.FullChargeWh:0.0} of {bh.DesignWh:0.0} Wh design), {bh.Cycles} cycles, {bh.Chemistry}");
+    Console.WriteLine($"Display  {DisplayRefresh.CurrentHz} Hz (available {string.Join("/", DisplayRefresh.AvailableHz())})");
     if (s.ThermalZonesC.Count > 0) Console.WriteLine($"Thermal  max {F(s.MaxThermalC)} C  [{string.Join(", ", s.ThermalZonesC.Select(z => $"{z.Key}={z.Value:0}"))}]");
     Console.WriteLine($"Cooling  policy AC {PowerControl.GetCooling(true)} / battery {PowerControl.GetCooling(false)}  (Active = fan before throttling)");
     Console.WriteLine($"Power    mode {PowerControl.GetOverlay()}{(PowerControl.EnergySaverOn ? " (Energy Saver ON)" : "")}  CPU max AC {PowerControl.GetCpuMax(true)}% / DC {PowerControl.GetCpuMax(false)}%  boost {PowerControl.GetBoost(true)}/{PowerControl.GetBoost(false)}  lid {PowerControl.GetLid(true)}/{PowerControl.GetLid(false)}");
@@ -268,6 +276,40 @@ static void Tune()
     Console.WriteLine("Package power (TDP)        : firmware-owned; not adjustable from Windows on this platform.");
 }
 
+async Task RunDrainTest()
+{
+    var cfg = AppConfig.Load();
+    int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 60;
+    var profiles = (Opt("--profiles") ?? "battery saver,efficient,performance").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    var res = await DrainTest.RunAsync(cfg, profiles, secs, Console.WriteLine);
+    Console.WriteLine();
+    Console.WriteLine("profile          samples   avg W   median W   est. runtime at this drain");
+    foreach (var r in res) Console.WriteLine($"{r.Profile,-16} {r.Samples,7} {r.AvgW,7:0.0} {r.MedianW,10:0.0}   {r.EstHours,5:0.0} h");
+}
+
+static void Events()
+{
+    double hours = 24;
+    var argv = Environment.GetCommandLineArgs();
+    int hi = Array.IndexOf(argv, "--hours");
+    if (hi >= 0 && hi + 1 < argv.Length) double.TryParse(argv[hi + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out hours);
+    var bursts = EventReport.Bursts(TimeSpan.FromHours(hours));
+    int flaps = EventReport.PowerSourceChanges(TimeSpan.FromHours(hours));
+    Console.WriteLine($"Display-driver stalls (live kernel dumps) in the last {hours:0} h: {bursts.Count} bursts, {bursts.Sum(b => b.Events)} dumps. AC/battery changes: {flaps}.");
+    foreach (var b in bursts)
+    {
+        Console.WriteLine($"  {b.Start:MM-dd HH:mm:ss}  {b.Events,3} dumps  {string.Join(", ", b.Codes.Select(EventReport.Describe))}");
+        Console.WriteLine($"      before: {(b.Preceding.Count == 0 ? "no power/standby event (GPU workload?)" : string.Join(" · ", b.Preceding.TakeLast(6)))}");
+    }
+    if (bursts.Count > 0)
+    {
+        Console.WriteLine();
+        Console.WriteLine("These are written by Windows when the display driver stalls without a blue screen. On RTX Spark they follow");
+        Console.WriteLine("standby exit, AC/battery changes and heavy GPU work, also without SparkHelper. Report them to NVIDIA with the");
+        Console.WriteLine(@"dumps in C:\Windows\LiveKernelReports. Many AC/battery changes in seconds = check the USB-C charger/cable.");
+    }
+}
+
 void MemoryPlanCmd()
 {
     var m = UnifiedMemory.Read();
@@ -345,6 +387,8 @@ void GpuClock()
     string output = reset
         ? $"GPU clocks reset: {GpuTuning.Describe(GpuTuning.ResetClocks())}"
         : $"GPU clocks locked to {min}-{max} MHz: {GpuTuning.Describe(GpuTuning.LockClocks(min, max!.Value))} (until reboot or --reset)";
+    // A manual change invalidates the helper's "already applied" record.
+    var cfgState = AppConfig.Load(); cfgState.GpuCapApplied = null; cfgState.Save();
     if (Opt("--result") is string file) File.WriteAllText(file, output); else Console.WriteLine(output);
 }
 

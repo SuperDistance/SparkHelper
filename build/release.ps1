@@ -28,6 +28,8 @@ try {
     if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
     New-Item -ItemType Directory $dist | Out-Null
 
+    & $Dotnet test SparkHelper.slnx -c Release
+    if ($LASTEXITCODE -ne 0) { throw 'unit tests failed' }
     & $Dotnet run --project src/SparkHelper.Cli -c Release -- selftest
     if ($LASTEXITCODE -ne 0) { throw 'selftest failed' }
 
