@@ -19,7 +19,24 @@ Windows on Arm has no generic way to set a fan curve. Laptops run their own fan 
 | Adaptive / Performance / Balanced | P0–P4, 1.6–2.3 GHz, 45–71 W | 60–92 TFLOPS |
 | Cool / Quiet | **P8, 730–890 MHz, 6–11 W**, clock reason 0x400 | 2.5–17 TFLOPS |
 
-The EC keeps the mode across a warm reboot. If a profile uses Cool or Quiet, the app warns when you pick it. The app also shows a tray warning, and `spark status` prints a hint, when the GPU stays in P8 below 1 GHz while busy without a configured cap.
+The EC keeps the mode across a warm reboot.
+
+**All six codes the firmware accepts** (anything else maps to EC value 8, the same as Adaptive). The GPU-only rows come from
+the clean run above. The CPU+GPU rows come from a 20-thread CPU burn plus the CUDA matmul. In that run the GPU load started
+late, so treat differences under about 10 % as noise. Fan RPM is not readable on this firmware, so fan speed itself was not
+measured.
+
+| Code | EC 0x95 | Name | GPU alone | CPU+GPU: CPU work | CPU+GPU: GPU TFLOPS | Verdict |
+|---|---|---|---|---|---|---|
+| 5 | 8 | Adaptive (default) | 1.6–2.3 GHz, 48–71 W | 42.6 k ops/s | 65 | good default |
+| 0 | 1 | Balanced | ~1.7 GHz, ~54 W | 46.0 k | 70 | same class as Adaptive |
+| 1 | 0 | Performance | 1.6–2.3 GHz, 47–68 W | 47.5 k (highest) | 59 | strongest fan: ~13 % more heat removed in the CPU A/B test |
+| 2 | 2 | Cool | P8, ~800 MHz, 6–11 W | 36.7 k (−14 %) | 14 | power-limited |
+| 3 | 3 | Quiet | P8, ~800 MHz, ~7 W | 34.4 k (−19 %) | 15 | power-limited |
+| 4 | 5 | (unlabeled) | not measured alone | 42.2 k | 46 (−30 %) | moderate GPU limit, probably a power-saver table; not offered in the app |
+
+Codes 0, 1 and 5 are within noise of each other for throughput. The real choices are: Performance for long, hot work;
+Adaptive or Balanced for everything else; Cool or Quiet only when silence matters more than speed. If a profile uses Cool or Quiet, the app warns when you pick it. The app also shows a tray warning, and `spark status` prints a hint, when the GPU stays in P8 below 1 GHz while busy without a configured cap.
 
 ```powershell
 spark fan status

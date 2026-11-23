@@ -32,6 +32,19 @@ Exit SparkHelper from the tray: it restores the Windows power settings and lid a
 the firmware fan mode to Adaptive (through the tuning helper). Your profile is remembered and re-applied the next time it
 starts. **Restore Windows defaults** does the same without exiting. To remove the helper too, use Tuning › Remove.
 
+### The laptop crashed (blue screen 0x19C) after waking the screen during a long GPU job
+
+Bug check **0x19C WIN32K_POWER_WATCHDOG_TIMEOUT with parameter 1 = 0x50** means Windows called the display driver to power
+the screen back on and the call never returned. On 2026-11-22 this happened three times on the HP OmniBook X N1X
+(driver 32.0.16.2124). Each time the screen had turned off while the GPU was fully loaded by CUDA, then woke: a locked
+session turns the display off after 30 s and can enter Modern Standby, and touching the touchpad wakes it. The same wake
+with the GPU lightly loaded did not crash. It is a display-driver problem, not a SparkHelper setting.
+
+Workaround: **Tuning & settings → System → Keep screen on while the GPU is busy** (on by default). While the GPU is ≥40 %
+busy the tray app holds a Windows "display required" request (visible in `powercfg /requests`), so the screen does not turn
+off or drop into standby under load; it is released a minute after the GPU goes idle. Avoid locking the laptop or closing
+the lid in the middle of a long GPU run, and attach the dumps in `C:\Windows\Minidump` to an NVIDIA bug report.
+
 ### The screen freezes / goes black for a moment
 
 On current RTX Spark drivers Windows records *black-screen live dumps* (codes 0x1A8 / 0x1B8, in

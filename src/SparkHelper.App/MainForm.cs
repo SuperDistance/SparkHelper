@@ -274,6 +274,7 @@ internal sealed class MainForm : Form
         _trayIcon?.Dispose();
         _tray.Dispose();
         _hub.Dispose();
+        _displayGuard.Dispose();
         base.OnFormClosing(e);
     }
 
@@ -461,6 +462,7 @@ internal sealed class MainForm : Form
     static string F(double? v, string fmt = "0") => v is double d ? d.ToString(fmt, CultureInfo.InvariantCulture) : "–";
 
     readonly GpuClampCheck _clamp = new();
+    readonly DisplayGuard _displayGuard = new();
 
     void Tick()
     {
@@ -475,6 +477,7 @@ internal sealed class MainForm : Form
         _tray.Text = tip.Length > 127 ? tip[..127] : tip;
         WriteCsv(s);
         CheckStalls();
+        if (_displayGuard.Observe(g, DateTime.Now, Cfg.KeepDisplayOnGpuBusy) is string held) Status(held);
         if (_clamp.Observe(g, Cfg.Suspended ? null : Cfg.Find(Cfg.CurrentMode), DateTime.Now) is string clamp)
         {
             Status(clamp);

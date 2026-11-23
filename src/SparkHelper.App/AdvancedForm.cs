@@ -21,7 +21,7 @@ internal sealed class AdvancedForm : Form
     // Index order of the fan mode list.
     static readonly FirmwareThermal[] FanModes = { FirmwareThermal.Adaptive, FirmwareThermal.Performance, FirmwareThermal.Balanced, FirmwareThermal.Cool, FirmwareThermal.Quiet };
     NumericUpDown _freq = null!, _gpuMax = null!;
-    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!;
+    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!;
 
     public AdvancedForm(MainForm main)
     {
@@ -33,7 +33,7 @@ internal sealed class AdvancedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(716, 560);
+        ClientSize = new Size(716, 594);
         Icon = main.Icon;
         BuildUi();
         float dpi = DeviceDpi / 96f;
@@ -171,9 +171,11 @@ internal sealed class AdvancedForm : Form
         cfgBtn.Click += (_, _) => { try { System.Diagnostics.Process.Start("explorer.exe", AppConfig.Folder); } catch { } };
         var nvBtn = Add(new FlatButton { Text = "Open NVIDIA app" }, R + pw + 8, 472, pw, 28);
         nvBtn.Click += (_, _) => Core.Memory.UnifiedMemory.OpenNvidiaApp();
-        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 506, CW, 18, dim: true);
+        _keepDisplay = Add(new PillToggle { Text = "Keep screen on while the GPU is busy (avoids a driver crash on wake)" }, R, 506, CW, 28);
+        _keepDisplay.CheckedChanged += (_, _) => { if (_loading) return; bool on = _keepDisplay.Checked; _main.Cfg = AppConfig.Update(c => c.KeepDisplayOnGpuBusy = on); };
+        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 540, CW, 18, dim: true);
 
-        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 536, 716 - 2 * L, 18);
+        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 570, 716 - 2 * L, 18);
     }
 
     ComboBox CoolingChoice(string label, int x, int width, bool ac)
@@ -239,6 +241,7 @@ internal sealed class AdvancedForm : Form
             _startup.SetQuiet(Startup.IsEnabled);
             _stall.SetQuiet(Cfg.StallAlerts);
             _osd.SetQuiet(Cfg.ShowOsd);
+            _keepDisplay.SetQuiet(Cfg.KeepDisplayOnGpuBusy);
             _csv.SetQuiet(_main.Csv is not null);
             var bh = BatteryInfo.Read();
             _batLbl.Text = bh is null ? "No battery information." :

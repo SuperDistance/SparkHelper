@@ -41,6 +41,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 - **Restore Windows defaults** now stays in effect: auto-switch no longer re-applies a profile right after it (or on the next AC/battery change or start) until you pick a profile again.
 
 ### Fixed
+- Workaround for **bug check 0x19C** (WIN32K_POWER_WATCHDOG_TIMEOUT, "calling monitor driver to power on"): waking the screen while CUDA keeps the RTX Spark GPU fully loaded can hang the NVIDIA display driver. The tray app now keeps the display on while the GPU is busy (≥40 % for 5 s, released after 60 s idle); toggle "Keep screen on while the GPU is busy" in Tuning & settings or `keepDisplayOnGpuBusy` in `spark settings`.
 - **GPU stuck at ~800 MHz / 6 W under load**: traced to the HP firmware fan mode Cool (also Quiet), which are power-limited tables; measured P8 at 730–890 MHz versus 1.6–2.3 GHz in Adaptive/Performance/Balanced. The fan-mode list now says "limits power", picking Cool/Quiet asks first, and a self-check warns (tray, `spark status`) when the GPU sits in P8 below 1 GHz while busy without a configured cap.
 - A profile apply re-activated the Windows power scheme once per value (~16 "reset policy scheme" events per apply). Unchanged values are no longer written, and the scheme is re-activated once per apply.
 - Auto-switch waits 45 s on battery before switching to the battery profile, so a short unplug does not lock the GPU to Battery Saver clocks; switching back to AC stays fast. Helper task time limit raised to 5 min.

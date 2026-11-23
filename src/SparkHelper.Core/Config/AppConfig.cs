@@ -177,6 +177,12 @@ public sealed class AppConfig
     /// <summary>"Lid: keep on" quick toggle (re-applied after an exit/restart cycle).</summary>
     public bool LidKeepOn { get; set; }
 
+    /// <summary>
+    /// Keep the display on while the GPU is busy: waking the screen under full CUDA load can hang the NVIDIA display driver
+    /// (bug check 0x19C). See <see cref="Power.DisplayGuard"/>.
+    /// </summary>
+    public bool KeepDisplayOnGpuBusy { get; set; } = true;
+
     /// <summary>Hover ball: floating live-stats bubble.</summary>
     public bool HoverBall { get; set; }
     public int HoverBallX { get; set; } = -1;
