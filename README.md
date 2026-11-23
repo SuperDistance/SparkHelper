@@ -83,6 +83,7 @@ spark events                        display-driver stalls and what preceded them
 spark restore                       undo every Windows setting SparkHelper changed
 spark sustained status              HP N1X power-policy diagnosis: NVPCF, telemetry, bottleneck, controller
 spark sustained bench --label base --minutes 30 --gemm   sustained-run telemetry with 2/5/10/15/30 min checkpoints
+spark undervolt probe               read-only GPU voltage / V-F curve / offset capability report
 spark selftest                      (unit tests: dotnet test)
 ```
 
@@ -114,7 +115,7 @@ requires elevation and a responding HP firmware interface.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [FAQ](docs/FAQ.md) · [Research notes](docs/RESEARCH.md) · [Fan investigation](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [FAQ](docs/FAQ.md) · [Research notes](docs/RESEARCH.md) · [Fan investigation](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md) · [GPU undervolt](docs/UNDERVOLT.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Build

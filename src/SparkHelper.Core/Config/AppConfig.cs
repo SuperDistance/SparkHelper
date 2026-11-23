@@ -192,6 +192,9 @@ public sealed class AppConfig
     /// <summary>HP sustained-performance feature (monitor only by default; see docs/SUSTAINED.md).</summary>
     public Sustained.SustainedSettings Sustained { get; set; } = new();
 
+    /// <summary>Experimental GPU undervolt (never applied at startup; see docs/UNDERVOLT.md).</summary>
+    public Tuning.UndervoltSettings Undervolt { get; set; } = new();
+
     /// <summary>Hover ball: floating live-stats bubble.</summary>
     public bool HoverBall { get; set; }
     /// <summary>What the hover ball shows: all three readings, a rotation, or one reading.</summary>

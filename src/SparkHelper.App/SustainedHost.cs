@@ -58,7 +58,7 @@ internal sealed class SustainedHost : IDisposable
         if (snap.Time - _lastSample < TimeSpan.FromSeconds(s.SampleSec) - TimeSpan.FromMilliseconds(300)) return;
         _lastSample = snap.Time;
         if (DateTime.Now - _platformRead > TimeSpan.FromMinutes(10)) RefreshPlatform();
-        var sample = SustainedSample.From(snap);
+        var sample = SustainedSample.From(snap) with { GpuCoreMv = Core.Tuning.UndervoltProbe.ReadCoreMv() };
         if (DateTime.Now - _stateRead > TimeSpan.FromSeconds(10)) { _battery = HelperState.Load().Battery; _stateRead = DateTime.Now; }
         if (_battery is { TempC: double bt } b && DateTime.Now - b.At <= BatteryMaxAge)
             sample = sample with { BatteryTempC = bt, BatteryTempAt = b.At };

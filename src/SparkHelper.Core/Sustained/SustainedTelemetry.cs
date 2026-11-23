@@ -12,6 +12,9 @@ public sealed record SustainedSample(
     double? GpuW, uint? GpuMhz, uint? GpuUtil, uint? GpuTempC, int? PState, ulong? Reasons,
     double? CpuW, double? NpuW, double? SocTempC, string? SocTempSource)
 {
+    /// <summary>GPU core voltage, mV (NVAPI ClientVoltRailsGetStatus, read-only).</summary>
+    public double? GpuCoreMv { get; init; }
+
     /// <summary>Battery pack temperature (HP WMI via the elevated helper; may be up to a few minutes old).</summary>
     public double? BatteryTempC { get; init; }
     public DateTime? BatteryTempAt { get; init; }

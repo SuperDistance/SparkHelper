@@ -36,6 +36,8 @@ internal static class NvmlApi
     [DllImport(Dll)] public static extern int nvmlDeviceResetGpuLockedClocks(IntPtr device);
     [DllImport(Dll)] public static extern int nvmlDeviceGetPowerManagementLimitConstraints(IntPtr device, out uint minMw, out uint maxMw);
     [DllImport(Dll)] public static extern int nvmlDeviceGetGpcClkMinMaxVfOffset(IntPtr device, out int minOffset, out int maxOffset);
+    /// <summary>nvmlClockOffset_v1 (24 bytes: version, type, pstate, offset, min, max; MHz). Read-only use.</summary>
+    [DllImport(Dll)] public static extern int nvmlDeviceGetClockOffsets(IntPtr device, [In, Out] byte[] info);
 }
 
 [StructLayout(LayoutKind.Sequential)] internal struct NvmlUtilization { public uint Gpu; public uint Memory; }

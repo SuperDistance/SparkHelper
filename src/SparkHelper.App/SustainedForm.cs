@@ -119,12 +119,14 @@ internal sealed class SustainedForm : Form
         _chart = Add(new HistoryChart(_host.Controller) { AccessibleName = "GPU and measured SoC power history" }, L, 392, 760 - 2 * L, 170);
         _tips.SetToolTip(_chart, "Green: GPU W. Purple: measured CPU+GPU+NPU W. Red strip: NVML 0x400 platform limit. Vertical marks: writes (white), dry-run decisions (grey), recoveries (green), failures (red).");
 
-        int b3 = (760 - 2 * L - 16) / 3;
+        int b3 = (760 - 2 * L - 24) / 4;
         var export = Add(new FlatButton { Text = "Export diagnostics" }, L, 572, b3, 30);
         export.Click += (_, _) => { try { Status($"Wrote {_host.ExportDiagnostics()}"); } catch (Exception ex) { Status(ex.Message); } };
         var compare = Add(new FlatButton { Text = "Benchmark comparison…" }, L + b3 + 8, 572, b3, 30);
         compare.Click += (_, _) => CompareBenchmarks();
-        var folder = Add(new FlatButton { Text = "Open data folder" }, L + 2 * (b3 + 8), 572, b3, 30);
+        var uv = Add(new FlatButton { Text = "GPU undervolt…", AccessibleDescription = "Read-only GPU voltage and V/F curve capability report." }, L + 2 * (b3 + 8), 572, b3, 30);
+        uv.Click += (_, _) => ShowUndervoltReport();
+        var folder = Add(new FlatButton { Text = "Open data folder" }, L + 3 * (b3 + 8), 572, b3, 30);
         folder.Click += (_, _) => { Directory.CreateDirectory(SustainedRecorder.Folder); try { System.Diagnostics.Process.Start("explorer.exe", SustainedRecorder.Folder); } catch { } };
         _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 610, 760 - 2 * L, 18);
     }
@@ -147,7 +149,7 @@ internal sealed class SustainedForm : Form
             _ac.Text = last?.OnAc switch { true => "AC adapter: connected", false => "AC adapter: on battery (no automatic writes)", _ => "AC adapter: unknown (no automatic writes)" };
             _pl.Text = "SoC PL1 / PL2 (budget): unavailable — not exposed to Windows on this model; never estimated.";
             _soc.Text = $"Measured SoC power (CPU+GPU+NPU): {F(last?.MeasuredSocW)} W   ·   CPU {F(last?.CpuW)} W";
-            _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {ClockEvents.Describe(last.Reasons)}";
+            _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {F(last.GpuCoreMv, "0")} mV · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {ClockEvents.Describe(last.Reasons)}";
             string battery = last?.BatteryTempC is double bt
                 ? $"battery {bt:0} °C ({(DateTime.Now - last.BatteryTempAt!.Value).TotalSeconds:0} s ago)"
                 : "battery –";
@@ -261,6 +263,22 @@ internal sealed class SustainedForm : Form
     }
 
     void Status(string s) => _status.Text = s;
+
+    void ShowUndervoltReport()
+    {
+        var r = Core.Tuning.UndervoltProbe.Run();
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Driver {r.Driver} · core voltage now {(r.CoreVoltageMv is double mv ? $"{mv:0} mV" : "not readable")}");
+        sb.AppendLine();
+        foreach (var p in r.Probes) sb.AppendLine($"{p.Interface,-5} {p.Call,-50} {p.StatusText,-26} {p.Finding}");
+        if (r.Curve.Count > 0)
+            sb.AppendLine("\r\nV/F curve (read-only): " + string.Join("  ", r.Curve.Where((_, i) => i % Math.Max(1, r.Curve.Count / 10) == 0).Select(v => $"{v.VoltageMv} mV @ {v.FreqMHz} MHz")));
+        sb.AppendLine($"\r\n{r.Support}: {r.Verdict}\r\n\r\n{r.Alternative}\r\n\r\nNothing is written: there is no undervolt write path for N1X. See docs/UNDERVOLT.md.");
+        using var f = new Form { Text = "GPU undervolt — capability report (read-only)", ClientSize = new Size(980, 420), BackColor = Theme.Bg, StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false };
+        f.Controls.Add(new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = true,
+            Font = new Font("Consolas", 9f), BackColor = Theme.Card, ForeColor = Theme.Fg, Text = sb.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n") });
+        f.ShowDialog(this);
+    }
 }
 
 /// <summary>30-minute history: GPU W, measured SoC W, 0x400 strip and controller decision marks.</summary>

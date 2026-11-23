@@ -37,7 +37,7 @@ public static class SustainedDiagnostics
                 last.Time, last.OnAc, last.GpuW, last.GpuMhz, last.GpuUtil, last.GpuTempC, last.PState,
                 reasons = last.Reasons is ulong r ? $"0x{r:X} ({Sensors.ClockEvents.Describe(r)})" : null,
                 last.CpuW, last.NpuW, measuredSocW = last.MeasuredSocW, last.SocTempC, last.SocTempSource,
-                last.BatteryTempC, last.BatteryTempAt,
+                last.BatteryTempC, last.BatteryTempAt, last.GpuCoreMv,
             },
             unavailable = new
             {

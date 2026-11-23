@@ -107,7 +107,7 @@ public static class SustainedBenchRunner
             while (DateTime.Now - start < TimeSpan.FromMinutes(minutes) && !ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, CancellationToken.None);
-                var s = SustainedSample.From(hub.Sample());
+                var s = SustainedSample.From(hub.Sample()) with { GpuCoreMv = Tuning.UndervoltProbe.ReadCoreMv() };
                 samples.Add(s);
                 rec.Write(s);
                 if (samples.Count % 30 == 0) progress($"{(DateTime.Now - start).TotalMinutes:0.0} min: GPU {s.GpuW:0.0} W {s.GpuMhz} MHz, SoC {s.SocTempC:0} °C, reasons {ClockEvents.Describe(s.Reasons)}");
