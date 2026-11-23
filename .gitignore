@@ -8,3 +8,11 @@ artifacts/
 publish/
 *.log
 dist/
+
+# kernel-version-specific build outputs
+tools/linux-ec/prebuilt/
+tools/linux-ec/*.ko
+tools/linux-ec/*.o
+tools/linux-ec/*.mod*
+tools/linux-ec/Module.symvers
+tools/linux-ec/modules.order
