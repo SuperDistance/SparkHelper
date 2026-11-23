@@ -161,7 +161,7 @@ internal sealed class FlatButton : SurfaceControl
         using (var bg = new SolidBrush(fill)) g.FillPath(bg, path);
         if (!Primary) using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, path);
         using var f = new Font("Segoe UI", 8.75f, Primary ? FontStyle.Bold : FontStyle.Regular);
-        using var fg = new SolidBrush(Primary ? Color.FromArgb(10, 30, 22) : Theme.Fg);
+        using var fg = new SolidBrush(!Enabled ? Theme.Faint : Primary ? Color.FromArgb(10, 30, 22) : Theme.Fg);
         g.DrawString(Text, f, fg, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
     }
 }

@@ -189,6 +189,9 @@ public sealed class AppConfig
     /// </summary>
     public bool KeepDisplayOnGpuBusy { get; set; } = true;
 
+    /// <summary>HP sustained-performance feature (monitor only by default; see docs/SUSTAINED.md).</summary>
+    public Sustained.SustainedSettings Sustained { get; set; } = new();
+
     /// <summary>Hover ball: floating live-stats bubble.</summary>
     public bool HoverBall { get; set; }
     /// <summary>What the hover ball shows: all three readings, a rotation, or one reading.</summary>
@@ -330,6 +333,7 @@ public sealed class AppConfig
             cfg.ConfigVersion = 8;
             dirty = true;
         }
+        if (cfg.Sustained is null) { cfg.Sustained = new(); dirty = true; }
         // Profiles referenced by auto-switch must exist (a custom one may have been deleted).
         if (cfg.Find(cfg.AcProfile) is null) { cfg.AcProfile = cfg.Find(ModeProfile.DefaultModeName)?.Name ?? cfg.Modes[0].Name; dirty = true; }
         if (cfg.Find(cfg.BatteryProfile) is null) { cfg.BatteryProfile = cfg.AcProfile; dirty = true; }
@@ -370,7 +374,7 @@ public sealed class AppConfig
     }
 
     /// <summary>A lock file (works across sessions: the helper task runs in session 0, the app in the user's session).</summary>
-    static class ConfigLock
+    internal static class ConfigLock
     {
         [ThreadStatic] static int _depth;   // re-entrant on the same thread (Save inside Update)
 

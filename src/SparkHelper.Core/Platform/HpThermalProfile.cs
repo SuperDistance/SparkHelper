@@ -16,7 +16,7 @@ public enum FirmwareThermal
 
 /// <summary>
 /// HP BIOS WMI command 0x4C ("thermal profile") through HP's <c>root\wmi:hpqBIntM</c> interface, the call HP's software
-/// (and Linux <c>hp-wmi</c>) uses. On the OmniBook X N1X (BIOS F.05) the ACPI handler writes the profile to EC register
+/// (and Linux <c>hp-wmi</c>) uses. On the OmniBook X N1X (BIOS F.05/F.06) the ACPI handler writes the profile to EC register
 /// 0x95 over FF-A, and the EC uses it to pick the fan curve and thermal limits.
 /// Optional platform extension: it is used only when the interface is present, and reading or writing needs administrator
 /// rights (the tuning helper applies it). The rest of SparkHelper stays vendor-neutral.
@@ -94,6 +94,30 @@ public static class HpThermalProfile
                                     or System.Runtime.InteropServices.COMException)
         {
             return new(setting, ProfileStepStatus.Failed, $"Fan mode {mode}: {e.Message.Trim()}");
+        }
+    }
+
+    /// <summary>
+    /// Writes <paramref name="mode"/> even when it is already active. On the OmniBook X N1X the firmware's STPS handler
+    /// runs its EC sequence (0x95, value, 0x0E) on every 0x4C write, which restarts the SoC power-limit budget after the
+    /// platform power-policy decline (docs/SUSTAINED.md). Only the sustained-performance controller uses this, through
+    /// <see cref="Sustained.ReassertGate"/>. Needs administrator rights.
+    /// </summary>
+    internal static ProfileApplyStep Reassert(FirmwareThermal mode)
+    {
+        const string setting = "fanMode";
+        try
+        {
+            var (rc, _) = Call("hpqBIOSInt0", Write, [(byte)mode, 0, 0, 0]);
+            if (rc != 0) return new(setting, ProfileStepStatus.Failed, $"Re-send {mode}: HP BIOS returned {rc}");
+            return Get() == mode
+                ? new(setting, ProfileStepStatus.Applied, $"Re-sent thermal profile {mode}: OK")
+                : new(setting, ProfileStepStatus.Failed, $"Re-send {mode}: read-back differs");
+        }
+        catch (Exception e) when (e is ManagementException or UnauthorizedAccessException or InvalidOperationException
+                                    or System.Runtime.InteropServices.COMException)
+        {
+            return new(setting, ProfileStepStatus.Failed, $"Re-send {mode}: {e.Message.Trim()}");
         }
     }
 

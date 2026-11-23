@@ -116,6 +116,10 @@ public static class TuningHelper
             // Going to battery downgrades (low GPU clock lock, passive cooling): only after 45 s on battery, so a brief
             // unplug or a flaky USB-C connection does not throttle a running job. Returning to AC stays fast.
             if (!ac) ac = WaitForStablePowerSource(BatteryDebounce, TimeSpan.FromSeconds(90));
+            // Sustained-performance re-send request: every guard is re-checked here on the elevated side. The normal apply
+            // below still runs (a stale request must never skip it); its fan/GPU steps are no-ops when already active.
+            if (File.Exists(Sustained.ReassertGate.RequestPath) && Sustained.ReassertGate.HandlePending(ac) is string sustained)
+                Log($"{sustained} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
             var cfg = AppConfig.Load();
             if (cfg.Suspended)
             {

@@ -25,6 +25,8 @@ internal sealed class MainForm : Form
     OsdForm? _osd;
     HoverBall? _ball;
     AdvancedForm? _advanced;
+    SustainedForm? _sustainedForm;
+    SustainedHost? _sustained;
     DateTime _memRefreshed, _lastStallCheck = DateTime.Now, _lastStallSeen = DateTime.Now;
     SensorSnapshot? _last;
     const int HotkeyId = 0x5348;
@@ -54,6 +56,7 @@ internal sealed class MainForm : Form
         BuildTray();
         LoadControls();
         SyncHoverBall();
+        StartSustained();
 
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _timer.Interval = Math.Max(500, Cfg.RefreshMs);
@@ -166,6 +169,29 @@ internal sealed class MainForm : Form
         _advanced.Show(this);
     }
 
+    internal void OpenSustained()
+    {
+        if (_sustained is null) { Status("Sustained performance: telemetry not started yet."); return; }
+        if (_sustainedForm is { IsDisposed: false }) { _sustainedForm.Activate(); return; }
+        _sustainedForm = new SustainedForm(this, _sustained);
+        _sustainedForm.Show();
+    }
+
+    void StartSustained()
+    {
+        try
+        {
+            _sustained = new SustainedHost();
+            _sustained.EventRaised += e =>
+            {
+                if (e.Kind is not ("fault" or "warning")) return;
+                if (e.Kind == "warning" && _sustained.Cfg.Sustained.Mode != Core.Sustained.SustainedMode.Experimental) return;
+                BeginInvoke(() => _tray.ShowBalloonTip(10_000, e.Kind == "fault" ? "Sustained performance stopped" : "SoC temperature high", e.Message, ToolTipIcon.Warning));
+            };
+        }
+        catch (Exception e) { Status($"Sustained performance unavailable: {e.Message}"); }
+    }
+
     // ------------------------------------------------------------------ tray
     void BuildTray()
     {
@@ -174,6 +200,7 @@ internal sealed class MainForm : Form
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Hover ball", null, (_, _) => ShowBall(_ball is null));
         menu.Items.Add("Tuning && settings…", null, (_, _) => { ShowWindow(); OpenAdvanced(); });
+        menu.Items.Add("Sustained performance…", null, (_, _) => OpenSustained());
         menu.Items.Add("Open SparkHelper", null, (_, _) => ShowWindow());
         menu.Items.Add("Exit", null, (_, _) => ExitWithCleanup());
         _tray.ContextMenuStrip = menu;
@@ -255,6 +282,7 @@ internal sealed class MainForm : Form
         ShowWindow();
         var args = Environment.GetCommandLineArgs();
         if (args.Contains("--settings")) OpenAdvanced();
+        if (args.Contains("--sustained")) OpenSustained();
         if (args.Contains("--ball") && _ball is null) ShowBall(true);
     }
 
@@ -275,6 +303,7 @@ internal sealed class MainForm : Form
         _tray.Dispose();
         _hub.Dispose();
         _displayGuard.Dispose();
+        _sustained?.Dispose();
         base.OnFormClosing(e);
     }
 
@@ -360,6 +389,7 @@ internal sealed class MainForm : Form
     // ---- power-source change
     void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume) { BeginInvoke(() => _sustained?.OnResume()); return; }
         if (e.Mode != Microsoft.Win32.PowerModes.StatusChange) return;
         BeginInvoke(async () =>
         {
@@ -479,6 +509,7 @@ internal sealed class MainForm : Form
         WriteCsv(s);
         CheckStalls();
         if (_displayGuard.Observe(g, DateTime.Now, Cfg.KeepDisplayOnGpuBusy) is string held) Status(held);
+        try { _sustained?.Observe(s); } catch (Exception e) { Status($"Sustained: {e.Message}"); }
         if (_clamp.Observe(g, Cfg.Suspended ? null : Cfg.Find(Cfg.CurrentMode), DateTime.Now) is string clamp)
         {
             Status(clamp);

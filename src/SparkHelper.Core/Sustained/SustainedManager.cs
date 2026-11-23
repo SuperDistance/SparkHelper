@@ -1,0 +1,54 @@
+using SparkHelper.Core.Config;
+using SparkHelper.Core.Platform;
+
+namespace SparkHelper.Core.Sustained;
+
+/// <summary>Mode changes shared by the tray app and the CLI.</summary>
+public static class SustainedManager
+{
+    public const string ApprovalText =
+        "Experimental sustained performance re-sends HP's thermal-profile command (WMI 0x4C → \\_SB.WMID.STPS → EC 0x95) " +
+        "whenever the GPU shows the platform power-policy decline, at most once per minimum interval, only on AC, only with " +
+        "SoC temperature below the guard, and verifies each recovery. It keeps the SoC at its full OEM budget for longer, so " +
+        "the laptop runs hotter (SoC up to ~95 °C under load) and the fans louder. HP firmware thermal protection stays active. " +
+        "This is an undocumented firmware behaviour reproduced on BIOS F.05; HP does not support it.";
+
+    /// <summary>Sets the mode. OEM Performance and Experimental make the current profile use the HP Performance thermal profile.</summary>
+    public static (AppConfig Cfg, string Message) SetMode(SustainedMode mode, Compatibility compat)
+    {
+        if (mode != SustainedMode.MonitorOnly && !compat.ControlAllowed)
+            return (AppConfig.Load(), $"Not available: {compat.Reason}");
+        bool profileChanged = false;
+        var cfg = AppConfig.Update(c =>
+        {
+            c.Sustained.Mode = mode;
+            if (mode != SustainedMode.MonitorOnly && !c.Suspended && c.Find(c.CurrentMode) is { } p && p.FanMode != FirmwareThermal.Performance)
+            { p.FanMode = FirmwareThermal.Performance; profileChanged = true; }
+        });
+        string msg = mode switch
+        {
+            SustainedMode.MonitorOnly => "Monitor only: no firmware writes from this feature.",
+            SustainedMode.OemPerformance => "OEM Performance: HP Performance thermal profile selected once (no repeated writes).",
+            _ => cfg.Sustained.Normalized().WritesEnabled
+                ? "Experimental sustained performance: active (re-sends the profile when the decline is detected)."
+                : "Experimental sustained performance: dry run (decisions are logged, nothing is written until approved).",
+        };
+        if (profileChanged)
+            msg += Service.TuningHelper.TriggerApply() ? $" Profile '{cfg.CurrentMode}' now uses fan mode Performance." : " Install the tuning helper to apply the fan mode.";
+        return (cfg, msg);
+    }
+
+    /// <summary>Records the user's explicit approval (or withdrawal) of real writes. Withdrawal forces dry run.</summary>
+    public static AppConfig SetApproval(bool approved, bool dryRun) => AppConfig.Update(c =>
+    {
+        c.Sustained.ExperimentalApproved = approved;
+        c.Sustained.DryRun = !approved || dryRun;
+    });
+
+    /// <summary>Emergency stop: monitor only, approval withdrawn, dry run on. Takes effect for the app and the helper.</summary>
+    public static AppConfig EmergencyStop()
+    {
+        try { File.Delete(ReassertGate.RequestPath); } catch { }
+        return AppConfig.Update(c => { c.Sustained.Mode = SustainedMode.MonitorOnly; c.Sustained.ExperimentalApproved = false; c.Sustained.DryRun = true; });
+    }
+}

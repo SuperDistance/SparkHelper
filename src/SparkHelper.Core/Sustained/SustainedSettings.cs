@@ -1,0 +1,69 @@
+namespace SparkHelper.Core.Sustained;
+
+/// <summary>What the HP sustained-performance feature is allowed to do.</summary>
+public enum SustainedMode
+{
+    /// <summary>Default: telemetry, diagnosis and history only. The feature itself never writes to firmware.</summary>
+    MonitorOnly,
+    /// <summary>Select HP's Performance thermal profile once (through the tuning helper); no repeated writes.</summary>
+    OemPerformance,
+    /// <summary>
+    /// Opt-in: re-send the active HP thermal profile when the platform power-policy decline is detected, guarded by AC,
+    /// thermal and rate limits. Writes happen only when <see cref="SustainedSettings.ExperimentalApproved"/> is set and
+    /// <see cref="SustainedSettings.DryRun"/> is off; otherwise the controller only logs what it would do.
+    /// </summary>
+    Experimental,
+}
+
+/// <summary>
+/// Persisted settings of the sustained-performance controller. Every number is clamped to a validated range by
+/// <see cref="Normalized"/>, so a hand-edited config.json cannot remove a guard.
+/// </summary>
+public sealed class SustainedSettings
+{
+    public SustainedMode Mode { get; set; } = SustainedMode.MonitorOnly;
+    /// <summary>The user explicitly approved re-sending the HP thermal profile (WMI 0x4C) for this machine.</summary>
+    public bool ExperimentalApproved { get; set; }
+    /// <summary>Log the decisions without writing. On by default; turning it off requires approval.</summary>
+    public bool DryRun { get; set; } = true;
+    /// <summary>Telemetry sampling interval for the controller, seconds (2..10).</summary>
+    public int SampleSec { get; set; } = 2;
+    /// <summary>Minimum time between two profile writes, seconds (30..900).</summary>
+    public int MinIntervalSec { get; set; } = 60;
+    /// <summary>How long the decline signature must hold before a write, seconds (10..120).</summary>
+    public int TriggerHoldSec { get; set; } = 20;
+    /// <summary>After a write: how long to look for the recovery, seconds (10..60).</summary>
+    public int VerifySec { get; set; } = 20;
+    /// <summary>SoC temperature warning, °C (80..92).</summary>
+    public double WarnC { get; set; } = 88;
+    /// <summary>SoC temperature at which no writes are made, °C (85..95).</summary>
+    public double SuspendC { get; set; } = 92;
+    /// <summary>Writes are allowed again below this temperature (after <see cref="ResumeHoldSec"/>), °C (75..90).</summary>
+    public double ResumeC { get; set; } = 85;
+    public int ResumeHoldSec { get; set; } = 60;
+    /// <summary>Consecutive failed recoveries before the controller faults and waits for the user (1..5).</summary>
+    public int MaxFailures { get; set; } = 3;
+    /// <summary>Hard cap on writes per hour (1..60).</summary>
+    public int MaxWritesPerHour { get; set; } = 30;
+
+    public SustainedSettings Normalized()
+    {
+        var s = (SustainedSettings)MemberwiseClone();
+        s.SampleSec = Math.Clamp(SampleSec, 2, 10);
+        s.MinIntervalSec = Math.Clamp(MinIntervalSec, 30, 900);
+        s.TriggerHoldSec = Math.Clamp(TriggerHoldSec, 10, 120);
+        s.VerifySec = Math.Clamp(VerifySec, 10, 60);
+        s.SuspendC = Math.Clamp(SuspendC, 85, 95);
+        s.WarnC = Math.Clamp(WarnC, 80, s.SuspendC);
+        s.ResumeC = Math.Clamp(ResumeC, 75, Math.Min(90, s.SuspendC - 3));
+        s.ResumeHoldSec = Math.Clamp(ResumeHoldSec, 30, 600);
+        s.MaxFailures = Math.Clamp(MaxFailures, 1, 5);
+        s.MaxWritesPerHour = Math.Clamp(MaxWritesPerHour, 1, 60);
+        // Writes need both the explicit approval and dry-run off; without approval dry-run is forced on.
+        if (!s.ExperimentalApproved) s.DryRun = true;
+        return s;
+    }
+
+    /// <summary>The controller may really write (not just log) right now.</summary>
+    public bool WritesEnabled => Mode == SustainedMode.Experimental && ExperimentalApproved && !DryRun;
+}

@@ -13,6 +13,12 @@ public sealed class HelperState
     /// <summary>Last GPU clock cap the helper applied (0 = uncapped) and when; lets it skip redundant driver calls.</summary>
     public GpuCapState? GpuCapApplied { get; set; }
 
+    /// <summary>Last HP thermal-profile re-send the elevated side attempted (rate limit; failed writes count too).</summary>
+    public Sustained.ReassertResult? LastReassert { get; set; }
+
+    /// <summary>Answer to the most recent re-send request (written, refused or failed), matched by request id.</summary>
+    public Sustained.ReassertResult? LastReassertResult { get; set; }
+
     public static string FilePath => Path.Combine(AppConfig.Folder, "helper-state.json");
 
     public static HelperState Load()
@@ -29,8 +35,21 @@ public sealed class HelperState
         File.Move(tmp, FilePath, overwrite: true);
     }
 
-    public static void Set(GpuCapState? applied)
+    /// <summary>Read-modify-write under the config lock, so the GPU cap and re-send records never erase each other.</summary>
+    public static void Update(Action<HelperState> change)
     {
-        try { new HelperState { GpuCapApplied = applied }.Save(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        try
+        {
+            using (AppConfig.ConfigLock.Acquire())
+            {
+                var s = Load();
+                change(s);
+                s.Save();
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
+
+    public static void Set(GpuCapState? applied) => Update(s => s.GpuCapApplied = applied);
 }

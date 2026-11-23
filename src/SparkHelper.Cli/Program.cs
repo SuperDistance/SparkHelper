@@ -15,6 +15,7 @@ CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 var a = args.Select(x => x.Trim()).ToList();
 string cmd = a.Count > 0 ? a[0].ToLowerInvariant() : "status";
 if (cmd == "settings") return await SettingsCommand.RunAsync(args.Skip(1).ToArray());
+if (cmd == "sustained") return await SustainedCommand.RunAsync(args.Skip(1).ToArray());
 string? Opt(string name) { int i = a.IndexOf(name); return i >= 0 && i + 1 < a.Count ? a[i + 1] : null; }
 bool Flag(string name) => a.Contains(name);
 
@@ -94,7 +95,7 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        on battery: idle drain and estimated runtime per profile
   spark events [--hours 24]            display-driver stalls (live kernel dumps) and what preceded them
   spark restore                        restore the Windows settings captured on first run
-""");
+""" + SustainedCommand.Help);
 
 static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt) : "-";
 

@@ -1,0 +1,468 @@
+using SparkHelper.Core.Config;
+using SparkHelper.Core.Platform;
+using SparkHelper.Core.Sustained;
+using Xunit;
+
+namespace SparkHelper.Tests;
+
+/// <summary>Synthetic samples for unit tests only: never shown or reported as measurements.</summary>
+static class Fake
+{
+    public static readonly DateTime T0 = new(2026, 11, 23, 12, 0, 0);
+    public static SustainedSample S(double sec, double gpuW, ulong reasons = 0x4, double? soc = 80, bool? ac = true, uint util = 96, uint mhz = 1700, int pstate = 4) =>
+        new(T0.AddSeconds(sec), ac, gpuW, mhz, util, 70, pstate, reasons, 10, 1, soc, soc is null ? null : @"\_TZ.TSOC");
+
+    public static PlatformIdentity Omnibook(string bios = "F.06", string? dsdt = "1b7cdbc1c80179f7aa00", string arch = "Arm64", string board = "8F22") =>
+        new("HP", "HP OmniBook X Laptop 14-ks000", board, bios, "Windows 11 build 28000", arch, "621.24", true, dsdt);
+}
+
+sealed class FakeReasserter : IProfileReasserter
+{
+    public int Starts;
+    public bool Accept = true, Ok = true, Respond = true;
+    public ReassertTicket Start(string reason, DateTime now) { Starts++; return new(Accept, Accept ? "ok" : "refused", now, $"id{Starts}"); }
+    public ReassertOutcome? Poll(ReassertTicket ticket, DateTime now) => Respond ? new(Ok, Ok ? "Re-sent" : "HP BIOS returned 1", now) : null;
+}
+
+public class SustainedSettingsTests
+{
+    [Fact]
+    public void DefaultsAreMonitorOnlyAndDryRun()
+    {
+        var s = new AppConfig().Sustained;
+        Assert.Equal(SustainedMode.MonitorOnly, s.Mode);
+        Assert.True(s.DryRun);
+        Assert.False(s.ExperimentalApproved);
+        Assert.False(s.Normalized().WritesEnabled);
+    }
+
+    [Fact]
+    public void NormalizeClampsEveryGuardAndForcesDryRunWithoutApproval()
+    {
+        var s = new SustainedSettings { Mode = SustainedMode.Experimental, DryRun = false, MinIntervalSec = 1, SuspendC = 120, WarnC = 200, ResumeC = 99, MaxFailures = 99, MaxWritesPerHour = 1000, SampleSec = 0 }.Normalized();
+        Assert.True(s.DryRun);
+        Assert.False(s.WritesEnabled);
+        Assert.Equal(30, s.MinIntervalSec);
+        Assert.Equal(95, s.SuspendC);
+        Assert.Equal(95, s.WarnC);
+        Assert.Equal(90, s.ResumeC);
+        Assert.Equal(5, s.MaxFailures);
+        Assert.Equal(60, s.MaxWritesPerHour);
+        Assert.Equal(2, s.SampleSec);
+    }
+
+    [Fact]
+    public void WritesNeedExperimentalModeApprovalAndDryRunOff()
+    {
+        Assert.True(new SustainedSettings { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false }.Normalized().WritesEnabled);
+        Assert.False(new SustainedSettings { Mode = SustainedMode.OemPerformance, ExperimentalApproved = true, DryRun = false }.Normalized().WritesEnabled);
+        Assert.False(new SustainedSettings { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = true }.Normalized().WritesEnabled);
+    }
+
+    [Fact]
+    public void ConfigRoundTripsAndMigratesMissingSection()
+    {
+        var back = AppConfig.FromJson(new AppConfig { Sustained = new() { Mode = SustainedMode.Experimental, MinIntervalSec = 120 } }.ToJson());
+        Assert.Equal(SustainedMode.Experimental, back.Sustained.Mode);
+        Assert.Equal(120, back.Sustained.MinIntervalSec);
+        var old = AppConfig.FromJson("""{"CurrentMode":"Efficient","Sustained":null}""");
+        Assert.True(AppConfig.Migrate(old, () => new OriginalSettings()));
+        Assert.NotNull(old.Sustained);
+        Assert.Equal(SustainedMode.MonitorOnly, old.Sustained.Mode);
+    }
+}
+
+public class CompatibilityTests
+{
+    [Fact]
+    public void ExactModelBiosAndDsdtIsValidated() => Assert.Equal(CompatibilityLevel.Validated, HpN1xCompatibility.Evaluate(Fake.Omnibook()).Level);
+
+    [Theory]
+    [InlineData("F.06", "deadbeef00000000", CompatibilityLevel.UnverifiedFirmware)]   // same BIOS label, different ACPI code
+    [InlineData("F.06", null, CompatibilityLevel.UnverifiedFirmware)]
+    [InlineData("F.05", "1b7cdbc1c80179f7", CompatibilityLevel.UnverifiedFirmware)]
+    [InlineData("F.07", "1b7cdbc1c80179f7", CompatibilityLevel.UnverifiedFirmware)]
+    public void OtherFirmwareStaysMonitorOnly(string bios, string? dsdt, CompatibilityLevel want)
+    {
+        var c = HpN1xCompatibility.Evaluate(Fake.Omnibook(bios, dsdt));
+        Assert.Equal(want, c.Level);
+        Assert.False(c.ControlAllowed);
+    }
+
+    [Fact]
+    public void OtherHardwareIsUnsupported()
+    {
+        Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook(board: "8F23")).Level);
+        Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook(arch: "X64")).Level);
+        Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook() with { Manufacturer = "Micro-Star", Model = "Prestige N16" }).Level);
+        Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook() with { HpThermalInterface = false }).Level);
+    }
+
+    [Theory]
+    [InlineData("F.06", "F.06")]
+    [InlineData(" F.06 ", "F.06")]
+    [InlineData("HP F.06 (10/15/2026)", "F.06")]
+    [InlineData(null, "")]
+    public void BiosVersionIsNormalized(string? raw, string want) => Assert.Equal(want, HpN1xCompatibility.NormalizeBios(raw));
+}
+
+public class NvpcfTests
+{
+    [Fact]
+    public void HealthFromPnpFacts()
+    {
+        Assert.Equal(NvpcfState.Healthy, NvpcfHealth.Evaluate(new(true, "OK", 0, "32.0.16.1679", "2026-08-30", true, "Running", "Manual")).State);
+        Assert.Equal(NvpcfState.DriverStopped, NvpcfHealth.Evaluate(new(true, "OK", 0, "32.0.16.1679", null, true, "Stopped", "Manual")).State);
+        Assert.Equal(NvpcfState.DeviceProblem, NvpcfHealth.Evaluate(new(true, "Error", 28, null, null, null, null, null)).State);
+        Assert.Equal(NvpcfState.NotPresent, NvpcfHealth.Evaluate(new(false, null, null, null, null, null, null, null)).State);
+        Assert.Equal(NvpcfState.Unknown, NvpcfHealth.Evaluate(new(true, null, null, null, null, null, null, null)).State);
+    }
+}
+
+public class TelemetryTests
+{
+    [Fact]
+    public void SocTempPrefersTsocAndRejectsImplausibleValues()
+    {
+        Assert.Equal((77.0, @"\_TZ.TSOC"), SustainedSample.SocTemp(new Dictionary<string, double> { [@"\_TZ.TZ01"] = 76, [@"\_TZ.TSOC"] = 77 }));
+        Assert.Equal((null, null), SustainedSample.SocTemp(new Dictionary<string, double> { [@"\_TZ.TSOC"] = -273 }));
+        Assert.Equal((null, null), SustainedSample.SocTemp(new Dictionary<string, double>()));
+    }
+
+    [Fact]
+    public void PowerLimitsAndFanAreNeverEstimated()
+    {
+        var s = Fake.S(0, 50);
+        Assert.Null(s.Pl1W); Assert.Null(s.Pl2W); Assert.Null(s.FanRpm);
+        Assert.Equal(61, s.MeasuredSocW);   // CPU 10 + GPU 50 + NPU 1: consumption, labelled as such
+        Assert.Null((s with { CpuW = null }).MeasuredSocW);
+    }
+
+    [Fact]
+    public void CsvRowLeavesUnavailableFieldsEmpty()
+    {
+        string row = SustainedRecorder.Row(Fake.S(0, 50) with { CpuW = null, SocTempC = null });
+        var f = row.Split(',');
+        Assert.Equal(SustainedRecorder.CsvHeader.Split(',').Length, f.Length);
+        Assert.Equal("", f[8]);    // cpu_w
+        Assert.Equal("", f[10]);   // measured_soc_w
+        Assert.Equal("", f[12]);   // pl1_w
+        Assert.Equal("0x4", f[7]);
+    }
+}
+
+public class ClassifierTests
+{
+    static List<SustainedSample> Run(int n, Func<int, SustainedSample> f) => Enumerable.Range(0, n).Select(f).ToList();
+
+    [Fact]
+    public void IdleWhenGpuNotBusy() => Assert.Equal(Bottleneck.Idle, ThrottleClassifier.Classify(Run(20, i => Fake.S(i * 2, 5, 0x1, util: 3))).Kind);
+
+    [Fact]
+    public void SteadyFiftyWattsIsNormalPowerSharing() =>
+        Assert.Equal(Bottleneck.PowerShare, ThrottleClassifier.Classify(Run(60, i => Fake.S(i * 2, 50 + (i % 3 - 1) * 0.5))).Kind);
+
+    [Fact]
+    public void FallingPowerWhileCoolingIsPolicyDecline()
+    {
+        // Shape measured on the HP N1X on Windows: ~0.09 W/s down with SwPowerCap while the SoC cools.
+        var c = ThrottleClassifier.Classify(Run(45, i => Fake.S(i * 2, 57 - 0.09 * i * 2, soc: 82 - 0.05 * i)));
+        Assert.Equal(Bottleneck.PolicyDecline, c.Kind);
+        Assert.True(c.GpuSlopeWPerS < -0.05);
+    }
+
+    [Fact]
+    public void FallingPowerWhileHeatingIsNotPolicyDecline() =>
+        Assert.NotEqual(Bottleneck.PolicyDecline, ThrottleClassifier.Classify(Run(45, i => Fake.S(i * 2, 57 - 0.09 * i * 2, soc: 70 + 0.3 * i))).Kind);
+
+    [Fact]
+    public void ReliabilityFloorIsPlatformLimit() =>
+        Assert.Equal(Bottleneck.PlatformLimit, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 27.7, 0x400, soc: 62, mhz: 1040))).Kind);
+
+    [Fact]
+    public void HotSocIsThermalEvenWithReliability() =>
+        Assert.Equal(Bottleneck.Thermal, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 30, 0x400, soc: 97))).Kind);
+
+    [Fact]
+    public void ConfiguredCapIsRecognized() =>
+        Assert.Equal(Bottleneck.ConfiguredCap, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 35, 0x2, mhz: 1500)), capMhz: 1500).Kind);
+
+    [Fact]
+    public void CoolFanModeClampIsOemQuietMode() =>
+        Assert.Equal(Bottleneck.OemQuietMode, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 7, 0x400, mhz: 800, pstate: 8)), fanMode: FirmwareThermal.Cool).Kind);
+
+    [Fact]
+    public void NoReasonIsUnconstrained() =>
+        Assert.Equal(Bottleneck.Unconstrained, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 40, 0x0, mhz: 2400))).Kind);
+}
+
+public class ControllerTests
+{
+    static SustainedSettings Live => new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false, MinIntervalSec = 60, TriggerHoldSec = 20, VerifySec = 20 };
+    static readonly Compatibility Ok = new(CompatibilityLevel.Validated, "test");
+
+    static (SustainedController C, FakeReasserter W) Make(SustainedSettings? s = null, Compatibility? compat = null)
+    {
+        var w = new FakeReasserter();
+        var settings = s ?? Live;
+        return (new SustainedController(w, () => settings, () => compat ?? Ok), w);
+    }
+
+    /// <summary>Feeds samples every 2 s from <paramref name="from"/> (inclusive) to <paramref name="to"/> (exclusive).</summary>
+    static void Feed(SustainedController c, double from, double to, Func<double, SustainedSample> f) { for (double t = from; t < to; t += 2) c.Observe(f(t)); }
+    static SustainedSample Floor(double t) => Fake.S(t, 27.7, 0x400, soc: 62, mhz: 1040);
+    static SustainedSample Full(double t) => Fake.S(t, 52, 0x4, soc: 75, mhz: 1750);
+
+    [Fact]
+    public void MonitorOnlyNeverWrites()
+    {
+        var (c, w) = Make(new SustainedSettings());
+        Feed(c, 0, 600, Floor);
+        Assert.Equal(0, w.Starts);
+        Assert.Equal(ControllerState.Monitoring, c.State);
+        Assert.Equal(Bottleneck.PlatformLimit, c.LastClassification!.Kind);
+    }
+
+    [Fact]
+    public void WithoutApprovalTheDecisionIsOnlyLoggedAndRateLimited()
+    {
+        var (c, w) = Make(new SustainedSettings { Mode = SustainedMode.Experimental, DryRun = false });
+        Feed(c, 0, 200, Floor);
+        Assert.Equal(0, w.Starts);
+        Assert.InRange(c.DryRunDecisions, 2, 3);   // first after the 20 s hold, then at most once per 60 s
+        Assert.Contains(c.Events, e => e.Kind == "dry-run");
+    }
+
+    [Fact]
+    public void SteadyPowerSharingIsNeverTouched()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 900, Full);
+        Assert.Equal(0, w.Starts);
+        Assert.Equal(ControllerState.Armed, c.State);
+    }
+
+    [Fact]
+    public void FloorTriggersOneVerifiedRecoveryThenCooldown()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, Floor);   // limit seen from the 3rd sample (4 s) + 20 s hold → write at 24 s
+        Assert.Equal(1, w.Starts);
+        Assert.Equal(ControllerState.Recovering, c.State);
+        Feed(c, 26, 50, Full);   // platform back at full budget
+        Assert.Equal(1, c.Successes);
+        Assert.Equal(ControllerState.Cooldown, c.State);
+        Feed(c, 50, 400, Full);  // recovered and steady: nothing more to do
+        Assert.Equal(1, w.Starts);
+        Assert.Equal(ControllerState.Armed, c.State);
+    }
+
+    [Fact]
+    public void WritesRespectTheMinimumInterval()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, Floor);
+        Feed(c, 26, 50, Full);
+        Feed(c, 50, 70, Floor);           // floor again 26 s after the write
+        Assert.Equal(1, w.Starts);
+        Feed(c, 70, 150, Floor);         // second write ~104 s; a third could only follow at ≥164 s
+        Assert.Equal(2, w.Starts);
+        var writes = c.Events.Where(e => e.Kind == "write").Select(e => e.Time).ToList();
+        Assert.True(writes[1] - writes[0] >= TimeSpan.FromSeconds(60));
+    }
+
+    [Fact]
+    public void RepeatedFailedRecoveriesFaultUntilAcknowledged()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 500, Floor);   // writes do nothing: the floor stays
+        Assert.Equal(3, w.Starts);
+        Assert.Equal(ControllerState.Fault, c.State);
+        Feed(c, 500, 800, Floor);
+        Assert.Equal(3, w.Starts);
+        c.Acknowledge(Fake.T0.AddSeconds(800));
+        Assert.Equal(ControllerState.Monitoring, c.State);
+        Feed(c, 800, 830, Floor);         // 30 s revalidation first
+        Assert.Equal(3, w.Starts);
+        Feed(c, 830, 900, Floor);
+        Assert.Equal(4, w.Starts);
+    }
+
+    [Fact]
+    public void FirmwareErrorCountsAsFailure()
+    {
+        var (c, w) = Make();
+        w.Ok = false;
+        Feed(c, 0, 30, Floor);
+        Assert.Equal(1, c.TotalFailures);
+        Assert.Contains("firmware write failed", c.LastRecovery!.Message);
+    }
+
+    [Fact]
+    public void HelperThatNeverAnswersTimesOut()
+    {
+        var (c, w) = Make();
+        w.Respond = false;
+        Feed(c, 0, 100, Floor);
+        Assert.Equal(1, c.TotalFailures);
+        Assert.Contains("did not report", c.LastRecovery!.Message);
+    }
+
+    [Fact]
+    public void LoadStoppingDuringVerificationIsInconclusive()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, Floor);
+        Feed(c, 26, 60, t => Fake.S(t, 5, 0x1, util: 2));
+        Assert.Equal(0, c.TotalFailures);
+        Assert.Equal(0, c.Successes);
+        Assert.Contains(c.Events, e => e.Kind == "inconclusive");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void NoWritesUnlessAcIsConfirmed(bool? ac)
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 300, t => Floor(t) with { OnAc = ac });
+        Assert.Equal(0, w.Starts);
+        Assert.Contains(ac is null ? "unknown" : "battery", c.StateReason);
+    }
+
+    [Fact]
+    public void NoWritesWithoutSocTemperature()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 300, t => Floor(t) with { SocTempC = null });
+        Assert.Equal(0, w.Starts);
+        Assert.Contains("temperature unavailable", c.StateReason);
+    }
+
+    [Fact]
+    public void UnvalidatedHardwareNeverWrites()
+    {
+        var (c, w) = Make(compat: new(CompatibilityLevel.UnverifiedFirmware, "BIOS F.07 not verified"));
+        Feed(c, 0, 300, Floor);
+        Assert.Equal(0, w.Starts);
+    }
+
+    [Fact]
+    public void ThermalHoldNeedsSixtySecondsBelowResumeTemperature()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 20, t => Floor(t) with { SocTempC = 93 });
+        Assert.Equal(ControllerState.ThermalHold, c.State);
+        Feed(c, 20, 60, t => Floor(t) with { SocTempC = 88 });   // below suspend but above resume: still held
+        Assert.Equal(ControllerState.ThermalHold, c.State);
+        Feed(c, 60, 110, t => Floor(t) with { SocTempC = 80 });  // 50 s below 85 °C
+        Assert.Equal(ControllerState.ThermalHold, c.State);
+        Assert.Equal(0, w.Starts);
+        Feed(c, 110, 150, t => Floor(t) with { SocTempC = 80 });
+        Assert.NotEqual(ControllerState.ThermalHold, c.State);
+        Assert.Equal(1, w.Starts);
+        Assert.True(c.TempWarning is false);
+    }
+
+    [Fact]
+    public void WarningIsRaisedOncePerEpisode()
+    {
+        var (c, _) = Make();
+        Feed(c, 0, 40, t => Full(t) with { SocTempC = 89 });
+        Assert.Single(c.Events, e => e.Kind == "warning");
+    }
+
+    [Fact]
+    public void TelemetryGapForcesRevalidation()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 10, Full);
+        Feed(c, 100, 120, Floor);   // 90 s gap (sleep / hung sensor)
+        Assert.Equal(0, w.Starts);
+        Assert.Contains("revalidating", c.StateReason);
+    }
+
+    [Fact]
+    public void EmergencyStopDisablesWritesImmediately()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 10, Floor);
+        c.EmergencyStop(Fake.T0.AddSeconds(10));
+        Feed(c, 10, 400, Floor);
+        Assert.Equal(0, w.Starts);
+        Assert.Equal(ControllerState.Disabled, c.State);
+    }
+
+    [Fact]
+    public void ResumeFromSleepRevalidatesForSixtySeconds()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 10, Full);
+        c.OnResume(Fake.T0.AddSeconds(12));
+        Feed(c, 12, 60, Floor);
+        Assert.Equal(0, w.Starts);
+        Feed(c, 60, 100, Floor);
+        Assert.Equal(1, w.Starts);
+    }
+
+    [Fact]
+    public void HourlyCapLimitsWrites()
+    {
+        var s = Live; s.MaxWritesPerHour = 2; s.MaxFailures = 5;
+        var (c, w) = Make(s);
+        // Each write "recovers" briefly then floors again.
+        for (int k = 0; k < 6; k++) { Feed(c, k * 120, k * 120 + 60, Floor); Feed(c, k * 120 + 60, k * 120 + 120, Full); }
+        Assert.Equal(2, w.Starts);
+    }
+}
+
+public class ReassertGateTests
+{
+    static AppConfig Cfg(bool live = true, FirmwareThermal? fan = FirmwareThermal.Performance)
+    {
+        var c = new AppConfig { CurrentMode = "Performance" };
+        c.Find("Performance")!.FanMode = fan;
+        c.Sustained = new() { Mode = SustainedMode.Experimental, ExperimentalApproved = live, DryRun = !live };
+        return c;
+    }
+    static readonly Compatibility Ok = new(CompatibilityLevel.Validated, "test");
+    static readonly DateTime Now = Fake.T0;
+    static ReassertRequest Req(double ageSec = 2) => new("id", Now.AddSeconds(-ageSec), "test");
+
+    [Fact] public void AllowedWhenEveryGuardPasses() => Assert.Null(ReassertGate.Check(Cfg(), true, Ok, Now.AddMinutes(-5), Now, Req()));
+    [Fact] public void RefusesStaleRequests() => Assert.Contains("expired", ReassertGate.Check(Cfg(), true, Ok, null, Now, Req(120)));
+    [Fact] public void RefusesWithoutApproval() => Assert.Contains("not enabled", ReassertGate.Check(Cfg(live: false), true, Ok, null, Now, Req()));
+    [Fact] public void RefusesOnBattery() => Assert.Contains("AC", ReassertGate.Check(Cfg(), false, Ok, null, Now, Req()));
+    [Fact] public void RefusesUnvalidatedHardware() => Assert.NotNull(ReassertGate.Check(Cfg(), true, new(CompatibilityLevel.Unsupported, "no"), null, Now, Req()));
+    [Fact] public void EnforcesItsOwnRateLimit() => Assert.Contains("rate limit", ReassertGate.Check(Cfg(), true, Ok, Now.AddSeconds(-20), Now, Req()));
+    [Fact] public void RefusesPowerLimitedFanModes() => Assert.Contains("Cool/Quiet", ReassertGate.Check(Cfg(fan: FirmwareThermal.Quiet), true, Ok, null, Now, Req()));
+
+    [Fact]
+    public void RefusesWhileWindowsDefaultsAreActive()
+    {
+        var c = Cfg(); c.Suspended = true;
+        Assert.Contains("Windows defaults", ReassertGate.Check(c, true, Ok, null, Now, Req()));
+    }
+
+    [Fact]
+    public void ReSendsTheActiveProfilesFanMode()
+    {
+        Assert.Equal(FirmwareThermal.Performance, ReassertGate.TargetMode(Cfg()));
+        Assert.Equal(FirmwareThermal.Adaptive, ReassertGate.TargetMode(Cfg(fan: null)));
+    }
+}
+
+public class BenchSummaryTests
+{
+    [Fact]
+    public void CheckpointsAverageRealSamplesAndSkipPointsPastTheEnd()
+    {
+        var s = Enumerable.Range(0, 6 * 30 + 1).Select(i => Fake.S(i * 2, i * 2 < 180 ? 55 : 28, i * 2 < 180 ? 0x4UL : 0x400UL)).ToList();   // 6 min
+        var cps = BenchSummary.ComputeCheckpoints(s, Fake.T0);
+        Assert.Equal(new[] { "start", "2 min", "5 min", "end (6.0 min)" }, cps.Select(c => c.At));
+        Assert.Equal(55, cps[0].GpuW);
+        Assert.Equal(28, cps[2].GpuW);
+        Assert.Equal(1.0, cps[2].Reliability);
+        Assert.Null(cps[0].Tflops);
+    }
+}

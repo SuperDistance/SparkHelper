@@ -20,6 +20,7 @@ on laptops whose OEM interface it recognises (HP today).
 |---|---|
 | **Profiles** | **Performance**, **Efficient** (default) and **Battery Saver**, each tuning Windows power mode, CPU energy preference, CPU and GPU clock caps and cooling policy. Add your own in `config.json`. |
 | **Fan / cooling** | Per-profile **firmware fan mode** where the laptop exposes one (HP thermal profile: Performance, Balanced, Cool, Quiet, Adaptive). Performance uses the firmware's Performance fan table, which measured ~13 % more heat removed at the same temperature. Also sets the Windows cooling policy for AC and battery. [Fan control](docs/FAN.md) |
+| **Sustained performance** | Explains why the HP N1X GPU drops from ~55 W to ~28 W a few minutes into a long job (HP's platform power policy, reproduced on Windows), shows NVPCF health, power history and the bottleneck, and offers an opt-in, guarded controller that re-sends HP's thermal profile to keep the full budget (dry run until you approve). [Sustained performance](docs/SUSTAINED.md) |
 | **Auto-switch** | Plugged in → Efficient, battery → Battery Saver. Picking a profile remembers it for the current power source. |
 | **GPU clock cap** | The practical "undervolt" on N1X: lower clock → lower voltage point → ~25–30 % more work per watt. Applied without UAC prompts by the optional tuning helper. |
 | **Sensors** | CPU load (performance vs efficiency cores), CPU watts (P/E cores) from Windows energy rails or NVIDIA FrameView, no NVIDIA app needed, GPU/NPU power, clocks and throttle reasons, SoC temperature, whole-system draw on battery, live graphs, CSV logging. |
@@ -80,6 +81,8 @@ spark perftest --modes performance,efficient
 spark draintest                     on battery: idle drain + runtime per profile
 spark events                        display-driver stalls and what preceded them
 spark restore                       undo every Windows setting SparkHelper changed
+spark sustained status              HP N1X power-policy diagnosis: NVPCF, telemetry, bottleneck, controller
+spark sustained bench --label base --minutes 30 --gemm   sustained-run telemetry with 2/5/10/15/30 min checkpoints
 spark selftest                      (unit tests: dotnet test)
 ```
 
@@ -111,7 +114,7 @@ requires elevation and a responding HP firmware interface.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [FAQ](docs/FAQ.md) · [Research notes](docs/RESEARCH.md) · [Fan investigation](docs/FAN.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [FAQ](docs/FAQ.md) · [Research notes](docs/RESEARCH.md) · [Fan investigation](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Build
