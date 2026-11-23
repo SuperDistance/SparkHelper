@@ -14,6 +14,7 @@ internal static class SustainedCommand
       spark sustained mode monitor|oem|experimental
       spark sustained approve --i-understand [--live]   allow experimental writes (dry run unless --live)
       spark sustained revoke | stop        withdraw approval / emergency stop (monitor only, dry run)
+      spark sustained guard [--warn C] [--suspend C] [--resume C] [--interval s]   thermal guard and write interval
       spark sustained watch [--minutes N]  run the controller in this console (records telemetry + events)
       spark sustained bench --label NAME [--minutes 30] [--gemm] [--cmd "..."] [--epp 0-100] [--out dir]
       spark sustained compare summary1.json summary2.json ...
@@ -41,6 +42,7 @@ internal static class SustainedCommand
                     return 0;
                 case "revoke": SustainedManager.SetApproval(false, true); Console.WriteLine("Approval withdrawn; dry run on."); return 0;
                 case "stop": SustainedManager.EmergencyStop(); Console.WriteLine("Emergency stop: monitor only, approval withdrawn, dry run on. The tray app stops writing at its next sample."); return 0;
+                case "guard": return Guard(Opt("--warn"), Opt("--suspend"), Opt("--resume"), Opt("--interval"));
                 case "watch": await Watch(double.TryParse(Opt("--minutes"), out var m) ? m : 0); return 0;
                 case "bench": return await Bench(Opt("--label") ?? "run", double.TryParse(Opt("--minutes"), out var bm) ? bm : 30, Opt("--cmd"),
                                                  Flag("--gemm"), uint.TryParse(Opt("--epp"), out var e) ? Math.Min(e, 100) : null, Opt("--out"));
@@ -97,6 +99,25 @@ internal static class SustainedCommand
         var samples = await Sample(6);
         var doc = SustainedDiagnostics.Build(PlatformIdentity.Read(), NvpcfHealth.Read(), AppConfig.Load(), samples, null, HelperState.Load());
         Console.WriteLine($"Wrote {SustainedDiagnostics.Export(doc, outPath)}");
+    }
+
+    /// <summary>Sets the controller's thermal guard / write interval; values are clamped to the validated ranges.</summary>
+    static int Guard(string? warn, string? suspend, string? resume, string? interval)
+    {
+        static double? D(string? v) => double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+        var cfg = AppConfig.Update(c =>
+        {
+            if (D(suspend) is double su) c.Sustained.SuspendC = su;
+            if (D(resume) is double re) c.Sustained.ResumeC = re;
+            if (D(warn) is double wa) c.Sustained.WarnC = wa;
+            if (D(interval) is double iv) c.Sustained.MinIntervalSec = (int)iv;
+            var n = c.Sustained.Normalized();   // store the clamped values, so what is saved is what runs
+            c.Sustained.SuspendC = n.SuspendC; c.Sustained.ResumeC = n.ResumeC; c.Sustained.WarnC = n.WarnC; c.Sustained.MinIntervalSec = n.MinIntervalSec;
+        });
+        var s = cfg.Sustained;
+        Console.WriteLine($"Guard: warning {s.WarnC:0} °C, no writes at ≥{s.SuspendC:0} °C, resume after {s.ResumeHoldSec} s below {s.ResumeC:0} °C; ≥{s.MinIntervalSec} s between writes.");
+        Console.WriteLine("Ranges: suspend 85–95 °C, resume 75–90 °C (≤ suspend − 3), warning 80 °C–suspend, interval 30–900 s. Firmware trip points: _HOT 104 °C, _CRT 105 °C.");
+        return 0;
     }
 
     static int Mode(string? word)
