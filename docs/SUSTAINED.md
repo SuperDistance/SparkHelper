@@ -109,6 +109,11 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
   73–81 TFLOPS. The cost is heat: the SoC averaged 93 °C and was at or above 92 °C 77 % of the time, peaking at 94.9 °C.
   That is still under the 95 °C pause and 9 °C under the firmware's `_HOT`. The default stays 92/85; set 95/90 with
   `spark sustained guard --suspend 95 --resume 90`.
+- **Battery temperature under sustained load** (23 Nov 2026, guard 95/90 °C, fp16 GEMM, controller live, room temperature,
+  on AC at ~95 %): the pack went from 34 °C to 40 °C in the first 15 min (~0.4 °C/min), then **held at 40 °C** for the
+  next 12 min. That is 5 °C under the 45 °C guard, so the guard did not have to act. GPU 50.9 W and 74–75 TFLOPS on
+  average; 8 re-sends, all recovered. The SoC averaged 91 °C and peaked at 97.9 °C: the 95 °C guard stops new re-sends,
+  but the burst after the last one carries the SoC a few degrees further (firmware _HOT 104 °C).
 - **A GPU clock cap didn't help.** At 1650 MHz the SoC still reached 92 °C. Throughput was similar at slightly lower
   power, so the cap is not a default.
 - **Fixes found live:**
