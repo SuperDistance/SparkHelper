@@ -37,6 +37,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   DPI size, readable on light and dark taskbars. `SparkHelper.exe --export-brand <dir>` regenerates all assets.
 
 ### Changed
+- **Hover ball shows total, CPU and GPU watts.** The default "Total + CPU + GPU" view has a large total, with CPU (blue) and GPU (green) watts below and the SoC temperature on the ring. On battery the total is the measured system draw; on AC it is CPU + GPU + NPU ("W soc"), since nothing measures the whole system there. Right-click → Show switches to "Cycle every 3 s" (one big reading at a time, with position dots) or to a single reading. Also `hoverBallView` in `spark settings`. Text is now sized for the display's scaling.
 - **Exit cleans up**: Exit from the tray (and `SparkHelper.exe --exit`) puts Windows power settings, the lid action and (with Auto refresh rate on) the display's full refresh rate back, closes the FrameView session, hover ball and tray icon, and has the tuning helper uncap the GPU and return the firmware fan mode to Adaptive. The profile choice is kept and re-applied on the next start. Windows shutdown/sign-out leaves settings in place.
 - **Restore Windows defaults** now stays in effect: auto-switch no longer re-applies a profile right after it (or on the next AC/battery change or start) until you pick a profile again.
 
