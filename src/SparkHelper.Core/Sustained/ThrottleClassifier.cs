@@ -62,12 +62,19 @@ public static class ThrottleClassifier
             return new(Bottleneck.Thermal, $"Thermal: SoC {temp:0} °C{(therm >= 0.3 ? ", NVML thermal slowdown" : "")}. Let the firmware cool it.", slope, rel);
         if (capMhz is uint cap and > 0 && mhz >= cap - 60)
             return new(Bottleneck.ConfiguredCap, $"Profile GPU cap {cap} MHz is holding clocks ({mhz:0} MHz).", slope, rel);
-        if (rel >= 0.6)
+        // The last 30 s decide on their own too, so a return to the floor right after a recovery is not diluted by it.
+        var last30 = busy.Where(x => busy[^1].Time - x.Time <= TimeSpan.FromSeconds(30)).ToList();
+        bool floorNow = last30.Count >= 5 && Span(last30) >= TimeSpan.FromSeconds(20) &&
+                        last30.Count(x => x.HasReason(Reliability)) >= last30.Count * 0.8;
+        if (rel >= 0.6 || floorNow)
             return new(Bottleneck.PlatformLimit,
                 $"Platform power-policy limit: NVML reason 0x400 in {rel:P0} of busy samples, GPU {gpuW:0} W at {mhz:0} MHz, SoC {temp:0} °C (not thermal). " +
                 "On the HP N1X this is the PL1 floor after the decline (inferred; PL1 is not readable on Windows).", slope, rel);
         // ≥60 s of busy samples falling ≥0.03 W/s while the SoC is not heating up: the budget, not heat, is shrinking.
-        if (slope <= -0.03 && Span(busy) >= TimeSpan.FromSeconds(60) && (tslope ?? 0) <= 0.02)
+        // Power-capped (0x4) too: a GPU whose workload got lighter also draws less, but is then not at its power limit.
+        var tail = busy.Where(x => busy[^1].Time - x.Time <= TimeSpan.FromSeconds(20)).ToList();
+        bool cappedNow = tail.Count > 0 && tail.Count(x => x.HasReason(SwPowerCap)) >= tail.Count * 0.7;
+        if (slope <= -0.03 && Span(busy) >= TimeSpan.FromSeconds(60) && (tslope ?? 0) <= 0.02 && pcap >= 0.5 && cappedNow)
             return new(Bottleneck.PolicyDecline,
                 $"GPU power falling {slope:0.00} W/s at full load while the SoC is not heating: platform power-policy decline in progress.", slope, rel);
         if (pcap >= 0.5)

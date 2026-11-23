@@ -172,6 +172,10 @@ public class ClassifierTests
     }
 
     [Fact]
+    public void LighterWorkloadIsNotPolicyDecline() =>
+        Assert.NotEqual(Bottleneck.PolicyDecline, ThrottleClassifier.Classify(Run(45, i => Fake.S(i * 2, 57 - 0.09 * i * 2, reasons: 0x0, soc: 82 - 0.05 * i))).Kind);
+
+    [Fact]
     public void FallingPowerWhileHeatingIsNotPolicyDecline() =>
         Assert.NotEqual(Bottleneck.PolicyDecline, ThrottleClassifier.Classify(Run(45, i => Fake.S(i * 2, 57 - 0.09 * i * 2, soc: 70 + 0.3 * i))).Kind);
 
@@ -229,7 +233,7 @@ public class ControllerTests
         var (c, w) = Make(new SustainedSettings { Mode = SustainedMode.Experimental, DryRun = false });
         Feed(c, 0, 200, Floor);
         Assert.Equal(0, w.Starts);
-        Assert.InRange(c.DryRunDecisions, 2, 3);   // first after the 20 s hold, then at most once per 60 s
+        Assert.InRange(c.DryRunDecisions, 2, 4);   // first after the 10 s hold, then at most once per 60 s
         Assert.Contains(c.Events, e => e.Kind == "dry-run");
     }
 
@@ -365,11 +369,45 @@ public class ControllerTests
     }
 
     [Fact]
-    public void WarningIsRaisedOncePerEpisode()
+    public void WarningIsRaisedOncePerEpisodeWithHysteresis()
     {
         var (c, _) = Make();
         Feed(c, 0, 40, t => Full(t) with { SocTempC = 89 });
+        Feed(c, 40, 60, t => Full(t) with { SocTempC = 87 });   // hovering just below: same episode
+        Feed(c, 60, 80, t => Full(t) with { SocTempC = 89 });
         Assert.Single(c.Events, e => e.Kind == "warning");
+        Feed(c, 80, 100, t => Full(t) with { SocTempC = 84 });  // 3 °C below: episode over
+        Feed(c, 100, 120, t => Full(t) with { SocTempC = 89 });
+        Assert.Equal(2, c.Events.Count(e => e.Kind == "warning"));
+    }
+
+    [Fact]
+    public void BudgetDropAfterRecoveryTriggersEarly()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, Floor);
+        Feed(c, 26, 100, Full);                                   // recovered at 52 W: the reference
+        Feed(c, 100, 140, t => Fake.S(t, 45, 0x4, soc: 75));     // 13 % below, still power-capped, not heating
+        Assert.Equal(2, w.Starts);
+        Assert.Contains(c.Events, e => e.Kind == "write" && e.Message.Contains("below the 52 W"));
+    }
+
+    [Fact]
+    public void LighterWorkloadAfterRecoveryIsNotABudgetDrop()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, Floor);
+        Feed(c, 26, 100, Full);
+        Feed(c, 100, 300, t => Fake.S(t, 40, 0x0, soc: 72, mhz: 2400));   // less work: no power cap reason
+        Assert.Equal(1, w.Starts);
+    }
+
+    [Fact]
+    public void OldTriggerHoldDefaultIsMigrated()
+    {
+        var c = AppConfig.FromJson("""{"ConfigVersion":8,"Sustained":{"TriggerHoldSec":20},"Originals":{}}""");
+        Assert.True(AppConfig.Migrate(c, () => new OriginalSettings()));
+        Assert.Equal(10, c.Sustained.TriggerHoldSec);
     }
 
     [Fact]

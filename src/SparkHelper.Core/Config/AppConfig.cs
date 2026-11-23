@@ -158,7 +158,7 @@ public sealed class AppConfig
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 8;
+    public const int CurrentConfigVersion = 9;
 
     /// <summary>Switch profile automatically when the power source changes (applied by the tuning helper / tray app).</summary>
     public bool AutoSwitch { get; set; } = true;
@@ -334,6 +334,13 @@ public sealed class AppConfig
             dirty = true;
         }
         if (cfg.Sustained is null) { cfg.Sustained = new(); dirty = true; }
+        if (cfg.ConfigVersion < 9)
+        {
+            // v9: sustained-performance trigger hold 20 → 10 s (measured: the decline costs ~1 W per 10 s of waiting).
+            if (cfg.Sustained.TriggerHoldSec == 20) cfg.Sustained.TriggerHoldSec = 10;
+            cfg.ConfigVersion = 9;
+            dirty = true;
+        }
         // Profiles referenced by auto-switch must exist (a custom one may have been deleted).
         if (cfg.Find(cfg.AcProfile) is null) { cfg.AcProfile = cfg.Find(ModeProfile.DefaultModeName)?.Name ?? cfg.Modes[0].Name; dirty = true; }
         if (cfg.Find(cfg.BatteryProfile) is null) { cfg.BatteryProfile = cfg.AcProfile; dirty = true; }

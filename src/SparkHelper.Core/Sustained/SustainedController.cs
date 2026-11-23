@@ -75,6 +75,12 @@ public sealed class SustainedController
     DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom;
     ReassertTicket? _ticket;
     double _preGpuW, _preReliability;
+    /// <summary>GPU power reached after the last verified recovery: the "full budget" reference for early detection.</summary>
+    double? _refGpuW;
+    string? _dropReason;
+
+    /// <summary>Early signature: GPU still power-capped and busy, not heating, but ≥10 % below the post-recovery power.</summary>
+    public const double BudgetDropFraction = 0.10;
 
     public SustainedController(IProfileReasserter reasserter, Func<SustainedSettings> settings, Func<Compatibility> compat,
                                Func<uint?>? capMhz = null, Func<FirmwareThermal?>? fanMode = null)
@@ -106,15 +112,15 @@ public sealed class SustainedController
 
         if (Blocked(s, cfg, now) is string why) { _signatureSince = null; Set(why.StartsWith("thermal") ? ControllerState.ThermalHold : ControllerState.Monitoring, why); return; }
         if (_lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(cfg.MinIntervalSec))
-        { Set(ControllerState.Cooldown, $"next write allowed in {(lw + TimeSpan.FromSeconds(cfg.MinIntervalSec) - now).TotalSeconds:0} s"); TrackSignature(now); return; }
+        { Set(ControllerState.Cooldown, $"next write allowed in {(lw + TimeSpan.FromSeconds(cfg.MinIntervalSec) - now).TotalSeconds:0} s"); TrackSignature(now, window); return; }
 
         Set(ControllerState.Armed, "watching for the power-policy decline");
-        if (!TrackSignature(now) || now - _signatureSince!.Value < TimeSpan.FromSeconds(cfg.TriggerHoldSec)) return;
+        if (!TrackSignature(now, window) || now - _signatureSince!.Value < TimeSpan.FromSeconds(cfg.TriggerHoldSec)) return;
 
         _writes.RemoveAll(w => now - w > TimeSpan.FromHours(1));
         if (_writes.Count >= cfg.MaxWritesPerHour) { Set(ControllerState.Cooldown, $"hourly write limit ({cfg.MaxWritesPerHour}) reached"); return; }
 
-        string reason = LastClassification!.Explanation;
+        string reason = _dropReason ?? LastClassification!.Explanation;
         var recent = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(10) && x.Busy).ToList();
         _preGpuW = recent.Where(x => x.GpuW is not null).Select(x => x.GpuW!.Value).DefaultIfEmpty().Average();
         _preReliability = recent.Count == 0 ? 0 : recent.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)recent.Count;
@@ -130,7 +136,7 @@ public sealed class SustainedController
         Attempts++;
         _ticket = _reasserter.Start(reason, now);
         if (!_ticket.Accepted) { Fail(now, cfg, $"re-send not started: {_ticket.Message}"); return; }
-        Raise(now, "write", $"Re-sending the HP thermal profile (GPU {_preGpuW:0} W): {_ticket.Message}");
+        Raise(now, "write", $"Re-sending the HP thermal profile (GPU {_preGpuW:0} W, {_ticket.Message}): {reason}");
         Set(ControllerState.Recovering, "waiting for the tuning helper");
     }
 
@@ -156,11 +162,33 @@ public sealed class SustainedController
         return null;
     }
 
-    bool TrackSignature(DateTime now)
+    bool TrackSignature(DateTime now, IReadOnlyList<SustainedSample> window)
     {
-        bool sig = LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.PolicyDecline;
+        bool drop = BudgetDrop(now, window);   // always evaluated: it also sets the explanation
+        bool sig = drop || LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.PolicyDecline;
         if (!sig) { _signatureSince = null; return false; }
         _signatureSince ??= now;
+        return true;
+    }
+
+    /// <summary>
+    /// The decline starts ~2 min after each write and runs ~0.1 W/s. The slope test needs ~60 s of decline; comparing with
+    /// the power the GPU reached after the last verified recovery catches it after ~5 W. Requires the GPU to stay busy and
+    /// power-capped (0x4, so a lighter workload does not count) and the SoC not to be heating up (not a thermal response).
+    /// </summary>
+    bool BudgetDrop(DateTime now, IReadOnlyList<SustainedSample> window)
+    {
+        _dropReason = null;
+        if (_refGpuW is not double reference || _lastWrite is not DateTime lw || now - lw < TimeSpan.FromSeconds(45)) return false;
+        if (LastClassification?.Kind is Bottleneck.Thermal or Bottleneck.ConfiguredCap or Bottleneck.OemQuietMode or Bottleneck.Idle) return false;
+        var recent = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(20)).ToList();
+        if (recent.Count < 4 || !recent.All(x => x.Busy && x.GpuW is not null)) return false;
+        if (recent.Count(x => x.HasReason(ThrottleClassifier.SwPowerCap)) < recent.Count * 0.7) return false;
+        double avg = recent.Average(x => x.GpuW!.Value);
+        if (avg > reference * (1 - BudgetDropFraction)) return false;
+        var minute = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(60)).ToList();
+        if (ThrottleClassifier.Slope(minute, x => x.SocTempC) is double heat && heat > 0.02) return false;
+        _dropReason = $"GPU {avg:0} W is {1 - avg / reference:P0} below the {reference:0} W reached after the last re-send, still power-capped and not heating: the platform budget is shrinking again.";
         return true;
     }
 
@@ -198,7 +226,7 @@ public sealed class SustainedController
         bool limitCleared = _preReliability >= 0.6 && rel <= 0.2;
         if (powerUp || limitCleared)
         {
-            Successes++; ConsecutiveFailures = 0;
+            Successes++; ConsecutiveFailures = 0; _refGpuW = post;
             LastRecovery = Raise(now, "recovered", $"Recovered: GPU {_preGpuW:0} → {post:0} W, 0x400 {_preReliability:P0} → {rel:P0}.");
             Set(ControllerState.Cooldown, "recovered; minimum interval before the next write");
         }
@@ -210,6 +238,7 @@ public sealed class SustainedController
         _ticket = null; _verifyFrom = null;
         ConsecutiveFailures++; TotalFailures++;
         LastRecovery = Raise(now, "failed", message);
+        _refGpuW = null;
         if (ConsecutiveFailures >= cfg.MaxFailures)
         {
             Raise(now, "fault", $"{ConsecutiveFailures} consecutive failures: automatic writes stopped until acknowledged.");
@@ -218,11 +247,11 @@ public sealed class SustainedController
         else Set(ControllerState.Cooldown, message);
     }
 
+    /// <summary>Warns once per episode; the episode ends only 3 °C below the warning level (no repeats while hovering).</summary>
     void TrackTemperature(SustainedSample s, SustainedSettings cfg)
     {
-        bool warn = s.SocTempC >= cfg.WarnC;
-        if (warn && !TempWarning) Raise(s.Time, "warning", $"SoC {s.SocTempC:0} °C ≥ {cfg.WarnC:0} °C warning level.");
-        TempWarning = warn;
+        if (s.SocTempC >= cfg.WarnC && !TempWarning) { TempWarning = true; Raise(s.Time, "warning", $"SoC {s.SocTempC:0} °C ≥ {cfg.WarnC:0} °C warning level."); }
+        else if (TempWarning && (s.SocTempC is null || s.SocTempC < cfg.WarnC - 3)) TempWarning = false;
     }
 
     /// <summary>Stops all automatic writes immediately (a write already sent is still verified and logged).</summary>
@@ -249,7 +278,7 @@ public sealed class SustainedController
     public void OnResume(DateTime now)
     {
         if (State == ControllerState.Recovering) { _ticket = null; _verifyFrom = null; Raise(now, "inconclusive", "Sleep during verification."); }
-        _signatureSince = null; _revalidateUntil = now + RevalidateAfterResume;
+        _signatureSince = null; _refGpuW = null; _revalidateUntil = now + RevalidateAfterResume;
         if (State is ControllerState.Recovering or ControllerState.Armed or ControllerState.Cooldown) Set(ControllerState.Monitoring, "revalidating after resume");
         Raise(now, "resume", "System resumed: revalidating for 60 s before any write.");
     }

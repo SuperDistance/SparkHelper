@@ -31,7 +31,7 @@ public sealed class SustainedSettings
     /// <summary>Minimum time between two profile writes, seconds (30..900).</summary>
     public int MinIntervalSec { get; set; } = 60;
     /// <summary>How long the decline signature must hold before a write, seconds (10..120).</summary>
-    public int TriggerHoldSec { get; set; } = 20;
+    public int TriggerHoldSec { get; set; } = 10;
     /// <summary>After a write: how long to look for the recovery, seconds (10..60).</summary>
     public int VerifySec { get; set; } = 20;
     /// <summary>SoC temperature warning, °C (80..92).</summary>
