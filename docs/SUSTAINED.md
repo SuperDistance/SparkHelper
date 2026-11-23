@@ -1,4 +1,4 @@
-﻿# HP sustained performance (RTX Spark N1X)
+# HP sustained performance (RTX Spark N1X)
 
 Why the GPU on the HP OmniBook X 14 N1X runs at full power for a few minutes and then drops to about half, what
 SparkHelper shows about it, and the guarded, opt-in controller that can keep the full budget.
@@ -9,33 +9,38 @@ thermal-profile write, the SoC keeps its full budget for about 2 minutes. The bu
 restarts the budget. SparkHelper can do that from Windows through HP's own WMI interface. It does so only in an
 explicitly approved Experimental mode, under guards, and the mode is off by default.
 
+**Verified on this laptop (23 Nov 2026):** one re-send took the GPU from **29 W to 59 W** and cleared the 0x400
+limit (100 % → 0 %) within 20 s. With the controller live, 20–25 minute fp16 GEMM runs held **~49 W and 75–81
+TFLOPS**, against **28.7 W and 49 TFLOPS** without it: about +55–60 % sustained throughput. The limit is now heat
+and the 92 °C guard, not HP's policy (§2.5).
+
 ![Sustained performance window during a run at the floor](images/sustained.png)
 
 ## 1. What is verified where
 
 | | Source | Status |
 |---|---|---|
-| PL1 starts at ~80 W and falls ~0.05鈥?.1 W/s to a 45 W floor; PL2 stays at 95 W; GPU falls from ~52 W to ~23 W; NVML reason 0x4 becomes 0x400 while temperatures fall | NVIDIA open-gpu-kernel-modules issue #1521 (lozzamatron, kk1987, 14鈥?6 Nov 2026). HP OmniBook X 14, BIOS F.02 and F.06, **Linux** | Reported by others (Linux) |
-| Re-sending the thermal profile (even the same value) resets PL1 to ~80 W. 60 s resends let PL1 sag 3鈥? W | Same issue (lozzamatron, kk1987) | Reported by others (Linux) |
-| With resends: SoC ~97 掳C, fan ~3,900/4,500 rpm, GEMM 73鈥?5 TFLOPS sustained. Panel flicker seen during a firmware cut to ~500 MHz on the default profile | Same issue | Reported by others (Linux) |
-| A daemon reads PL1 from SoC memory at `0x1C238000+0x160` via `/dev/mem` every 5 s and calls STPS through a temporary SSDT when PL1 < 76 W, unless the SoC is 鈮?95 掳C | zyyangzy/spark-dashboard `extras/hp-omnibook-x14` (MIT). Audited in 搂6, no code reused | Third-party workaround (Linux) |
-| **The decline happens on Windows 11 (build 28000) with the stock NVIDIA 621.24 driver and a healthy NVPCF** | This project, HP OmniBook X 14-ks000, BIOS F.06, 22鈥?3 Nov 2026 (搂2) | **Reproduced on this machine** |
-| HP WMI 0x4C write 鈫?`\_SB.WMID.STPS` runs the EC mailbox sequence (0x95, value, 0x0E) on every call, even when the value doesn't change | Live DSDT (SHA-256 `1b7cdbc1c80179f7鈥, byte-identical to the analysed dump) | **Verified from firmware code** |
-| A Windows WMI 0x4C write restores the budget after the decline | Indirect evidence only (搂2.3) | **Not yet verified: needs your approval (搂8)** |
+| PL1 starts at ~80 W and falls ~0.05–0.1 W/s to a 45 W floor; PL2 stays at 95 W; GPU falls from ~52 W to ~23 W; NVML reason 0x4 becomes 0x400 while temperatures fall | NVIDIA open-gpu-kernel-modules issue #1521 (lozzamatron, kk1987, 14–16 Nov 2026). HP OmniBook X 14, BIOS F.02 and F.06, **Linux** | Reported by others (Linux) |
+| Re-sending the thermal profile (even the same value) resets PL1 to ~80 W. 60 s resends let PL1 sag 3–6 W | Same issue (lozzamatron, kk1987) | Reported by others (Linux) |
+| With resends: SoC ~97 °C, fan ~3,900/4,500 rpm, GEMM 73–75 TFLOPS sustained. Panel flicker seen during a firmware cut to ~500 MHz on the default profile | Same issue | Reported by others (Linux) |
+| A daemon reads PL1 from SoC memory at `0x1C238000+0x160` via `/dev/mem` every 5 s and calls STPS through a temporary SSDT when PL1 < 76 W, unless the SoC is ≥ 95 °C | zyyangzy/spark-dashboard `extras/hp-omnibook-x14` (MIT). Audited in §6, no code reused | Third-party workaround (Linux) |
+| **The decline happens on Windows 11 (build 28000) with the stock NVIDIA 621.24 driver and a healthy NVPCF** | This project, HP OmniBook X 14-ks000, BIOS F.06, 22–23 Nov 2026 (§2) | **Reproduced on this machine** |
+| HP WMI 0x4C write → `\_SB.WMID.STPS` runs the EC mailbox sequence (0x95, value, 0x0E) on every call, even when the value doesn't change | Live DSDT (SHA-256 `1b7cdbc1c80179f7…`, byte-identical to the analysed dump) | **Verified from firmware code** |
+| A Windows WMI 0x4C write restores the budget after the decline | This project, 23 Nov 2026: GPU 29 → 59 W, 0x400 100 % → 0 % within 20 s; 17 verified re-sends over three runs (§2.5) | **Reproduced on this machine** |
 | PL1/PL2 readable on Windows | Only the firmware's `\_SB.FFA0._DSM` reads the SPBM block; Windows exposes no interface for it | **Not available.** Reported as unavailable, never estimated |
 | Fan RPM on Windows | No tachometer interface for applications (see FAN.md) | **Not available** |
 
 ## 2. Measurements on this machine (Windows)
 
 All measured on AC with the 140 W adapter, NVIDIA 621.24, NVPCF 32.0.16.1679 running. Load: fp16 GEMM
-(8192鲁, PyTorch in WSL) or the vLLM BetterBench QFN workload. Telemetry from NVML and the ACPI thermal zones.
+(8192³, PyTorch in WSL) or the vLLM BetterBench QFN workload. Telemetry from NVML and the ACPI thermal zones.
 
 ### 2.1 Decline after a profile write (GPU-only GEMM, fan mode Performance)
 
 The HP thermal profile was written at 23:42:55. GEMM ran from 23:44:42 with GPU clock caps (not limiting) of 2000,
 1800, 1600 and 1400 MHz, 5 minutes each.
 
-| Minutes after load start | GPU W | GPU MHz | TFLOPS | 0x400 share | GPU 掳C |
+| Minutes after load start | GPU W | GPU MHz | TFLOPS | 0x400 share | GPU °C |
 |---|---|---|---|---|---|
 | 1 | 57.1 | 1756 | 83.6 | 0 % | 82 |
 | 2 | 51.7 | 1656 | 81.1 | 0 % | 82 |
@@ -43,10 +48,10 @@ The HP thermal profile was written at 23:42:55. GEMM ran from 23:44:42 with GPU 
 | 4 | 41.1 | 1393 | 64.6 | 0 % | 78 |
 | 5 | 36.2 | 1220 | 58.7 | 5 % | 74 |
 | 6 | 31.2 | 1122 | 53.7 | 89 % | 71 |
-| 7鈥?0 | 27.4鈥?7.8 | ~1040 | 48.6鈥?0.9 | 100 % | 62鈥?4 |
+| 7–20 | 27.4–27.8 | ~1040 | 48.6–50.9 | 100 % | 62–64 |
 
 The decline is about 5 W/min of GPU power (~0.09 W/s), the same rate as the Linux PL1 reports. The temperature
-*falls* throughout, so it is not thermal throttling. Clock caps of 1400鈥?000 MHz don't change the floor, so this is a
+*falls* throughout, so it is not thermal throttling. Clock caps of 1400–2000 MHz don't change the floor, so this is a
 power budget, not a voltage or clock limit. Replay: `spark sustained replay` classifies this run as about 24 %
 PolicyDecline and 70 % PlatformLimit.
 
@@ -54,9 +59,9 @@ PolicyDecline and 70 % PlatformLimit.
 
 Fan mode Adaptive was written at 22:46:48 by Restore. The QFN BetterBench run used the GPU from 22:47.
 
-- 22:47鈥?2:55: GPU 2.0鈥?.4 GHz at up to 54.7 W, 80鈥?4 掳C.
-- About 22:48鈥?2:57: decline.
-- From 22:57: GPU 22鈥?0 W at P4 1.2鈥?.6 GHz, 61鈥?3 掳C, 0x400 in 617 of 996 busy samples.
+- 22:47–22:55: GPU 2.0–2.4 GHz at up to 54.7 W, 80–84 °C.
+- About 22:48–22:57: decline.
+- From 22:57: GPU 22–30 W at P4 1.2–1.6 GHz, 61–63 °C, 0x400 in 617 of 996 busy samples.
 
 **The Performance fan mode does not cause the decline.**
 
@@ -64,34 +69,68 @@ Fan mode Adaptive was written at 22:46:48 by Restore. The QFN BetterBench run us
 
 These were 60 s CPU+GPU loads with 2 min cooldowns. The fan mode was really applied each time (helper log).
 
-| Fan mode | GPU W | TFLOPS | Measured SoC W | Max SoC 掳C |
+| Fan mode | GPU W | TFLOPS | Measured SoC W | Max SoC °C |
 |---|---|---|---|---|
-| Performance (2 runs) | 46鈥?8 | 69鈥?3 | 59鈥?3 | 86鈥?4 |
-| Adaptive (Windows default, 2 runs) | 39鈥?0 | 59鈥?1 | 57 | 98, short P8 drops |
+| Performance (2 runs) | 46–48 | 69–73 | 59–63 | 86–94 |
+| Adaptive (Windows default, 2 runs) | 39–40 | 59–61 | 57 | 98, short P8 drops |
 | Balanced | 46 | 72 | 60 | 83 |
 
 The two passes give **indirect** evidence of the reset. In this pass the profile was written before every run, and
-power stayed at 57鈥?3 W for 16 minutes. In an earlier pass the helper skipped the write ("already active") and power
+power stayed at 57–63 W for 16 minutes. In an earlier pass the helper skipped the write ("already active") and power
 fell from 52 W to 32 W over 12 minutes. The cooldowns also differed (30 s vs 120 s), so this suggests the reset works
-on Windows but does not prove it. 搂8 lists the direct test.
+on Windows but does not prove it. §8 lists the direct test.
+
+### 2.5 The controller, live (Experimental mode)
+
+Setup: three runs on 23 Nov 2026, fp16 GEMM, Performance profile (HP Performance fan mode, EPP 0), tray-app
+controller, writes through the tuning helper, default guards (pause at 92 °C, resume after 60 s below 85 °C, ≥ 60 s
+between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 were live from the start, and run 3 had a
+1650 MHz GPU cap.
+
+| | GPU W | MHz | TFLOPS | Measured CPU+GPU+NPU W | SoC avg / max °C | 0x400 |
+|---|---|---|---|---|---|---|
+| Burst, 0–2 min after a profile write | 58.3–58.6 | ~1780 | 77–87 | ~61 | 91–92 / 95 | 0 % |
+| Floor, dry run (run 1, 7–11 min) | **28.7** | 1109 | **49** | 31 | 68 / 71 | 84 % |
+| Run 1 live (11–25 min) | **48.9** | 1619 | 75–81 | 51.6 | 86 / 93 | 5 % |
+| Run 2 live (2–20 min) | **49.2** | 1629 | 65–79 | 51.9 | 88 / 94 | 0 % |
+| Run 3 live, 1650 MHz cap (2–20 min) | 46.7 | 1526 | 62–77 | 50.1 | 88 / 94 | 0 % |
+
+- **The reset is real on Windows.** The first live write came at the floor: the helper re-sent the Performance profile
+  at 10:10:06, and within the 20 s verification window the GPU went 29 → 59 W with 0x400 at 0 %. All 17 later writes
+  restored ~57 W.
+- **Heat is the limit now.** At the full budget the SoC reaches 92–94 °C in 1–2 minutes. The guard then waits for 60 s
+  below 85 °C (~4 min), while the decline continues to ~37 W. The result is a saw-tooth between 37 and 58 W, averaging
+  ~49 W. Raising the guard (pause 95 °C, resume 90 °C, still 9 °C under the firmware's `_HOT` of 104 °C) would shorten
+  the holds. That is a choice for the user, not a default.
+- **A GPU clock cap didn't help.** At 1650 MHz the SoC still reached 92 °C. Throughput was similar at slightly lower
+  power, so the cap is not a default.
+- **Fixes found live:**
+  - Detection was late. The controller now also fires when the GPU is still power-capped, not heating, and ≥ 10 %
+    below the power reached after the last verified re-send. The trigger hold is now 10 s.
+  - Two good recoveries (50 → 57 W) were judged failures by a +15 % rule. Recovered now means +4 W, or ≥ 95 % of the
+    reference.
+  - The 88 °C warning repeated while the temperature hovered around it. It now has 3 °C hysteresis.
+- **The AC guard fired once on a real glitch.** One sample read "on battery" during a run; no write was made.
+- **The firmware's thermal trip points**, from DSDT table T105: TZ01 `_HOT` = 104 °C and `_CRT` = 105 °C. SparkHelper's
+  guards are application safeguards well below them.
 
 ### 2.4 What this means for "~50 W GPU"
 
-The NVIDIA issue reports PL1 = 80 W with the GPU at ~50鈥?3 W while the CPU uses part of the budget. A steady ~50 W GPU
+The NVIDIA issue reports PL1 = 80 W with the GPU at ~50–53 W while the CPU uses part of the budget. A steady ~50 W GPU
 reading with reason 0x4 (SwPowerCap) is therefore **normal SoC power sharing at the full budget**, and SparkHelper
-classifies it as such and never acts on it. The problem state is GPU 鈮?23鈥?8 W with reason 0x400 while the SoC cools.
+classifies it as such and never acts on it. The problem state is GPU ≈ 23–28 W with reason 0x400 while the SoC cools.
 
 ## 3. The HP STPS mechanism
 
 ```
 Windows user mode (admin)
   root\wmi:hpqBIntM.hpqBIOSInt0(Sign "SECU", Command 2, CommandType 0x4C, Data[0] = profile)
-    鈫?Windows ACPI-WMI mapper (wmiacpi) 鈫?\_SB.WMID.WMAA 鈫?CMDT 0x4C write
-      鈫?\_SB.WMID.STPS
+    → Windows ACPI-WMI mapper (wmiacpi) → \_SB.WMID.WMAA → CMDT 0x4C write
+      → \_SB.WMID.STPS
           if value != WTPS: WTPS = value; Notify(WMPS, 0x80)        (change notification only)
-          FF-A EC mailbox (service 884a63a0-鈥?: read 0x601; if 0xFA or 0:
+          FF-A EC mailbox (service 884a63a0-…): read 0x601; if 0xFA or 0:
             0x602 = 0x95  (sub-command: thermal profile)
-            0x603 = EC value (WMI 0鈫?, 1鈫?, 2鈫?, 3鈫?, 4鈫?, 5鈫?)
+            0x603 = EC value (WMI 0→1, 1→0, 2→2, 3→3, 4→5, 5→8)
             0x600 = 0x0E  (execute)
 ```
 
@@ -131,9 +170,9 @@ platform power-mode selection interface through NVPCF.
 | NVIDIA driver | NVML |
 | NVPCF health | `Win32_PnPEntity`, `Win32_PnPSignedDriver`, `Win32_SystemDriver` |
 | AC status | `CallNtPowerInformation` |
-| GPU W, MHz, utilisation, 掳C, P-state, clock-event reasons | NVML |
+| GPU W, MHz, utilisation, °C, P-state, clock-event reasons | NVML |
 | CPU W | Windows EMI rail or NVIDIA FrameView |
-| SoC 掳C | ACPI thermal zone `TSOC` (firmware PTJK) |
+| SoC °C | ACPI thermal zone `TSOC` (firmware PTJK) |
 | PL1, PL2, fan RPM | **Unavailable**, with the reason |
 
 "Measured SoC power" is CPU + GPU + NPU from their meters: **consumption, not the limit**.
@@ -145,9 +184,9 @@ It works on a 2-minute window of busy samples:
 - **Idle**
 - **Unconstrained**
 - **Normal power sharing** (0x4, steady)
-- **Policy decline in progress**: busy, GPU power falling 鈮?0.03 W/s for 鈮?60 s, SoC not heating
-- **Platform limit**: 0x400 in 鈮?60 % of busy samples, not hot. Labelled as inferred, because PL1 isn't readable
-- **Thermal**: SoC 鈮?95 掳C, or NVML thermal bits
+- **Policy decline in progress**: busy, GPU power falling ≥ 0.03 W/s for ≥ 60 s, SoC not heating
+- **Platform limit**: 0x400 in ≥ 60 % of busy samples, not hot. Labelled as inferred, because PL1 isn't readable
+- **Thermal**: SoC ≥ 95 °C, or NVML thermal bits
 - **Profile GPU cap**
 - **HP Cool/Quiet table**
 
@@ -162,7 +201,7 @@ It works on a 2-minute window of busy samples:
 
 ### Controller (`SustainedController`)
 
-States: `DISABLED 鈫?MONITORING 鈫?ARMED 鈫?RECOVERING 鈫?COOLDOWN`, plus `THERMAL HOLD` and `FAULT`.
+States: `DISABLED → MONITORING → ARMED → RECOVERING → COOLDOWN`, plus `THERMAL HOLD` and `FAULT`.
 
 It writes only when all of these hold:
 
@@ -172,12 +211,12 @@ It writes only when all of these hold:
 - AC confirmed (unknown counts as no). On battery: no writes.
 - SoC temperature present and plausible. Missing or stale telemetry means no writes, and a gap of more than 3 sample
   intervals forces revalidation.
-- No thermal hold: writes stop at 鈮?92 掳C and resume only after 60 s below 85 掳C. A warning appears at 88 掳C.
+- No thermal hold: writes stop at ≥ 92 °C and resume only after 60 s below 85 °C. A warning appears at 88 °C.
 - Decline or platform-limit signature held for 20 s, judged only on samples after the previous write.
-- 鈮?60 s since the last write (configurable 30鈥?00 s) and 鈮?30 writes per hour.
+- ≥ 60 s since the last write (configurable 30–900 s) and ≤ 30 writes per hour.
 
 Each write is **verified** in telemetry over 20 s. It counts as a success when GPU power rises by at least
-max(5 W, 15 %), or when 0x400 drops from 鈮?60 % to 鈮?20 %. If the GPU went idle during verification, the result is
+max(5 W, 15 %), or when 0x400 drops from ≥ 60 % to ≤ 20 %. If the GPU went idle during verification, the result is
 inconclusive and isn't counted. Three consecutive failures put the controller in **FAULT**, and it waits for
 acknowledgement. After sleep or resume, any in-flight verification is dropped and the controller revalidates for 60 s.
 
@@ -189,7 +228,7 @@ in charge.
 
 The tray app and CLI run unelevated. A write is a request: `%APPDATA%\SparkHelper\sustained-request.json` plus a
 trigger of the existing tuning-helper task. The elevated helper (`ReassertGate.HandlePending`) re-checks every guard
-itself, including the request's age (鈮?90 s), mode, approval, dry run, hardware/DSDT, AC, Restore state, Cool/Quiet
+itself, including the request's age (≤ 90 s), mode, approval, dry run, hardware/DSDT, AC, Restore state, Cool/Quiet
 and its own rate limit. It re-sends **only** the active profile's fan-mode value and records the result in
 `helper-state.json`. A forged request cannot choose the value or skip a guard.
 
@@ -204,12 +243,12 @@ There is no network interface, no kernel driver, no physical-memory access, and 
 
 ## 6. Audit of the Linux workaround (reference only, no code reused)
 
-This is zyyangzy/spark-dashboard `extras/hp-omnibook-x14` (MIT, 漏 2026 zyyangzy).
+This is zyyangzy/spark-dashboard `extras/hp-omnibook-x14` (MIT, © 2026 zyyangzy).
 
 - `spark-pl1d` (Python, root) mmaps `/dev/mem` at `0x1C238000` and reads PL1, PL2, PTJK and PGPU every 5 s.
 - When PL1 is below 76 W it loads `spark-tps.aml` through configfs. That file is its own copy of the STPS mailbox
   sequence and always sends EC value 0 (Performance).
-- The temperature guard is SoC 鈮?95 掳C, with no hysteresis.
+- The temperature guard is SoC ≥ 95 °C, with no hysteresis.
 
 Issues found:
 
@@ -229,18 +268,19 @@ and Emergency stop works.
 ### Install and update
 
 Install SparkHelper as usual. The Experimental mode needs the **tuning helper installed from this version**
-(Tuning & settings 鈥?Install helper, one UAC prompt), because the re-send runs in the helper.
+(Tuning & settings › Install helper, one UAC prompt), because the re-send runs in the helper.
 
 ### Look
 
-- **Tray 鈥?Sustained performance鈥?*, or Tuning & settings 鈥?Sustained performance鈥?- `spark sustained status`
+- **Tray › Sustained performance…**, or Tuning & settings › Sustained performance…
+- `spark sustained status`
 - `spark sustained watch` (console controller and log)
 
 ### Experimental mode
 
 1. `spark sustained mode experimental`, or the Experimental button. It starts in dry run: decisions are logged and
    drawn on the chart, and nothing is written.
-2. Approve: the **Approve鈥?* button, or `spark sustained approve --i-understand`.
+2. Approve: the **Approve…** button, or `spark sustained approve --i-understand`.
 3. Turn dry run off: the toggle, or `spark sustained approve --i-understand --live`.
 
 ### Emergency stop
@@ -271,7 +311,7 @@ spark sustained compare <summary-a.json> <summary-b.json>
 ```
 
 The harness records telemetry every 2 s and reports these checkpoints: start, 2, 5, 10, 15, 20 and 30 min, plus end.
-Each has GPU W, MHz, measured SoC W, SoC/GPU 掳C, 0x400 share and TFLOPS (GEMM), along with the time spent in each
+Each has GPU W, MHz, measured SoC W, SoC/GPU °C, 0x400 share and TFLOPS (GEMM), along with the time spent in each
 class. Tokens/s come from the benchmark tool itself. Use accepted output tokens (the BetterBench/vLLM counters), not
 MTP draft tokens.
 
@@ -280,34 +320,41 @@ warm-up and prompt-cache state. Also record the time of the last profile write b
 status` shows the last re-send). A run that starts within ~8 minutes of a profile write gets part of the budget for
 free.
 
-## 8. Experiments that need your approval (not run)
+## 8. Experiments
 
-1. **Direct reset test (5 min of GPU time, one write).** Run GEMM until the floor (~10 min after the last write), then
-   re-send the active profile once. Expected, if the Linux finding holds: GPU back to ~55 W and 0x400 clears within
-   seconds. This is the experiment that turns "suggested" into "verified".
-2. **Controller run, 30 min, live.** GEMM with Experimental mode live, compared with a 30 min baseline (dry run).
-3. **QFN stages A/B/C, 30 min each.** A = original settings, B = OEM Performance, C = Experimental live. Workloads:
+Done (approved 23 Nov 2026):
+
+1. **Direct reset test.** Verified: 29 → 59 W (§2.5).
+2. **Controller runs, live.** Three runs of 20–25 min: ~49 W and 75–81 TFLOPS sustained, against 28.7 W and 49
+   TFLOPS (§2.5).
+
+Still open:
+
+3. **Higher thermal guard** (pause 95 °C, resume 90 °C). This needs the user's decision.
+4. **QFN stages A/B/C, 30 min each.** A = original settings, B = OEM Performance, C = Experimental live. Workloads:
    C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs the GPU free from the Basalt session.
 4. **CPU EPP A/B** (`--epp 80` vs default) on QFN. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
    80 W PL1. Whether it helps CPU-assisted MoE decode has to be measured, not assumed.
 
-Expect the SoC to run near the firmware's limits (~95 掳C) and the fans to stay loud while the budget is held. The
-community saw 97鈥?8 掳C and one report of display flicker during a firmware cut on the default profile. The controller
-stops writing at 92 掳C, but the firmware decides the actual temperatures.
+Expect the SoC to run near the firmware's limits (~95 °C) and the fans to stay loud while the budget is held. The
+community saw 97–98 °C and one report of display flicker during a firmware cut on the default profile. The controller
+stops writing at 92 °C, but the firmware decides the actual temperatures.
 
 ## 9. Answers to the questions
 
 - **Is the HP at its maximum supported PL1?** Only for about the first 2 minutes after a profile write. PL1 itself
   can't be read on Windows. The GPU's behaviour matches the Linux PL1 decline exactly.
-- **Why only ~50 W GPU?** At full budget, ~50鈥?7 W is the GPU's normal share (reason 0x4). The real loss is the floor
-  at ~23鈥?8 W.
+- **Why only ~50 W GPU?** At full budget, ~50–57 W is the GPU's normal share (reason 0x4). The real loss is the floor
+  at ~23–28 W.
 - **Does Windows reduce PL1 over time?** Yes, on this machine. It's reproduced with both the Performance and Adaptive
   fan modes, on both GEMM and QFN.
 - **Is NVPCF working?** Yes: device OK, driver running and signed.
 - **Power policy, heat or compute?** Policy. Temperatures fall during the decline, and caps don't change the floor.
-  Thermal limits appear only in short Adaptive runs at 98 掳C.
+  Thermal limits appear only in short Adaptive runs at 98 °C.
 - **Does a supported HP profile help?** Performance gives ~18 % more GPU throughput than Adaptive in short runs and
   runs cooler. It doesn't prevent the decline.
-- **Does it survive 30 minutes?** Not without re-sends. Unverified with them (搂8.2, 搂8.3).
-- **Are there safe, verified controls?** HP's WMI 0x4C is a verified Windows path to STPS. Its effect on the budget
-  under Windows is the remaining unverified step (搂8.1). Until then the controller ships in dry run.
+- **Does it survive 30 minutes?** Without re-sends, no: the GPU sits at the floor from ~8 min. With the controller,
+  20–25 minute GEMM runs held ~49 W and 75–81 TFLOPS. The QFN 30-minute stages are still to be run (§8.4).
+- **Are there safe, verified controls?** Yes, on this machine. The HP WMI 0x4C re-send through the tuning helper
+  restores the budget on Windows (verified). It is gated by the hardware/DSDT check, AC, the temperature guards,
+  rate limits, verification and emergency stop. It is off and in dry run unless the user approves it.
