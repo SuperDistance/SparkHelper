@@ -29,6 +29,7 @@ and the 92 °C guard, not HP's policy (§2.5).
 | A Windows WMI 0x4C write restores the budget after the decline | This project, 23 Nov 2026: GPU 29 → 59 W, 0x400 100 % → 0 % within 20 s; 18 re-sends over three runs each restored ~57 W (§2.5) | **Reproduced on this machine** |
 | PL1/PL2 readable on Windows | Only the firmware's `\_SB.FFA0._DSM` reads the SPBM block; Windows exposes no interface for it | **Not available.** Reported as unavailable, never estimated |
 | Fan RPM on Windows | No tachometer interface for applications (see FAN.md) | **Not available** |
+| Battery pack temperature on Windows | Windows' battery IOCTL rejects `BatteryTemperature`. HP WMI 0x07 (`\_SB.WMID.GBIF`) returns the EC's pack temperature in whole °C, bytes 10–11 (EC word 0x39D, deci-Kelvin). Admin only | **Available through the tuning helper** |
 
 ## 2. Measurements on this machine (Windows)
 
@@ -179,6 +180,7 @@ platform power-mode selection interface through NVPCF.
 | GPU W, MHz, utilisation, °C, P-state, clock-event reasons | NVML |
 | CPU W | Windows EMI rail or NVIDIA FrameView |
 | SoC °C | ACPI thermal zone `TSOC` (firmware PTJK) |
+| Battery °C | HP WMI 0x07, read by the elevated helper on every run and before every re-send. With the feature active, it is refreshed every 2 min under load. Shown with its age |
 | PL1, PL2, fan RPM | **Unavailable**, with the reason |
 
 "Measured SoC power" is CPU + GPU + NPU from their meters: **consumption, not the limit**.
@@ -217,7 +219,12 @@ It writes only when all of these hold:
 - AC confirmed (unknown counts as no). On battery: no writes.
 - SoC temperature present and plausible. Missing or stale telemetry means no writes, and a gap of more than 3 sample
   intervals forces revalidation.
-- No thermal hold: writes stop at ≥ 92 °C and resume only after 60 s below 85 °C. A warning appears at 88 °C.
+- No thermal hold: writes stop at ≥ 92 °C and resume only after 60 s below 85 °C (defaults; `spark sustained guard`
+  sets 85–95 °C and 75–90 °C). A warning appears at 88 °C.
+- Battery below its limit, 45 °C by default (configurable 40–50 °C). Lithium-ion cells age faster above ~40–45 °C, and
+  charging is normally limited above ~45 °C. The app holds the controller until the battery is 3 °C below the limit.
+  The elevated helper reads the battery itself before every re-send and refuses one when it is hot **or unreadable**.
+  A refusal is logged, not counted as a failure.
 - Decline or platform-limit signature held for 20 s, judged only on samples after the previous write.
 - ≥ 60 s since the last write (configurable 30–900 s) and ≤ 30 writes per hour.
 
@@ -234,8 +241,8 @@ in charge.
 
 The tray app and CLI run unelevated. A write is a request: `%APPDATA%\SparkHelper\sustained-request.json` plus a
 trigger of the existing tuning-helper task. The elevated helper (`ReassertGate.HandlePending`) re-checks every guard
-itself, including the request's age (≤ 90 s), mode, approval, dry run, hardware/DSDT, AC, Restore state, Cool/Quiet
-and its own rate limit. It re-sends **only** the active profile's fan-mode value and records the result in
+itself, including the request's age (≤ 90 s), mode, approval, dry run, hardware/DSDT, AC, Restore state, Cool/Quiet,
+battery temperature and its own rate limit. It re-sends **only** the active profile's fan-mode value and records the result in
 `helper-state.json`. A forged request cannot choose the value or skip a guard.
 
 There is no network interface, no kernel driver, no physical-memory access, and no raw EC access from SparkHelper.
