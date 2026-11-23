@@ -348,6 +348,7 @@ internal sealed class MainForm : Form
             if (_last is not null) _ball.Update(_last);
         }
         else if (!Cfg.HoverBall) _ball?.Close();
+        else _ball?.SetView(Cfg.HoverBallView);
     }
 
     internal async Task CycleProfileAsync()

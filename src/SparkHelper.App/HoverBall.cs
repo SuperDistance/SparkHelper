@@ -3,26 +3,35 @@ using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using SparkHelper.Core.Config;
 using SparkHelper.Core.Sensors;
 
 namespace SparkHelper.App;
 
 /// <summary>
 /// Floating live-stats ball (per-pixel-alpha layered window, never steals focus).
-/// Centre: system watts on battery, GPU watts on AC. Ring: SoC temperature (0–100 °C) in the profile colour.
+/// All view: total watts (system draw on battery, CPU+GPU+NPU on AC) with CPU and GPU watts below. Cycle view: one big
+/// reading rotating total → CPU → GPU. Ring: SoC temperature (0–100 °C) in the profile colour.
 /// Click = next profile · drag = move (snaps to screen edges) · double-click = open SparkHelper · right-click = menu.
 /// </summary>
 internal sealed class HoverBall : Form
 {
+    static readonly Color CpuColor = Color.FromArgb(124, 192, 255), GpuColor = Color.FromArgb(118, 226, 160);
+    static readonly TimeSpan CycleEvery = TimeSpan.FromSeconds(3);
+
     readonly MainForm _main;
     readonly ToolTip _tip = new() { InitialDelay = 400, ReshowDelay = 200 };
+    readonly System.Windows.Forms.Timer _cycleTimer = new() { Interval = (int)CycleEvery.TotalMilliseconds };
     Color _accent = Branding.Mint;
-    string _value = "–", _unit = "W", _small = "";
+    BallReadings _r = new(null, "soc", null, null, null);
+    HoverBallView _view;
+    int _cycle;    // 0 total, 1 CPU, 2 GPU
     float _ring;   // 0..1
     bool _warn;
     Point _down; bool _dragging; DateTime _lastClick;
+    readonly ToolStripMenuItem _viewMenu = new("Show");
 
-    int D => (int)Math.Round(64 * DeviceDpi / 96f);
+    int D => (int)Math.Round((_view == HoverBallView.All ? 74 : 64) * DeviceDpi / 96f);
 
     public HoverBall(MainForm main)
     {
@@ -31,17 +40,48 @@ internal sealed class HoverBall : Form
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
+        var cfg = main.Cfg;
+        _view = cfg.HoverBallView;
         Size = new Size(D, D);
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
-        var cfg = main.Cfg;
         var pos = cfg.HoverBallX >= 0 ? new Point(cfg.HoverBallX, cfg.HoverBallY) : new Point(area.Right - D - 24, area.Top + area.Height / 3);
         Location = Clamp(pos);
         var menu = new ContextMenuStrip();
         foreach (var m in cfg.Modes) menu.Items.Add(m.Name, null, async (_, _) => await _main.ApplyModeAsync(m));
         menu.Items.Add(new ToolStripSeparator());
+        foreach (var (v, label) in new[] { (HoverBallView.All, "Total + CPU + GPU"), (HoverBallView.Cycle, "Cycle every 3 s"),
+                     (HoverBallView.Total, "Total only"), (HoverBallView.Cpu, "CPU only"), (HoverBallView.Gpu, "GPU only") })
+        {
+            var item = new ToolStripMenuItem(label) { Tag = v };
+            item.Click += (_, _) => { _main.Cfg = Core.Config.AppConfig.Update(c => c.HoverBallView = v); SetView(v); };
+            _viewMenu.DropDownItems.Add(item);
+        }
+        menu.Items.Add(_viewMenu);
         menu.Items.Add("Open SparkHelper", null, (_, _) => _main.ShowWindow());
         menu.Items.Add("Hide ball", null, (_, _) => _main.ShowBall(false));
+        menu.Opening += (_, _) => { foreach (ToolStripMenuItem i in _viewMenu.DropDownItems) i.Checked = (HoverBallView)i.Tag! == _view; };
         ContextMenuStrip = menu;
+        _cycleTimer.Tick += (_, _) => { _cycle = (_cycle + 1) % 3; Render(); };
+        if (_view == HoverBallView.Cycle) _cycleTimer.Start();
+    }
+
+    /// <summary>Switch what the ball shows (keeps the ball's centre where it was).</summary>
+    public void SetView(HoverBallView view)
+    {
+        if (view == _view) return;
+        var centre = new Point(Left + Width / 2, Top + Height / 2);
+        _view = view;
+        _cycle = 0;
+        if (view == HoverBallView.Cycle) _cycleTimer.Start(); else _cycleTimer.Stop();
+        Size = new Size(D, D);
+        Location = Clamp(new Point(centre.X - D / 2, centre.Y - D / 2));
+        Render();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { _cycleTimer.Dispose(); _tip.Dispose(); }
+        base.Dispose(disposing);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -62,17 +102,17 @@ internal sealed class HoverBall : Form
     public void Update(SensorSnapshot s)
     {
         var b = s.Battery;
-        if (b?.SystemDrawW is double sys) { _value = sys.ToString(sys < 10 ? "0.0" : "0", CultureInfo.InvariantCulture); _unit = "W sys"; }
-        else { _value = s.Gpu?.PowerW is double gw ? gw.ToString(gw < 10 ? "0.0" : "0", CultureInfo.InvariantCulture) : "–"; _unit = "W gpu"; }
+        _r = BallReadings.From(s);
         double t = s.MaxThermalC ?? 0;
         _ring = (float)Math.Clamp(t / 100.0, 0, 1);
         _warn = t >= 90;
-        _small = $"{t:0}°";
+        string total = _r.TotalLabel == "total" ? "System (battery gauge)" : "SoC (CPU+GPU+NPU)";
         _tip.SetToolTip(this,
-            $"{_main.Cfg.CurrentMode}\nCPU {s.Cpu.UtilPct:0}% · {s.Cpu.FreqMHz:0} MHz\nGPU {s.Gpu?.PowerW:0.0} W · {s.Gpu?.ClockMHz} MHz\nSoC {t:0} °C" +
-            (s.Cpu.Power is { } power ? $"\n{power.Scope} {power.Watts:0.0} W · {power.Source}" : "") +
-            (b?.SystemDrawW is double w ? $"\nSystem {w:0.0} W · {b.Percent:0}%" : b is null ? "" : $"\nBattery {b.Percent:0}%{(b.Charging ? " (charging)" : "")}") +
-            "\n\nclick: next profile · drag: move · double-click: open");
+            $"{_main.Cfg.CurrentMode}\n{total} {BallReadings.Format(_r.TotalW)} W" +
+            $"\nCPU {BallReadings.Format(_r.CpuW)} W · {s.Cpu.UtilPct:0}% · {s.Cpu.FreqMHz:0} MHz" +
+            $"\nGPU {BallReadings.Format(_r.GpuW)} W · {s.Gpu?.ClockMHz} MHz · {s.Gpu?.UtilPct}%\nSoC {t:0} °C" +
+            (b is null ? "" : $"\nBattery {b.Percent:0}%{(b.Charging ? " (charging)" : b.Discharging ? "" : " (on AC)")}") +
+            "\n\nclick: next profile · drag: move · double-click: open · right-click: Show…");
         Render();
     }
 
@@ -96,18 +136,67 @@ internal sealed class HoverBall : Form
             using (var track = new Pen(Color.FromArgb(55, 200, 210, 220), ringW)) g.DrawArc(track, ring, 135, 270);
             using (var arc = new Pen(_warn ? Theme.Warn : _accent, ringW) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 if (_ring > 0.01f) g.DrawArc(arc, ring, 135, 270 * _ring);
-            var center = new RectangleF(0, d * 0.20f, d, d * 0.42f);
-            using var vf = new Font("Segoe UI Semibold", 13f * (64f / 64f), GraphicsUnit.Point);
-            using var uf = new Font("Segoe UI", 6.5f);
-            using var white = new SolidBrush(Color.FromArgb(240, 242, 245));
-            using var dim = new SolidBrush(Color.FromArgb(160, 166, 175));
-            var c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString(_value, vf, white, center, c);
-            g.DrawString(_unit, uf, dim, new RectangleF(0, d * 0.56f, d, d * 0.14f), c);
-            using var tf = new SolidBrush(_warn ? Theme.Warn : _accent);
-            g.DrawString(_small, uf, tf, new RectangleF(0, d * 0.74f, d, d * 0.16f), c);
+            if (_view == HoverBallView.All) DrawAll(g, d, s); else DrawOne(g, d, s);
         }
         SetBitmap(bmp);
+    }
+
+    // Fonts are sized in pixels for this DPI (points on a 96-dpi bitmap came out too small on scaled displays).
+    static Font Px(string face, float pt, float s, FontStyle style = FontStyle.Regular) => new(face, pt * 96f / 72f * s, style, GraphicsUnit.Pixel);
+    static readonly StringFormat Centre = new() { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+    static readonly Color Fg = Color.FromArgb(240, 242, 245), Dim = Color.FromArgb(160, 166, 175);
+    string Temp => _r.TempC is double t ? $"{t:0}°" : "";
+
+    void DrawAll(Graphics g, int d, float s)
+    {
+        using var big = Px("Segoe UI Semibold", 14f, s);
+        using var small = Px("Segoe UI Semibold", 7f, s);
+        using var tiny = Px("Segoe UI", 5.6f, s);
+        using var fg = new SolidBrush(Fg);
+        using var dim = new SolidBrush(Dim);
+        using var cpu = new SolidBrush(CpuColor);
+        using var gpu = new SolidBrush(GpuColor);
+        using var temp = new SolidBrush(_warn ? Theme.Warn : _accent);
+        g.DrawString(BallReadings.Format(_r.TotalW), big, fg, new RectangleF(0, d * 0.15f, d, d * 0.31f), Centre);
+        g.DrawString($"W {_r.TotalLabel}", tiny, dim, new RectangleF(0, d * 0.45f, d, d * 0.11f), Centre);
+        // CPU | GPU on one row, each centred in its half, with a thin divider.
+        float row = d * 0.565f, h = d * 0.14f;
+        g.DrawString(BallReadings.Format(_r.CpuW), small, cpu, new RectangleF(d * 0.17f, row, d * 0.33f, h), Centre);
+        g.DrawString(BallReadings.Format(_r.GpuW), small, gpu, new RectangleF(d * 0.50f, row, d * 0.33f, h), Centre);
+        using (var sep = new Pen(Color.FromArgb(70, 200, 210, 220), Math.Max(1f, s * 0.8f))) g.DrawLine(sep, d * 0.5f, row + h * 0.2f, d * 0.5f, row + h * 0.8f);
+        g.DrawString("cpu", tiny, cpu, new RectangleF(d * 0.17f, row + h * 0.82f, d * 0.33f, d * 0.09f), Centre);
+        g.DrawString("gpu", tiny, gpu, new RectangleF(d * 0.50f, row + h * 0.82f, d * 0.33f, d * 0.09f), Centre);
+        g.DrawString(Temp, tiny, temp, new RectangleF(0, d * 0.80f, d, d * 0.10f), Centre);
+    }
+
+    void DrawOne(Graphics g, int d, float s)
+    {
+        int which = _view switch { HoverBallView.Cpu => 1, HoverBallView.Gpu => 2, HoverBallView.Cycle => _cycle, _ => 0 };
+        var (value, unit, color) = which switch
+        {
+            1 => (_r.CpuW, "W cpu", CpuColor),
+            2 => (_r.GpuW, "W gpu", GpuColor),
+            _ => (_r.TotalW, $"W {_r.TotalLabel}", Fg),
+        };
+        using var big = Px("Segoe UI Semibold", 13f, s);
+        using var tiny = Px("Segoe UI", 6f, s);
+        using var vb = new SolidBrush(Fg);
+        using var ub = new SolidBrush(which == 0 ? Dim : color);
+        using var temp = new SolidBrush(_warn ? Theme.Warn : _accent);
+        g.DrawString(BallReadings.Format(value), big, vb, new RectangleF(0, d * 0.18f, d, d * 0.38f), Centre);
+        g.DrawString(unit, tiny, ub, new RectangleF(0, d * 0.54f, d, d * 0.13f), Centre);
+        if (_view == HoverBallView.Cycle)
+        {
+            // Three dots: which reading is showing.
+            float r = 1.6f * s, gap = 6f * s, y = d * 0.705f;
+            for (int i = 0; i < 3; i++)
+            {
+                var c = i == 1 ? CpuColor : i == 2 ? GpuColor : Fg;
+                using var dot = new SolidBrush(i == _cycle ? c : Color.FromArgb(70, c));
+                g.FillEllipse(dot, d / 2f + (i - 1) * gap - r, y - r, 2 * r, 2 * r);
+            }
+        }
+        g.DrawString(Temp, tiny, temp, new RectangleF(0, d * 0.75f, d, d * 0.13f), Centre);
     }
 
     // ---- per-pixel alpha

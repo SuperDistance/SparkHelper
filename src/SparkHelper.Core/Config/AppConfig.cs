@@ -5,6 +5,12 @@ using SparkHelper.Core.Power;
 namespace SparkHelper.Core.Config;
 
 /// <summary>A named preset, like G-Helper's Silent / Balanced / Turbo plus custom modes.</summary>
+/// <summary>
+/// Hover ball content. All: total (system draw on battery, CPU+GPU+NPU on AC) with CPU and GPU watts below.
+/// Cycle: one big reading, rotating total → CPU → GPU every few seconds. Total/Cpu/Gpu: that reading only.
+/// </summary>
+public enum HoverBallView { All, Cycle, Total, Cpu, Gpu }
+
 public sealed class ModeProfile
 {
     public string Name { get; set; } = "";
@@ -185,6 +191,8 @@ public sealed class AppConfig
 
     /// <summary>Hover ball: floating live-stats bubble.</summary>
     public bool HoverBall { get; set; }
+    /// <summary>What the hover ball shows: all three readings, a rotation, or one reading.</summary>
+    public HoverBallView HoverBallView { get; set; } = HoverBallView.All;
     public int HoverBallX { get; set; } = -1;
     public int HoverBallY { get; set; } = -1;
 
