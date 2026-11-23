@@ -94,6 +94,7 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
 | Run 1 live (11–25 min) | **48.9** | 1619 | 75–81 | 51.6 | 86 / 93 | 5 % |
 | Run 2 live (2–20 min) | **49.2** | 1629 | 65–79 | 51.9 | 88 / 94 | 0 % |
 | Run 3 live, 1650 MHz cap (2–20 min) | 46.7 | 1526 | 62–77 | 50.1 | 88 / 94 | 0 % |
+| **Run 4 live, guard 95/90 °C (2–20 min)** | **53.3** | 1678 | **73–81** | 56.0 | 93 / 94.9 | 0 % |
 
 - **The reset is real on Windows.** The first live write came at the floor: the helper re-sent the Performance profile
   at 10:10:06, and within the 20 s verification window the GPU went 29 → 59 W with 0x400 at 0 %. All 17 later writes
@@ -102,6 +103,11 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
   below 85 °C (~4 min), while the decline continues to ~37 W. The result is a saw-tooth between 37 and 58 W, averaging
   ~49 W. Raising the guard (pause 95 °C, resume 90 °C, still 9 °C under the firmware's `_HOT` of 104 °C) would shorten
   the holds. That is a choice for the user, not a default.
+- **Guard 95/90 °C (run 4, approved by the user for testing).** There were no thermal holds. The controller re-sent
+  every 70–90 s at 51–52 W (12 writes, 12 recovered), and the GPU held 53.3 W, +8 % over the 92/85 runs, at a steadier
+  73–81 TFLOPS. The cost is heat: the SoC averaged 93 °C and was at or above 92 °C 77 % of the time, peaking at 94.9 °C.
+  That is still under the 95 °C pause and 9 °C under the firmware's `_HOT`. The default stays 92/85; set 95/90 with
+  `spark sustained guard --suspend 95 --resume 90`.
 - **A GPU clock cap didn't help.** At 1650 MHz the SoC still reached 92 °C. Throughput was similar at slightly lower
   power, so the cap is not a default.
 - **Fixes found live:**
@@ -330,7 +336,8 @@ Done (approved 23 Nov 2026):
 
 Still open:
 
-3. **Higher thermal guard** (pause 95 °C, resume 90 °C). This needs the user's decision.
+3. **Higher thermal guard** (pause 95 °C, resume 90 °C). Tested (run 4, §2.5): GPU 53.3 W against ~49 W, no holds,
+   SoC 93 °C on average. The default is still 92/85.
 4. **QFN stages A/B/C, 30 min each.** A = original settings, B = OEM Performance, C = Experimental live. Workloads:
    C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs the GPU free from the Basalt session.
 4. **CPU EPP A/B** (`--epp 80` vs default) on QFN. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
