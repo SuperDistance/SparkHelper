@@ -393,6 +393,20 @@ public class ControllerTests
     }
 
     [Fact]
+    public void EarlyTriggerRecoveryBackToReferenceCountsAsSuccess()
+    {
+        // Measured case: early trigger at 50 W, back to 57 W (+14 %) was wrongly judged a failure by a +15 % rule.
+        var (c, w) = Make();
+        Feed(c, 0, 26, Floor);
+        Feed(c, 26, 100, t => Fake.S(t, 57, 0x4, soc: 80));
+        Feed(c, 100, 140, t => Fake.S(t, 50, 0x4, soc: 80));
+        Feed(c, 140, 180, t => Fake.S(t, 57, 0x4, soc: 80));
+        Assert.Equal(2, w.Starts);
+        Assert.Equal(2, c.Successes);
+        Assert.Equal(0, c.TotalFailures);
+    }
+
+    [Fact]
     public void LighterWorkloadAfterRecoveryIsNotABudgetDrop()
     {
         var (c, w) = Make();

@@ -222,7 +222,9 @@ public sealed class SustainedController
         var tail = busy.Skip(busy.Count / 2).ToList();
         double post = tail.Where(x => x.GpuW is not null).Select(x => x.GpuW!.Value).DefaultIfEmpty().Average();
         double rel = busy.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)busy.Count;
-        bool powerUp = post >= _preGpuW + Math.Max(5, 0.15 * _preGpuW);
+        // Recovered = clearly more power than before (+4 W, above sample noise), or back at the power the last verified
+        // recovery reached (an early trigger starts only ~10 % below it), or the 0x400 limit cleared.
+        bool powerUp = post >= _preGpuW + 4 || (_refGpuW is double reference && post >= reference * 0.95 && post > _preGpuW);
         bool limitCleared = _preReliability >= 0.6 && rel <= 0.2;
         if (powerUp || limitCleared)
         {
