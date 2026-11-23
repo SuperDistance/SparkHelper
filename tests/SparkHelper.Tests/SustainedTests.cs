@@ -20,8 +20,9 @@ sealed class FakeReasserter : IProfileReasserter
 {
     public int Starts;
     public bool Accept = true, Ok = true, Respond = true;
+    public string? FailMessage;
     public ReassertTicket Start(string reason, DateTime now) { Starts++; return new(Accept, Accept ? "ok" : "refused", now, $"id{Starts}"); }
-    public ReassertOutcome? Poll(ReassertTicket ticket, DateTime now) => Respond ? new(Ok, Ok ? "Re-sent" : "HP BIOS returned 1", now) : null;
+    public ReassertOutcome? Poll(ReassertTicket ticket, DateTime now) => Respond ? new(Ok, Ok ? "Re-sent" : FailMessage ?? "HP BIOS returned 1", now) : null;
 }
 
 public class SustainedSettingsTests
@@ -481,19 +482,19 @@ public class ReassertGateTests
     static readonly DateTime Now = Fake.T0;
     static ReassertRequest Req(double ageSec = 2) => new("id", Now.AddSeconds(-ageSec), "test");
 
-    [Fact] public void AllowedWhenEveryGuardPasses() => Assert.Null(ReassertGate.Check(Cfg(), true, Ok, Now.AddMinutes(-5), Now, Req()));
-    [Fact] public void RefusesStaleRequests() => Assert.Contains("expired", ReassertGate.Check(Cfg(), true, Ok, null, Now, Req(120)));
-    [Fact] public void RefusesWithoutApproval() => Assert.Contains("not enabled", ReassertGate.Check(Cfg(live: false), true, Ok, null, Now, Req()));
-    [Fact] public void RefusesOnBattery() => Assert.Contains("AC", ReassertGate.Check(Cfg(), false, Ok, null, Now, Req()));
-    [Fact] public void RefusesUnvalidatedHardware() => Assert.NotNull(ReassertGate.Check(Cfg(), true, new(CompatibilityLevel.Unsupported, "no"), null, Now, Req()));
-    [Fact] public void EnforcesItsOwnRateLimit() => Assert.Contains("rate limit", ReassertGate.Check(Cfg(), true, Ok, Now.AddSeconds(-20), Now, Req()));
-    [Fact] public void RefusesPowerLimitedFanModes() => Assert.Contains("Cool/Quiet", ReassertGate.Check(Cfg(fan: FirmwareThermal.Quiet), true, Ok, null, Now, Req()));
+    [Fact] public void AllowedWhenEveryGuardPasses() => Assert.Null(ReassertGate.Check(Cfg(), true, Ok, Now.AddMinutes(-5), Now, Req(), 35));
+    [Fact] public void RefusesStaleRequests() => Assert.Contains("expired", ReassertGate.Check(Cfg(), true, Ok, null, Now, Req(120), 35));
+    [Fact] public void RefusesWithoutApproval() => Assert.Contains("not enabled", ReassertGate.Check(Cfg(live: false), true, Ok, null, Now, Req(), 35));
+    [Fact] public void RefusesOnBattery() => Assert.Contains("AC", ReassertGate.Check(Cfg(), false, Ok, null, Now, Req(), 35));
+    [Fact] public void RefusesUnvalidatedHardware() => Assert.NotNull(ReassertGate.Check(Cfg(), true, new(CompatibilityLevel.Unsupported, "no"), null, Now, Req(), 35));
+    [Fact] public void EnforcesItsOwnRateLimit() => Assert.Contains("rate limit", ReassertGate.Check(Cfg(), true, Ok, Now.AddSeconds(-20), Now, Req(), 35));
+    [Fact] public void RefusesPowerLimitedFanModes() => Assert.Contains("Cool/Quiet", ReassertGate.Check(Cfg(fan: FirmwareThermal.Quiet), true, Ok, null, Now, Req(), 35));
 
     [Fact]
     public void RefusesWhileWindowsDefaultsAreActive()
     {
         var c = Cfg(); c.Suspended = true;
-        Assert.Contains("Windows defaults", ReassertGate.Check(c, true, Ok, null, Now, Req()));
+        Assert.Contains("Windows defaults", ReassertGate.Check(c, true, Ok, null, Now, Req(), 35));
     }
 
     [Fact]
@@ -501,6 +502,72 @@ public class ReassertGateTests
     {
         Assert.Equal(FirmwareThermal.Performance, ReassertGate.TargetMode(Cfg()));
         Assert.Equal(FirmwareThermal.Adaptive, ReassertGate.TargetMode(Cfg(fan: null)));
+    }
+}
+
+public class BatteryTests
+{
+    [Fact]
+    public void HpBatteryQueryTemperatureIsBytesTenAndEleven()
+    {
+        // Real answer of HP WMI 0x07 on the test unit (first 12 bytes): 08 14 47 13 47 13 01 00 02 00 21 00 → 33 °C.
+        var data = new byte[128];
+        new byte[] { 0x08, 0x14, 0x47, 0x13, 0x47, 0x13, 0x01, 0x00, 0x02, 0x00, 0x21, 0x00 }.CopyTo(data, 0);
+        Assert.Equal(33, SparkHelper.Core.Platform.HpBattery.ParseTemperatureC(data));
+        Assert.Null(SparkHelper.Core.Platform.HpBattery.ParseTemperatureC(new byte[128]));   // 0 °C: no reading
+        Assert.Null(SparkHelper.Core.Platform.HpBattery.ParseTemperatureC(new byte[4]));
+    }
+
+    static AppConfig Live()
+    {
+        var c = new AppConfig { CurrentMode = "Performance" };
+        c.Sustained = new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false };
+        return c;
+    }
+    static readonly Compatibility Ok = new(CompatibilityLevel.Validated, "test");
+
+    [Fact]
+    public void GateRefusesHotOrUnknownBattery()
+    {
+        var req = new ReassertRequest("id", Fake.T0, "t");
+        Assert.Null(ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, 38));
+        Assert.Contains("battery 46", ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, 46));
+        Assert.Contains("unavailable", ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, null));
+    }
+
+    [Fact]
+    public void BatteryLimitIsClamped()
+    {
+        Assert.Equal(50, new SustainedSettings { BatteryMaxC = 70 }.Normalized().BatteryMaxC);
+        Assert.Equal(40, new SustainedSettings { BatteryMaxC = 20 }.Normalized().BatteryMaxC);
+    }
+
+    [Fact]
+    public void ControllerHoldsWhileBatteryIsHotWithHysteresis()
+    {
+        var w = new FakeReasserter();
+        var s = new SustainedSettings { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false };
+        var c = new SustainedController(w, () => s, () => Ok);
+        for (double t = 0; t < 60; t += 2) c.Observe(Fake.S(t, 27.7, 0x400, soc: 62) with { BatteryTempC = 46 });
+        Assert.Equal(0, w.Starts);
+        Assert.Equal(ControllerState.ThermalHold, c.State);
+        for (double t = 60; t < 120; t += 2) c.Observe(Fake.S(t, 27.7, 0x400, soc: 62) with { BatteryTempC = 43 });   // below 45, not below 42
+        Assert.Equal(0, w.Starts);
+        for (double t = 120; t < 160; t += 2) c.Observe(Fake.S(t, 27.7, 0x400, soc: 62) with { BatteryTempC = 41 });
+        Assert.Equal(1, w.Starts);
+    }
+
+    [Fact]
+    public void HelperGuardRefusalIsNotAFailure()
+    {
+        var w = new FakeReasserter { Ok = false, FailMessage = "refused: battery 46 °C ≥ 45 °C" };
+        var s = new SustainedSettings { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false };
+        var c = new SustainedController(w, () => s, () => Ok);
+        for (double t = 0; t < 400; t += 2) c.Observe(Fake.S(t, 27.7, 0x400, soc: 62));
+        Assert.True(w.Starts >= 3);
+        Assert.Equal(0, c.TotalFailures);
+        Assert.NotEqual(ControllerState.Fault, c.State);
+        Assert.Contains(c.Events, e => e.Kind == "refused");
     }
 }
 

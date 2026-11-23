@@ -71,7 +71,7 @@ public sealed class SustainedController
     public IReadOnlyList<ControllerEvent> Events => _events;
     public event Action<ControllerEvent>? EventRaised;
 
-    bool _stopped;
+    bool _stopped, _batteryHot;
     DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom;
     ReassertTicket? _ticket;
     double _preGpuW, _preReliability;
@@ -157,6 +157,12 @@ public sealed class SustainedController
                 return $"thermal hold: SoC {s.SocTempC:0} °C (writes resume after {cfg.ResumeHoldSec} s below {cfg.ResumeC:0} °C)";
             _coolBelowSince = null;
         }
+        if (s.BatteryTempC is double bat)
+        {
+            if (bat >= cfg.BatteryMaxC) _batteryHot = true;
+            else if (bat < cfg.BatteryMaxC - 3) _batteryHot = false;
+            if (_batteryHot) return $"thermal hold (battery): {bat:0} °C (writes resume below {cfg.BatteryMaxC - 3:0} °C)";
+        }
         if (_revalidateUntil is DateTime until && now < until) return $"revalidating telemetry ({(until - now).TotalSeconds:0} s)";
         _revalidateUntil = null;
         return null;
@@ -201,6 +207,14 @@ public sealed class SustainedController
             if (outcome is null)
             {
                 if (now - _ticket!.At > HelperTimeout) Fail(now, cfg, "tuning helper did not report a result within 60 s");
+                return;
+            }
+            if (!outcome.Ok && outcome.Message.StartsWith("refused:"))
+            {
+                // The elevated side's own guard said no (battery hot or unreadable, not on AC, ...): not a firmware failure.
+                _ticket = null;
+                Raise(now, "refused", $"Re-send refused by the tuning helper: {outcome.Message["refused:".Length..].Trim()}");
+                Set(ControllerState.Cooldown, "re-send refused by a guard");
                 return;
             }
             if (!outcome.Ok) { Fail(now, cfg, $"firmware write failed: {outcome.Message}"); return; }

@@ -22,7 +22,8 @@ public static class ReassertGate
     public static string RequestPath => Path.Combine(AppConfig.Folder, "sustained-request.json");
 
     /// <summary>Null when the elevated side may write now; otherwise why not.</summary>
-    public static string? Check(AppConfig cfg, bool onAc, Compatibility compat, DateTime? lastWrite, DateTime now, ReassertRequest? req)
+    public static string? Check(AppConfig cfg, bool onAc, Compatibility compat, DateTime? lastWrite, DateTime now, ReassertRequest? req,
+                                double? batteryC = null, bool batteryRequired = true)
     {
         var s = (cfg.Sustained ?? new()).Normalized();
         if (req is null) return "no request";
@@ -32,8 +33,19 @@ public static class ReassertGate
         if (!onAc) return "not on AC";
         if (cfg.Suspended) return "Windows defaults are active (Restore/exit)";
         if (HpThermalProfile.LimitsPower(TargetMode(cfg))) return "profile uses a power-limited fan mode (Cool/Quiet)";
+        if (batteryC is null && batteryRequired) return "battery temperature unavailable";
+        if (batteryC >= s.BatteryMaxC) return $"battery {batteryC:0} °C ≥ {s.BatteryMaxC:0} °C";
         if (lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(s.MinIntervalSec - 5)) return $"rate limit: last write {(now - lw).TotalSeconds:0} s ago";
         return null;
+    }
+
+    /// <summary>Elevated: reads the battery temperature (HP WMI 0x07) and records it in helper-state.json.</summary>
+    public static double? RecordBattery()
+    {
+        if (!HpThermalProfile.IsPresent) return null;
+        double? c = HpBattery.ReadTemperatureC();
+        HelperState.Update(st => st.Battery = new BatteryTempState(DateTime.Now, c));
+        return c;
     }
 
     /// <summary>The value that is re-sent: the active profile's fan mode (firmware default Adaptive when unset).</summary>
@@ -72,7 +84,8 @@ public static class ReassertGate
         var state = HelperState.Load();
         var now = DateTime.Now;
         var compat = HpN1xCompatibility.Evaluate(PlatformIdentity.Read());
-        string? why = Check(cfg, onAc, compat, state.LastReassert?.At, now, req);
+        double? battery = RecordBattery();
+        string? why = Check(cfg, onAc, compat, state.LastReassert?.At, now, req, battery);
         ReassertResult result;
         if (why is not null) result = new(req.Id, now, false, $"refused: {why}");
         else

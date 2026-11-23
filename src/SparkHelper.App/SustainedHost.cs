@@ -18,7 +18,13 @@ internal sealed class SustainedHost : IDisposable
 
     SustainedRecorder? _rec;
     string _recDay = "";
-    DateTime _lastSample = DateTime.MinValue, _cfgRead = DateTime.MinValue, _platformRead;
+    DateTime _lastSample = DateTime.MinValue, _cfgRead = DateTime.MinValue, _platformRead, _batteryAsked = DateTime.MinValue, _stateRead = DateTime.MinValue;
+    BatteryTempState? _battery;
+
+    /// <summary>Readings older than this are not used (the helper reads the battery on each of its runs).</summary>
+    public static readonly TimeSpan BatteryMaxAge = TimeSpan.FromMinutes(5);
+    /// <summary>While the GPU is busy and the feature is active, ask the helper for a fresh battery reading this often.</summary>
+    public static readonly TimeSpan BatteryRefresh = TimeSpan.FromMinutes(2);
     AppConfig _cfg = AppConfig.Load();
 
     public SustainedHost()
@@ -53,9 +59,27 @@ internal sealed class SustainedHost : IDisposable
         _lastSample = snap.Time;
         if (DateTime.Now - _platformRead > TimeSpan.FromMinutes(10)) RefreshPlatform();
         var sample = SustainedSample.From(snap);
+        if (DateTime.Now - _stateRead > TimeSpan.FromSeconds(10)) { _battery = HelperState.Load().Battery; _stateRead = DateTime.Now; }
+        if (_battery is { TempC: double bt } b && DateTime.Now - b.At <= BatteryMaxAge)
+            sample = sample with { BatteryTempC = bt, BatteryTempAt = b.At };
+        RefreshBattery(sample, s);
         Controller.Observe(sample);
         bool record = sample.GpuUtil >= 30 || s.Mode == SustainedMode.Experimental || Controller.State == ControllerState.Recovering;
         if (record) { try { Recorder().Write(sample, Controller.LastClassification?.Kind, Controller.State); } catch { } }
+    }
+
+    /// <summary>
+    /// Battery temperature is readable only elevated (HP WMI 0x07), so the tuning helper takes it on each run. Under
+    /// sustained GPU load with the feature active, start a helper run when the reading is older than 2 minutes (the run
+    /// re-applies the current profile, which changes nothing when it is already active).
+    /// </summary>
+    void RefreshBattery(SustainedSample sample, SustainedSettings s)
+    {
+        if (s.Mode == SustainedMode.MonitorOnly || !sample.Busy || !Compat.ControlAllowed) return;
+        if (_battery is { } b && DateTime.Now - b.At < BatteryRefresh) return;
+        if (DateTime.Now - _batteryAsked < BatteryRefresh || Controller.State == ControllerState.Recovering) return;
+        _batteryAsked = DateTime.Now;
+        _ = Task.Run(() => { try { Core.Service.TuningHelper.TriggerApply(); } catch { } });
     }
 
     public void RefreshPlatform()

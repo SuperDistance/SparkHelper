@@ -12,6 +12,10 @@ public sealed record SustainedSample(
     double? GpuW, uint? GpuMhz, uint? GpuUtil, uint? GpuTempC, int? PState, ulong? Reasons,
     double? CpuW, double? NpuW, double? SocTempC, string? SocTempSource)
 {
+    /// <summary>Battery pack temperature (HP WMI via the elevated helper; may be up to a few minutes old).</summary>
+    public double? BatteryTempC { get; init; }
+    public DateTime? BatteryTempAt { get; init; }
+
     /// <summary>Measured CPU + GPU + NPU power (the parts with meters), not the SoC power limit.</summary>
     public double? MeasuredSocW => CpuW is double c && GpuW is double g ? c + g + (NpuW ?? 0) : null;
     public double? Pl1W => null;

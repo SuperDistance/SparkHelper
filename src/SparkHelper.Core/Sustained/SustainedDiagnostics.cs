@@ -37,6 +37,7 @@ public static class SustainedDiagnostics
                 last.Time, last.OnAc, last.GpuW, last.GpuMhz, last.GpuUtil, last.GpuTempC, last.PState,
                 reasons = last.Reasons is ulong r ? $"0x{r:X} ({Sensors.ClockEvents.Describe(r)})" : null,
                 last.CpuW, last.NpuW, measuredSocW = last.MeasuredSocW, last.SocTempC, last.SocTempSource,
+                last.BatteryTempC, last.BatteryTempAt,
             },
             unavailable = new
             {
@@ -51,7 +52,7 @@ public static class SustainedDiagnostics
                 controller.ConsecutiveFailures, controller.TotalFailures, controller.DryRunDecisions, controller.LastRecovery,
                 recentEvents = controller.Events.TakeLast(50),
             },
-            helper = helper is null ? null : new { helper.LastReassert, helper.LastReassertResult, helper.GpuCapApplied },
+            helper = helper is null ? null : new { helper.LastReassert, helper.LastReassertResult, helper.GpuCapApplied, helper.Battery },
             sampleCount = samples.Count,
             samples = samples.TakeLast(900).Select(s => SustainedRecorder.Row(s)),
             notes = new[]

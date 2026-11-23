@@ -41,6 +41,11 @@ public sealed class SustainedSettings
     /// <summary>Writes are allowed again below this temperature (after <see cref="ResumeHoldSec"/>), °C (75..90).</summary>
     public double ResumeC { get; set; } = 85;
     public int ResumeHoldSec { get; set; } = 60;
+    /// <summary>
+    /// Battery pack temperature above which no writes are made, °C (40..50). Lithium-ion cells age noticeably faster
+    /// above ~40-45 °C and charging is normally limited above ~45 °C. Writes resume 3 °C below.
+    /// </summary>
+    public double BatteryMaxC { get; set; } = 45;
     /// <summary>Consecutive failed recoveries before the controller faults and waits for the user (1..5).</summary>
     public int MaxFailures { get; set; } = 3;
     /// <summary>Hard cap on writes per hour (1..60).</summary>
@@ -58,6 +63,7 @@ public sealed class SustainedSettings
         s.ResumeC = Math.Clamp(ResumeC, 75, Math.Min(90, s.SuspendC - 3));
         s.ResumeHoldSec = Math.Clamp(ResumeHoldSec, 30, 600);
         s.MaxFailures = Math.Clamp(MaxFailures, 1, 5);
+        s.BatteryMaxC = Math.Clamp(BatteryMaxC, 40, 50);
         s.MaxWritesPerHour = Math.Clamp(MaxWritesPerHour, 1, 60);
         // Writes need both the explicit approval and dry-run off; without approval dry-run is forced on.
         if (!s.ExperimentalApproved) s.DryRun = true;

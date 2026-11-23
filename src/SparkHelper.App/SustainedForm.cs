@@ -20,6 +20,7 @@ internal sealed class SustainedForm : Form
           _class = null!, _modeLbl = null!, _approval = null!, _state = null!, _counts = null!, _lastRec = null!, _status = null!;
     FlatButton _monitor = null!, _oem = null!, _experimental = null!, _approve = null!, _stop = null!, _start = null!;
     PillToggle _dryRun = null!;
+    Label _guards = null!;
     HistoryChart _chart = null!;
     bool _loading;
 
@@ -73,7 +74,7 @@ internal sealed class SustainedForm : Form
         _pl = Line(L, 152, CW, 34, "PL1 is the SoC's sustained power LIMIT (budget), PL2 the short-term limit. They are not readable on Windows on this model and are never estimated.");
         _soc = Line(L, 188, CW, 18, "Measured power of the parts that have meters (CPU + GPU + NPU). This is consumption, not the limit.");
         _gpu = Line(L, 208, CW, 18, "GPU power, clock, utilisation and NVML clock-event reasons. 0x4 = normal power sharing, 0x400 = platform limit.");
-        _temps = Line(L, 228, CW, 18, "SoC temperature from the HP thermal zone TSOC (firmware PTJK) and GPU temperature from NVML.");
+        _temps = Line(L, 228, CW, 18, "SoC temperature from the HP thermal zone TSOC (firmware PTJK), GPU temperature from NVML, battery pack temperature from HP WMI (read by the tuning helper; no writes above the battery limit, default 45 °C).");
         _fan = Line(L, 248, CW, 18, "Fan speed is not exposed to Windows applications on this model.", dim: true);
 
         Add(new Caption("What limits the GPU"), L, 276, 300, 16);
@@ -111,7 +112,7 @@ internal sealed class SustainedForm : Form
         _stop.Click += (_, _) => EmergencyStop();
         _start = Add(new FlatButton { Text = "Re-arm / acknowledge" }, R + (CW - 8) / 2 + 8, 290, (CW - 8) / 2, 32);
         _start.Click += (_, _) => { _host.Controller.Start(DateTime.Now); Status("Controller re-armed; revalidating telemetry."); };
-        Line(R, 328, CW, 34, "", dim: true).Text = "Guards: AC only, SoC temperature required, writes stop at 92 °C and resume after 60 s below 85 °C, ≥60 s between writes, 3 failures → fault.";
+        _guards = Line(R, 328, CW, 34, "", dim: true);
 
         // ---------------- History (full width)
         Add(new Caption("History — last 30 minutes"), L, 372, 300, 16);
@@ -147,8 +148,11 @@ internal sealed class SustainedForm : Form
             _pl.Text = "SoC PL1 / PL2 (budget): unavailable — not exposed to Windows on this model; never estimated.";
             _soc.Text = $"Measured SoC power (CPU+GPU+NPU): {F(last?.MeasuredSocW)} W   ·   CPU {F(last?.CpuW)} W";
             _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {ClockEvents.Describe(last.Reasons)}";
-            _temps.Text = $"SoC {F(last?.SocTempC, "0")} °C ({last?.SocTempSource ?? "unavailable"}) · GPU {last?.GpuTempC?.ToString() ?? "–"} °C";
-            _temps.ForeColor = last?.SocTempC >= s.WarnC ? Theme.Warn : Theme.Fg;
+            string battery = last?.BatteryTempC is double bt
+                ? $"battery {bt:0} °C ({(DateTime.Now - last.BatteryTempAt!.Value).TotalSeconds:0} s ago)"
+                : "battery –";
+            _temps.Text = $"SoC {F(last?.SocTempC, "0")} °C ({last?.SocTempSource ?? "unavailable"}) · GPU {last?.GpuTempC?.ToString() ?? "–"} °C · {battery}";
+            _temps.ForeColor = last?.SocTempC >= s.WarnC || last?.BatteryTempC >= s.BatteryMaxC - 3 ? Theme.Warn : Theme.Fg;
             _fan.Text = "Fan RPM: unavailable — not exposed to Windows applications on this model.";
             // The explanation already starts with the verdict; the short label is the accessible name.
             _class.Text = ctl.LastClassification is { } c ? c.Explanation : "Collecting samples…";
@@ -177,6 +181,7 @@ internal sealed class SustainedForm : Form
 
             _state.Text = $"{ctl.State.ToString().ToUpperInvariant()}: {ctl.StateReason}";
             _state.ForeColor = ctl.State switch { ControllerState.Fault or ControllerState.ThermalHold => Theme.Warn, ControllerState.Recovering => Theme.Accent, _ => Theme.Fg };
+            _guards.Text = $"Guards: AC only; no writes at SoC ≥{s.SuspendC:0} °C (resume after {s.ResumeHoldSec} s below {s.ResumeC:0} °C) or battery ≥{s.BatteryMaxC:0} °C; ≥{s.MinIntervalSec} s between writes; {s.MaxFailures} failures → fault.";
             _counts.Text = $"Writes {ctl.Attempts} · recovered {ctl.Successes} · failed {ctl.TotalFailures} · dry-run decisions {ctl.DryRunDecisions}";
             _lastRec.Text = ctl.LastRecovery is { } r ? $"{r.Time:HH:mm:ss} {r.Message}" : "No recovery attempts yet.";
             _start.Enabled = ctl.State is ControllerState.Fault or ControllerState.Disabled;

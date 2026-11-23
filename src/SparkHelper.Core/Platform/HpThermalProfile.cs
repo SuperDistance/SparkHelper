@@ -121,13 +121,16 @@ public static class HpThermalProfile
         }
     }
 
-    static (uint Rc, byte[]? Data) Call(string method, uint command, byte[] data)
+    static (uint Rc, byte[]? Data) Call(string method, uint command, byte[] data) => Query(ThermalProfile, method, command, data);
+
+    /// <summary>Any HP BIOS WMI command (Sign "SECU"). Needs administrator rights.</summary>
+    internal static (uint Rc, byte[]? Data) Query(uint commandType, string method, uint command, byte[] data)
     {
         using var dataClass = new ManagementClass(Ns, "hpqBDataIn", null);
         using var dataIn = dataClass.CreateInstance();
         dataIn["Sign"] = Sign;
         dataIn["Command"] = command;
-        dataIn["CommandType"] = ThermalProfile;
+        dataIn["CommandType"] = commandType;
         dataIn["Size"] = (uint)data.Length;
         dataIn["hpqBData"] = data;
 
