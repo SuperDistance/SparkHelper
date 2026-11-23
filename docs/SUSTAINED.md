@@ -26,7 +26,7 @@ and the 92 °C guard, not HP's policy (§2.5).
 | A daemon reads PL1 from SoC memory at `0x1C238000+0x160` via `/dev/mem` every 5 s and calls STPS through a temporary SSDT when PL1 < 76 W, unless the SoC is ≥ 95 °C | zyyangzy/spark-dashboard `extras/hp-omnibook-x14` (MIT). Audited in §6, no code reused | Third-party workaround (Linux) |
 | **The decline happens on Windows 11 (build 28000) with the stock NVIDIA 621.24 driver and a healthy NVPCF** | This project, HP OmniBook X 14-ks000, BIOS F.06, 22–23 Nov 2026 (§2) | **Reproduced on this machine** |
 | HP WMI 0x4C write → `\_SB.WMID.STPS` runs the EC mailbox sequence (0x95, value, 0x0E) on every call, even when the value doesn't change | Live DSDT (SHA-256 `1b7cdbc1c80179f7…`, byte-identical to the analysed dump) | **Verified from firmware code** |
-| A Windows WMI 0x4C write restores the budget after the decline | This project, 23 Nov 2026: GPU 29 → 59 W, 0x400 100 % → 0 % within 20 s; 17 verified re-sends over three runs (§2.5) | **Reproduced on this machine** |
+| A Windows WMI 0x4C write restores the budget after the decline | This project, 23 Nov 2026: GPU 29 → 59 W, 0x400 100 % → 0 % within 20 s; 18 re-sends over three runs each restored ~57 W (§2.5) | **Reproduced on this machine** |
 | PL1/PL2 readable on Windows | Only the firmware's `\_SB.FFA0._DSM` reads the SPBM block; Windows exposes no interface for it | **Not available.** Reported as unavailable, never estimated |
 | Fan RPM on Windows | No tachometer interface for applications (see FAN.md) | **Not available** |
 
