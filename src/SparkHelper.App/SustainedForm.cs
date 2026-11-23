@@ -150,7 +150,11 @@ internal sealed class SustainedForm : Form
             _temps.Text = $"SoC {F(last?.SocTempC, "0")} °C ({last?.SocTempSource ?? "unavailable"}) · GPU {last?.GpuTempC?.ToString() ?? "–"} °C";
             _temps.ForeColor = last?.SocTempC >= s.WarnC ? Theme.Warn : Theme.Fg;
             _fan.Text = "Fan RPM: unavailable — not exposed to Windows applications on this model.";
-            _class.Text = ctl.LastClassification is { } c ? $"{Label(c.Kind)}\n{c.Explanation}" : "Collecting samples…";
+            // The explanation already starts with the verdict; the short label is the accessible name.
+            _class.Text = ctl.LastClassification is { } c ? c.Explanation : "Collecting samples…";
+            _class.AccessibleName = ctl.LastClassification is { } k ? Label(k.Kind) : "Bottleneck";
+            _class.ForeColor = ctl.LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.PolicyDecline or Bottleneck.Thermal ? Theme.Warn : Theme.Fg;
+            _tips.SetToolTip(_platform, _platform.Text);
 
             foreach (var (b, m) in new[] { (_monitor, SustainedMode.MonitorOnly), (_oem, SustainedMode.OemPerformance), (_experimental, SustainedMode.Experimental) })
             {
@@ -296,9 +300,14 @@ internal sealed class HistoryChart : Control
         }
         Series(g, data, s => s.MeasuredSocW, Color.FromArgb(200, 120, 255), X, Y);
         Series(g, data, s => s.GpuW, Color.FromArgb(118, 185, 0), X, Y);
-        g.DrawString("GPU W", small, new SolidBrush(Color.FromArgb(118, 185, 0)), right - 170, 1);
-        g.DrawString("measured SoC W", small, new SolidBrush(Color.FromArgb(200, 120, 255)), right - 125, 1);
-        g.DrawString("0x400", small, new SolidBrush(Color.FromArgb(220, 60, 60)), right - 40, 1);
+        // Legend, right-aligned, measured so the entries never overlap at any DPI.
+        float lx = right;
+        foreach (var (text, color) in new[] { ("0x400 limit", Color.FromArgb(220, 60, 60)), ("measured SoC W", Color.FromArgb(200, 120, 255)), ("GPU W", Color.FromArgb(118, 185, 0)) })
+        {
+            lx -= g.MeasureString(text, small).Width + 8;
+            using var b = new SolidBrush(color);
+            g.DrawString(text, small, b, lx, 1);
+        }
     }
 
     static void Series(Graphics g, List<SustainedSample> data, Func<SustainedSample, double?> f, Color c, Func<DateTime, float> x, Func<double, float> y)
