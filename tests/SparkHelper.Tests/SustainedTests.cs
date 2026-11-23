@@ -585,3 +585,27 @@ public class BenchSummaryTests
         Assert.Null(cps[0].Tflops);
     }
 }
+
+public class RecorderTests
+{
+    [Fact]
+    public void OlderHeaderStartsANewFile()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "sh-rec-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "telemetry-day.csv"), "time,ac,gpu_w\n2026-11-23T00:00:00,1,5\n");
+            using (var r = new SustainedRecorder(dir, "day"))
+            {
+                Assert.EndsWith("telemetry-day-2.csv", r.CsvPath);
+                r.Write(Fake.S(0, 50) with { BatteryTempC = 38, GpuCoreMv = 805 });
+            }
+            var lines = File.ReadAllLines(Path.Combine(dir, "telemetry-day-2.csv"));
+            Assert.Equal(SustainedRecorder.CsvHeader, lines[0]);
+            Assert.EndsWith(",38,805", lines[1]);
+            using (var again = new SustainedRecorder(dir, "day")) Assert.EndsWith("telemetry-day-2.csv", again.CsvPath);   // same header: append
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

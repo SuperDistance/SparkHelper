@@ -24,10 +24,24 @@ public sealed class SustainedRecorder : IDisposable
         Directory.CreateDirectory(folder);
         stem ??= DateTime.Now.ToString("yyyyMMdd-HHmmss");
         CsvPath = Path.Combine(folder, $"telemetry-{stem}.csv");
+        // A file written by an older version has an older header: appending new columns under it would drop them in
+        // every CSV reader. Start a new file instead (telemetry-<stem>-2.csv, -3, ...).
+        for (int n = 2; File.Exists(CsvPath) && FirstLine(CsvPath) is string h && h != CsvHeader; n++)
+            CsvPath = Path.Combine(folder, $"telemetry-{stem}-{n}.csv");
         EventsPath = Path.Combine(folder, $"events-{stem}.jsonl");
         _csv = new StreamWriter(new FileStream(CsvPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
         _events = new StreamWriter(new FileStream(EventsPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
         if (_csv.BaseStream.Length == 0) _csv.WriteLine(CsvHeader);
+    }
+
+    static string? FirstLine(string path)
+    {
+        try
+        {
+            using var r = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            return r.ReadLine();
+        }
+        catch (IOException) { return null; }
     }
 
     public void Write(SustainedSample s, Bottleneck? kind = null, ControllerState? state = null) => _csv.WriteLine(Row(s, kind, state));
