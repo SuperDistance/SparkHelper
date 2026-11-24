@@ -1,6 +1,6 @@
 # Compatibility
 
-SparkHelper targets Windows 11 on Arm64 with an NVIDIA RTX Spark (N1X) SoC and an installed NVIDIA driver. GPU and laptop features depend on the interfaces exposed by the driver, firmware and Windows. Development builds and unit tests can also run on Windows x64. [Development setup](../CONTRIBUTING.md#development)
+SparkHelper targets Windows 11 24H2 or later on Arm64 with an NVIDIA RTX Spark (N1X) SoC and its NVIDIA driver. The driver supplies `nvml.dll` and `nvapia64.dll`. GPU and laptop features depend on the interfaces exposed by the driver, firmware and Windows. Development builds and unit tests can also run on Windows x64. [Development setup](../CONTRIBUTING.md#development)
 
 ## Verified hardware
 
