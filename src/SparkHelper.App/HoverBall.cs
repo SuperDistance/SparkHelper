@@ -12,7 +12,7 @@ namespace SparkHelper.App;
 /// Floating live-stats ball (per-pixel-alpha layered window, never steals focus).
 /// All view: total watts (system draw on battery, CPU+GPU+NPU on AC) with CPU and GPU watts below. Cycle view: one big
 /// reading rotating total → CPU → GPU. Ring: SoC temperature (0–100 °C) in the profile colour.
-/// Click = next profile · drag = move (snaps to screen edges) · double-click = open SparkHelper · right-click = menu.
+/// Click = open SparkHelper · drag = move (snaps to screen edges) · right-click = profiles and display options.
 /// </summary>
 internal sealed class HoverBall : Form
 {
@@ -28,7 +28,8 @@ internal sealed class HoverBall : Form
     int _cycle;    // 0 total, 1 CPU, 2 GPU
     float _ring;   // 0..1
     bool _warn;
-    Point _down; bool _dragging; DateTime _lastClick;
+    Point _down;
+    bool _dragging;
     readonly ToolStripMenuItem _viewMenu = new("Show");
 
     int D => (int)Math.Round((_view == HoverBallView.All ? 74 : 64) * DeviceDpi / 96f);
@@ -36,6 +37,8 @@ internal sealed class HoverBall : Form
     public HoverBall(MainForm main)
     {
         _main = main;
+        Text = "SparkHelper hover ball";
+        Cursor = Cursors.Hand;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -44,7 +47,8 @@ internal sealed class HoverBall : Form
         _view = cfg.HoverBallView;
         Size = new Size(D, D);
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
-        var pos = cfg.HoverBallX >= 0 ? new Point(cfg.HoverBallX, cfg.HoverBallY) : new Point(area.Right - D - 24, area.Top + area.Height / 3);
+        var pos = cfg.HoverBallX == -1 && cfg.HoverBallY == -1
+            ? new Point(area.Right - D - 24, area.Top + area.Height / 3) : new Point(cfg.HoverBallX, cfg.HoverBallY);
         Location = Clamp(pos);
         var menu = new ContextMenuStrip();
         foreach (var m in cfg.Modes) menu.Items.Add(m.Name, null, async (_, _) => await _main.ApplyModeAsync(m));
@@ -112,7 +116,7 @@ internal sealed class HoverBall : Form
             $"\nCPU {BallReadings.Format(_r.CpuW)} W · {s.Cpu.UtilPct:0}% · {s.Cpu.FreqMHz:0} MHz" +
             $"\nGPU {BallReadings.Format(_r.GpuW)} W · {s.Gpu?.ClockMHz} MHz · {s.Gpu?.UtilPct}%\nSoC {t:0} °C" +
             (b is null ? "" : $"\nBattery {b.Percent:0}%{(b.Charging ? " (charging)" : b.Discharging ? "" : " (on AC)")}") +
-            "\n\nclick: next profile · drag: move · double-click: open · right-click: Show…");
+            "\n\nClick: open SparkHelper · drag: move · right-click: profiles and display options");
         Render();
     }
 
@@ -243,11 +247,12 @@ internal sealed class HoverBall : Form
     {
         base.OnMouseMove(e);
         if (e.Button != MouseButtons.Left) return;
-        if (!_dragging && (Math.Abs(e.X - _down.X) > 3 || Math.Abs(e.Y - _down.Y) > 3)) _dragging = true;
+        var drag = SystemInformation.DragSize;
+        if (!_dragging && (Math.Abs(e.X - _down.X) > drag.Width / 2 || Math.Abs(e.Y - _down.Y) > drag.Height / 2)) _dragging = true;
         if (_dragging) { Location = new Point(Cursor.Position.X - _down.X, Cursor.Position.Y - _down.Y); Render(); }
     }
 
-    protected override async void OnMouseUp(MouseEventArgs e)
+    protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left) return;
@@ -259,11 +264,7 @@ internal sealed class HoverBall : Form
             int x = Left, y = Top; _main.Cfg = Core.Config.AppConfig.Update(c => { c.HoverBallX = x; c.HoverBallY = y; });
             return;
         }
-        if ((DateTime.Now - _lastClick).TotalMilliseconds < SystemInformation.DoubleClickTime) { _lastClick = DateTime.MinValue; _main.ShowWindow(); return; }
-        _lastClick = DateTime.Now;
-        await Task.Delay(SystemInformation.DoubleClickTime);
-        if (_lastClick != DateTime.MinValue && (DateTime.Now - _lastClick).TotalMilliseconds >= SystemInformation.DoubleClickTime - 20)
-            await _main.CycleProfileAsync();
+        _main.ShowWindow();
     }
 
     Point Snap(Point p)

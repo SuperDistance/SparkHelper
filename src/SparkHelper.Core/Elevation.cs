@@ -20,7 +20,9 @@ public static class Elevation
             UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.SystemDirectory,
         };
-        psi.Arguments = string.Join(" ", args.Concat(new[] { "--result", result }).Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+        foreach (string arg in args) psi.ArgumentList.Add(arg);
+        psi.ArgumentList.Add("--result");
+        psi.ArgumentList.Add(result);
         try
         {
             using var p = Process.Start(psi)!;

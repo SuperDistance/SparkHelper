@@ -117,15 +117,17 @@ public static class ModeManager
             {
                 helperTriggered = Service.TuningHelper.TriggerApply();
                 log.Add(helperTriggered
-                    ? new("gpuMaxClockMHz", ProfileStepStatus.Queued, $"{what}: OK (via tuning helper)")
+                    ? new("gpuMaxClockMHz", ProfileStepStatus.Queued, $"{what}: queued through the tuning helper")
                     : new("gpuMaxClockMHz", ProfileStepStatus.Skipped,
-                        $"{what}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)"));
+                        $"{what}: skipped - install the tuning helper or check its scheduled task"));
             }
         }
 
         // Firmware fan mode (HP thermal profile) also needs admin; the helper run triggered above applies it too.
         if (Platform.HpThermalProfile.IsPresent)
             log.Add(ApplyFanMode(mode.FanMode ?? Platform.FirmwareThermal.Adaptive, helperTriggered));
+        else if (mode.FanMode is not null)
+            log.Add(new("fanMode", ProfileStepStatus.Skipped, "Compatible HP firmware interface unavailable."));
         return log;
     }
 
@@ -133,25 +135,31 @@ public static class ModeManager
     {
         if (Elevation.IsElevated) return Platform.HpThermalProfile.ApplyWithResult(fan);
         if (helperAlreadyTriggered || Service.TuningHelper.TriggerApply())
-            return new("fanMode", ProfileStepStatus.Queued, $"Fan mode -> {fan}: OK (via tuning helper)");
+            return new("fanMode", ProfileStepStatus.Queued, $"Fan mode -> {fan}: queued through the tuning helper");
         return new("fanMode", ProfileStepStatus.Skipped,
-            $"Fan mode -> {fan}: skipped - install the tuning helper once (spark service install, or Tuning > Install helper)");
+            $"Fan mode -> {fan}: skipped - install the tuning helper or check its scheduled task");
     }
 
     /// <summary>Saves the current profile's firmware fan mode (null = firmware default) and applies it.</summary>
-    public static string SaveFanMode(AppConfig cfg, Platform.FirmwareThermal? fan)
+    public static string SaveFanMode(AppConfig cfg, Platform.FirmwareThermal? fan) => SaveFanModeWithResult(cfg, fan).Message;
+
+    /// <summary>Saves the fan mode and reports whether it was applied, queued, skipped or failed.</summary>
+    public static ProfileApplyStep SaveFanModeWithResult(AppConfig cfg, Platform.FirmwareThermal? fan, string? expectedProfile = null)
     {
         if (!Platform.HpThermalProfile.IsPresent) throw new InvalidOperationException("This laptop exposes no firmware fan mode SparkHelper supports.");
         var stored = fan == Platform.FirmwareThermal.Adaptive ? null : fan;
         string? name = null;
         AppConfig.Update(c =>
         {
+            if (expectedProfile is not null && !string.Equals(expectedProfile, c.CurrentMode, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The active profile changed. Select the fan mode again.");
             var mode = c.Find(c.CurrentMode) ?? throw new InvalidOperationException("Select a SparkHelper profile to edit its fan mode.");
             mode.FanMode = stored;
             name = mode.Name;
         });
         if (cfg.Find(name!) is { } mine) mine.FanMode = stored;
-        return $"{name}: {ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false).Message}";
+        var result = ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false);
+        return result with { Message = $"Saved to {name}. {result.Message}" };
     }
 
     internal static CoolingPolicy ResolveCooling(bool ac, CoolingPolicy? policy, OriginalSettings? originals) =>
@@ -226,13 +234,15 @@ public static class ModeManager
             if (!forExit) { c.CurrentMode = "Windows"; c.LidKeepOn = false; }
         });
         cfg.CurrentMode = saved.CurrentMode; cfg.Suspended = saved.Suspended; cfg.LidKeepOn = saved.LidKeepOn;
-        string gpu = Elevation.IsElevated ? $"GPU clocks reset: {Tuning.GpuTuning.Describe(Tuning.GpuTuning.ResetClocks())}"
-                   : Service.TuningHelper.TriggerApply() ? "GPU clocks reset: OK (via tuning helper)"
-                   : "GPU clocks: unchanged (no helper; reboot also resets them)";
+        bool elevated = Elevation.IsElevated;
+        bool queued = !elevated && Service.TuningHelper.TriggerApply();
+        string gpu = elevated ? $"GPU clocks reset: {Tuning.GpuTuning.Describe(Tuning.GpuTuning.ResetClocks())}"
+                   : queued ? "GPU clock reset queued through the tuning helper"
+                   : "GPU clock reset could not be queued through the tuning helper. Reboot to reset the clocks.";
         // The helper run above also resets the firmware fan mode (no profile -> firmware default).
         string? fan = !Platform.HpThermalProfile.IsPresent ? null
-                    : Elevation.IsElevated ? Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive)
-                    : Service.TuningHelper.IsInstalled ? "Fan mode -> Adaptive: OK (via tuning helper)" : "Fan mode: unchanged (no helper)";
+                    : elevated ? Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive)
+                    : queued ? "Fan mode Adaptive queued through the tuning helper" : "Fan mode reset could not be queued through the tuning helper";
         // Auto refresh rate may have left the panel at 60 Hz (Battery Saver); give it its full rate back. Only from the
         // user's session: the helper task runs in session 0, where display modes are not the user's.
         string? display = cfg.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId != 0

@@ -29,6 +29,7 @@ internal static class SettingsCommand
         Boolean<AppConfig>("autoRefreshRate", c => c.AutoRefreshRate, (c, v) => c.AutoRefreshRate = v,
             "Allow future profile applies to change display refresh rate. Display transitions may cause driver stalls."),
         Boolean<AppConfig>("hoverBall", c => c.HoverBall, (c, v) => c.HoverBall = v, "Show the floating sensor display."),
+        Boolean<AppConfig>("alwaysOnTop", c => c.AlwaysOnTop, (c, v) => c.AlwaysOnTop = v, "Keep the SparkHelper dashboard above other desktop windows."),
         Choice<AppConfig, HoverBallView>("hoverBallView", c => c.HoverBallView, (c, v) => c.HoverBallView = v!.Value,
             "Hover ball content: all (total + CPU + GPU), cycle (rotates every 3 s), or a single reading. Total is system draw on battery and CPU+GPU+NPU on AC.",
             nullable: false),
@@ -167,8 +168,6 @@ internal static class SettingsCommand
         List<ProfileApplyStep> steps;
         try { steps = await ModeManager.ApplyWithResultsAsync(config, profile); }
         finally { NotifyTray(); }
-        if (profile.FanMode is not null && !HpThermalProfile.IsPresent)
-            steps.Add(new("fanMode", ProfileStepStatus.Skipped, "Compatible HP firmware interface unavailable."));
         if (config.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId == 0)
             steps.Add(new("autoRefreshRate", ProfileStepStatus.Skipped, "Display changes require the user's Windows session."));
         bool incomplete = steps.Any(s => s.Status is ProfileStepStatus.Failed or ProfileStepStatus.Skipped);

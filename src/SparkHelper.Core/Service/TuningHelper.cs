@@ -146,8 +146,8 @@ public static class TuningHelper
                 if (!want.Equals(cfg.CurrentMode, StringComparison.OrdinalIgnoreCase) && cfg.Find(want) is { } target)
                 {
                     // Windows settings are applied first; the GPU step is time-boxed (see GpuTuning.CallTimeout).
-                    var steps = Power.ModeManager.ApplyAsync(cfg, target, remember: false).GetAwaiter().GetResult();
-                    var problems = steps.Where(s => !s.EndsWith("OK") && !s.Contains("OK (")).ToList();
+                    var steps = Power.ModeManager.ApplyWithResultsAsync(cfg, target, remember: false).GetAwaiter().GetResult();
+                    var problems = steps.Where(s => s.Status != Power.ProfileStepStatus.Applied).Select(s => s.Message).ToList();
                     string result = Log($"auto-switch ({(ac ? "AC" : "battery")}) -> '{target.Name}'{(problems.Count == 0 ? ": OK" : ": " + string.Join(" | ", problems))} [{sw.ElapsedMilliseconds} ms]");
                     return WaitForPendingGpu(sw) ?? result;
                 }

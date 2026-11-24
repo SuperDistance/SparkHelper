@@ -193,6 +193,10 @@ public class ClassifierTests
         Assert.Equal(Bottleneck.ConfiguredCap, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 35, 0x2, mhz: 1500)), capMhz: 1500).Kind);
 
     [Fact]
+    public void SavedCapBelowMeasuredClockDoesNotMaskTheObservedLimit() =>
+        Assert.Equal(Bottleneck.PowerShare, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 40, 0x4, mhz: 1912)), capMhz: 1500).Kind);
+
+    [Fact]
     public void CoolFanModeClampIsOemQuietMode() =>
         Assert.Equal(Bottleneck.OemQuietMode, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 7, 0x400, mhz: 800, pstate: 8)), fanMode: FirmwareThermal.Cool).Kind);
 

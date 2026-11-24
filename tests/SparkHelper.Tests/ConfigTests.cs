@@ -136,6 +136,19 @@ public class ConfigTests
     }
 
     [Fact]
+    public void DashboardPinIsOptInAndPositionSupportsNegativeCoordinates()
+    {
+        var old = AppConfig.FromJson("""{"ConfigVersion":9}""");
+        Assert.False(old.AlwaysOnTop);
+        Assert.Null(old.DashboardLocation);
+
+        var cfg = new AppConfig { AlwaysOnTop = true, DashboardLocation = new(-1040, -40) };
+        var back = AppConfig.FromJson(cfg.ToJson());
+        Assert.True(back.AlwaysOnTop);
+        Assert.Equal(cfg.DashboardLocation, back.DashboardLocation);
+    }
+
+    [Fact]
     public void V7OriginalsCapturedAfterAProfile_AreReplacedByWindowsDefaults()
     {
         // Captured while Efficient was active (EPP 25/40, 3000/2600 MHz): restoring those kept Efficient's caps.

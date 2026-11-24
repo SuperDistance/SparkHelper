@@ -11,7 +11,7 @@ public static class SustainedManager
         "whenever the GPU shows the platform power-policy decline, at most once per minimum interval, only on AC, only with " +
         "SoC temperature below the guard, and verifies each recovery. It keeps the SoC at its full OEM budget for longer, so " +
         "the laptop runs hotter (SoC up to ~95 °C under load) and the fans louder. HP firmware thermal protection stays active. " +
-        "This is an undocumented firmware behaviour reproduced on BIOS F.05; HP does not support it.";
+        "SparkHelper validated this undocumented firmware behaviour on the HP OmniBook X 14 with BIOS F.06.";
 
     /// <summary>Sets the mode. OEM Performance and Experimental make the current profile use the HP Performance thermal profile.</summary>
     public static (AppConfig Cfg, string Message) SetMode(SustainedMode mode, Compatibility compat)
@@ -31,10 +31,10 @@ public static class SustainedManager
             SustainedMode.OemPerformance => "OEM Performance: HP Performance thermal profile selected once (no repeated writes).",
             _ => cfg.Sustained.Normalized().WritesEnabled
                 ? "Experimental sustained performance: active (re-sends the profile when the decline is detected)."
-                : "Experimental sustained performance: dry run (decisions are logged, nothing is written until approved).",
+                : "Experimental sustained performance: dry run logs recovery decisions. Automatic re-sends are off.",
         };
         if (profileChanged)
-            msg += Service.TuningHelper.TriggerApply() ? $" Profile '{cfg.CurrentMode}' now uses fan mode Performance." : " Install the tuning helper to apply the fan mode.";
+            msg += Service.TuningHelper.TriggerApply() ? $" Performance fan mode saved to '{cfg.CurrentMode}' and queued through the tuning helper." : $" Performance fan mode saved to '{cfg.CurrentMode}'. Install or check the tuning helper to apply it.";
         return (cfg, msg);
     }
 

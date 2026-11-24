@@ -72,7 +72,7 @@ A 40 s sample during a real QFN/vLLM workload with the sustained controller live
 
 ## 5. What SparkHelper ships
 
-- **`spark undervolt probe [--json]`** and the **GPU undervolt…** button in Sustained performance: the report above,
+- **`spark undervolt probe [--json]`** and the **GPU voltage report…** button in Sustained performance: the report above,
   live.
 - **`spark undervolt watch`:** core mV against clock, power and the curve under load.
 - **Core voltage in telemetry:** a `gpu_mv` column in the sustained CSV and bench recordings, shown in the window.

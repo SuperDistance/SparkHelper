@@ -1,3 +1,4 @@
+using System.Windows.Forms.Automation;
 using SparkHelper.Core;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Platform;
@@ -7,15 +8,15 @@ using SparkHelper.Core.Tuning;
 
 namespace SparkHelper.App;
 
-/// <summary>Two-column tuning & settings window (no scrolling): CPU, GPU, display/fan, system, battery.</summary>
+/// <summary>Two-column tuning and settings window for CPU, GPU, display, fan, system and battery.</summary>
 internal sealed class AdvancedForm : Form
 {
     readonly MainForm _main;
     AppConfig Cfg => _main.Cfg;
-    bool _loading;
+    bool _loading, _tuningBusy, _fanBusy;
 
     TrackBar _maxAc = null!, _maxDc = null!, _epp = null!;
-    Label _maxAcLbl = null!, _maxDcLbl = null!, _eppLbl = null!, _helperLbl = null!, _coolLbl = null!, _fanProfile = null!, _batLbl = null!, _status = null!;
+    Label _maxAcLbl = null!, _maxDcLbl = null!, _eppLbl = null!, _gpuProfile = null!, _helperLbl = null!, _coolLbl = null!, _fanProfile = null!, _batLbl = null!, _status = null!;
     ComboBox _boost = null!, _coolAc = null!, _coolDc = null!, _fanMode = null!;
     Label _fanModeLbl = null!;
     // Index order of the fan mode list.
@@ -29,11 +30,12 @@ internal sealed class AdvancedForm : Form
         AutoScaleMode = AutoScaleMode.None;
         Text = "SparkHelper — Tuning & settings";
         FormBorderStyle = FormBorderStyle.FixedSingle;
+        AutoScroll = true;
         MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(716, 594);
+        ClientSize = new Size(716, 648);
         Icon = main.Icon;
         BuildUi();
         float dpi = DeviceDpi / 96f;
@@ -41,10 +43,15 @@ internal sealed class AdvancedForm : Form
         Reload();
     }
 
-    // No focus rectangle on the first slider when the window opens.
-    protected override void OnShown(EventArgs e) { base.OnShown(e); ActiveControl = null; }
-
-    protected override bool ShowFocusCues => false;
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ActiveControl = null;
+        var area = Screen.FromControl(this).WorkingArea;
+        int width = Width + (Height > area.Height ? SystemInformation.VerticalScrollBarWidth : 0);
+        Size = new Size(Math.Min(width, area.Width), Math.Min(Height, area.Height));
+        Location = new Point(Math.Clamp(Left, area.Left, area.Right - Width), Math.Clamp(Top, area.Top, area.Bottom - Height));
+    }
 
     T Add<T>(T c, int x, int y, int w, int h) where T : Control { c.SetBounds(x, y, w, h); Controls.Add(c); return c; }
     Label Text9(string t, int x, int y, int w, int h = 18, bool dim = false) =>
@@ -53,18 +60,20 @@ internal sealed class AdvancedForm : Form
     /// <summary>Apply once the user lets go: mouse release, or the end of a keyboard change (arrows, PgUp/PgDn, Home/End).</summary>
     void OnRelease(TrackBar tb, Action apply)
     {
-        int applied = int.MinValue;
-        void Go() { if (_loading || tb.Value == applied) return; applied = tb.Value; apply(); }
+        bool changed = false;
+        void Go() { if (_loading || !changed) return; changed = false; apply(); }
         tb.MouseUp += (_, _) => Go();
         tb.KeyUp += (_, _) => Go();
-        tb.ValueChanged += (_, _) => { if (_loading) applied = tb.Value; };   // values loaded from Windows count as applied
+        tb.LostFocus += (_, _) => Go();
+        tb.ValueChanged += (_, _) => changed = !_loading;
     }
 
     (TrackBar, Label) Slider(string title, int x, int y, int w, int min, int max)
     {
         Text9(title, x, y, w - 50);
         var val = Add(new Label { ForeColor = Theme.Accent, BackColor = Theme.Bg, TextAlign = ContentAlignment.TopRight, AutoSize = false }, x + w - 50, y, 50, 18);
-        var tb = Add(new TrackBar { Minimum = min, Maximum = max, TickStyle = TickStyle.None, BackColor = Theme.Bg, AutoSize = false }, x - 4, y + 18, w + 8, 26);
+        var tb = Add(new TrackBar { AccessibleName = title, AccessibleDescription = "Applies on release until the next profile switch.",
+            Minimum = min, Maximum = max, TickStyle = TickStyle.None, BackColor = Theme.Bg, AutoSize = false }, x - 4, y + 18, w + 8, 26);
         return (tb, val);
     }
 
@@ -79,12 +88,14 @@ internal sealed class AdvancedForm : Form
         _maxDc.ValueChanged += (_, _) => _maxDcLbl.Text = $"{_maxDc.Value}%";
         OnRelease(_maxAc, () => Apply(PowerControl.SetCpuMax(true, (uint)_maxAc.Value), $"CPU max (AC) {_maxAc.Value}%"));
         OnRelease(_maxDc, () => Apply(PowerControl.SetCpuMax(false, (uint)_maxDc.Value), $"CPU max (battery) {_maxDc.Value}%"));
-        (_epp, _eppLbl) = Slider("Energy preference — plugged in (0 = performance)", L, 134, CW, 0, 100);
+        (_epp, _eppLbl) = Slider("Energy preference — plugged in", L, 134, CW, 0, 100);
+        _epp.AccessibleDescription = "0 favors performance. 100 favors efficiency. Applies on release until the next profile switch.";
         _epp.ValueChanged += (_, _) => _eppLbl.Text = _epp.Value.ToString();
         OnRelease(_epp, () => Apply(PowerControl.SetEpp(true, (uint)_epp.Value, false) | PowerControl.SetEpp(true, (uint)_epp.Value, true), $"EPP (AC) {_epp.Value}"));
 
         Text9("Boost policy", L, 192, 120);
-        _boost = Add(new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, L + 130, 189, CW - 130, 24);
+        _boost = Add(new ComboBox { AccessibleName = "CPU boost policy", AccessibleDescription = "Applies on selection until the next profile switch.",
+            DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, L + 130, 189, CW - 130, 24);
         _boost.Items.AddRange(Enum.GetNames<BoostMode>());
         _boost.SelectedIndexChanged += (_, _) =>
         {
@@ -93,108 +104,147 @@ internal sealed class AdvancedForm : Form
             Apply(PowerControl.SetBoost(true, bm) | PowerControl.SetBoost(false, bm), $"Boost {bm}");
         };
         Text9("Frequency cap, plugged in (MHz)", L, 224, 230);
-        _freq = Add(new NumericUpDown { Minimum = 0, Maximum = 6000, Increment = 100, BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, L + 236, 221, 94, 24);
+        _freq = Add(new NumericUpDown { AccessibleName = "CPU frequency cap, plugged in (MHz)", AccessibleDescription = "0 removes the cap. Use Apply frequency cap to save it to Windows.",
+            Minimum = 0, Maximum = 6000, Increment = 100, BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, L + 236, 221, 94, 24);
         var fApply = Add(new FlatButton { Text = "Apply frequency cap" }, L, 250, CW, 28);
         fApply.Click += (_, _) => Apply(PowerControl.SetCpuFreqMax(true, (uint)_freq.Value), $"CPU frequency cap (AC) {(_freq.Value == 0 ? "none" : $"{_freq.Value} MHz")}");
-        Text9("0 = no cap. Profiles set these too; changes here last until the next profile switch.", L, 284, CW, 30, dim: true);
+        Text9("Sliders apply on release, boost on selection and the frequency cap on Apply (0 removes it). CPU changes last until the next profile switch.", L, 284, CW, 46, dim: true);
 
         // ---------------- Battery (left, bottom)
-        Add(new Caption("Battery"), L, 324, 200, 16);
-        _batLbl = Text9("", L, 342, CW, 54, dim: true);
-        var drain = Add(new FlatButton { Text = "How to measure drain per profile" }, L, 400, CW, 28);
+        Add(new Caption("Battery"), L, 338, 200, 16);
+        _batLbl = Text9("", L, 356, CW, 54, dim: true);
+        var drain = Add(new FlatButton { Text = "How to measure drain per profile" }, L, 414, CW, 28);
         drain.Click += (_, _) => MessageBox.Show(this, "Unplug the charger, leave the laptop idle, then run:\n\n  spark draintest\n\nIt applies each profile, waits for it to settle and measures system draw with the battery fuel gauge only.", "Drain test", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         // ---------------- Sustained performance (left, bottom)
-        Add(new Caption("HP sustained performance"), L, 446, 250, 16);
-        Text9("Why GPU power drops after a few minutes, NVPCF health, power history, and an opt-in guarded controller.", L, 464, CW, 30, dim: true);
-        var sus = Add(new FlatButton { Text = "Sustained performance…" }, L, 498, CW, 28);
+        Add(new Caption("HP sustained performance"), L, 460, 250, 16);
+        Text9("Why GPU power drops after a few minutes, NVPCF health, power history, and an opt-in guarded controller.", L, 478, CW, 30, dim: true);
+        var sus = Add(new FlatButton { Text = "Sustained performance…" }, L, 512, CW, 28);
         sus.Click += (_, _) => _main.OpenSustained();
 
         // ---------------- GPU (right)
         Add(new Caption("GPU"), R, 14, 200, 16);
         var caps = GpuTuning.Capabilities();
-        Text9($"Driver: power limit {(caps.PowerLimit ? "available" : "not exposed")} · clock offsets {(caps.OffsetsUnlocked ? "available" : "locked")} · voltage {(caps.VoltageControl ? "available" : "not exposed")}. Clock cap = practical undervolt.", R, 30, CW, 30, dim: true);
-        Text9("Max clock for the current profile (MHz)", R, 60, 220);
-        _gpuMax = Add(new NumericUpDown { Minimum = Math.Max(208, caps.MinMHz), Maximum = Math.Max(3003, caps.MaxMHz), Increment = 100, BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, R + 236, 57, 94, 24);
-        var cap = Add(new FlatButton { Text = "Cap", Primary = true }, R, 84, 160, 28);
-        cap.Click += async (_, _) => await SetGpuCapAsync((uint)_gpuMax.Value);
-        var uncap = Add(new FlatButton { Text = "Uncap" }, R + 170, 84, 160, 28);
-        uncap.Click += async (_, _) => await SetGpuCapAsync(0);
-        _helperLbl = Text9("", R, 118, 160, 28);
-        var inst = Add(new FlatButton { Text = "Install helper" }, R + 170, 116, 80, 28);
-        inst.Click += async (_, _) => await HelperAsync("install");
-        var rem = Add(new FlatButton { Text = "Remove" }, R + 256, 116, 74, 28);
-        rem.Click += async (_, _) => await HelperAsync("uninstall");
-        Text9("The helper applies GPU caps and auto-switch at logon, resume and AC/battery change without UAC prompts.", R, 148, CW, 30, dim: true);
+        Text9($"Driver support · power limit {(caps.PowerLimit ? "available" : "not exposed")} · clock offsets {(caps.OffsetsUnlocked ? "available" : "locked")} · voltage control {(caps.VoltageControl ? "available" : "not exposed")}", R, 30, CW, 30, dim: true);
+        const string clockLabel = "GPU graphics clock cap (MHz)";
+        Text9(clockLabel, R, 65, 230);
+        bool driverRange = caps.ClockLock && caps.MaxMHz > 0 && caps.MinMHz <= caps.MaxMHz;
+        _gpuMax = Add(new NumericUpDown { AccessibleName = clockLabel, AccessibleDescription = "Use Apply clock cap to save and request the graphics clock change.",
+            Minimum = driverRange ? caps.MinMHz : 208, Maximum = driverRange ? caps.MaxMHz : 3003, Increment = 100,
+            BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, R + 236, 62, 94, 24);
+        _gpuProfile = Text9("", R, 89, CW, dim: true);
+        var cap = Add(new FlatButton { Text = "Apply clock cap", Primary = true }, R, 111, 160, 28);
+        cap.Click += async (_, _) => await RunTuningAsync(() => SetGpuCapAsync((uint)_gpuMax.Value));
+        var uncap = Add(new FlatButton { Text = "Remove clock cap" }, R + 170, 111, 160, 28);
+        uncap.Click += async (_, _) => await RunTuningAsync(() => SetGpuCapAsync(0));
+        _helperLbl = Text9("", R, 145, 160, 28);
+        var inst = Add(new FlatButton { Text = "Install helper" }, R + 170, 143, 80, 28);
+        inst.Click += async (_, _) => await RunTuningAsync(() => HelperAsync("install"));
+        var rem = Add(new FlatButton { Text = "Remove", AccessibleName = "Remove tuning helper" }, R + 256, 143, 74, 28);
+        rem.Click += async (_, _) => await RunTuningAsync(() => HelperAsync("uninstall"));
+        Text9("The helper waits for stable power before applying GPU and fan changes. It rechecks tuning at logon, resume and power-source changes without UAC prompts.", R, 176, CW, 44, dim: true);
 
         // ---------------- Display & fan (right)
-        Add(new Caption("Display & fan"), R, 186, 200, 16);
-        _refresh = Add(new PillToggle { Text = "Auto refresh rate (60 Hz in Battery Saver)" }, R, 204, CW, 28);
-        _refresh.CheckedChanged += (_, _) =>
-        {
-            if (_loading) return;
-            bool on = _refresh.Checked; _main.Cfg = AppConfig.Update(c => c.AutoRefreshRate = on);
-            Status(_refresh.Checked ? "Auto refresh on — note: display mode changes can trigger RTX Spark driver stalls" : "Auto refresh off");
-        };
-        _coolLbl = Text9("", R, 236, CW, 32, dim: true);
-        _fanProfile = Text9("", R, 272, CW);
+        Add(new Caption("Display & fan"), R, 226, 200, 16);
+        _refresh = Add(new PillToggle { Text = "Auto refresh rate", AccessibleDescription = "Applies the next time a profile is applied. Targets 60 Hz in Battery Saver and the highest rate in other profiles." }, R, 244, CW, 28);
+        _refresh.CheckedChanged += (_, _) => SavePreference(_refresh, (c, on) => c.AutoRefreshRate = on,
+            "Starts with the next profile application. Display changes can trigger driver stalls.", "The current refresh rate stays in use.");
+        Text9("On the next profile application, target 60 Hz in Battery Saver and the highest refresh rate in other profiles.", R, 276, CW, 30, dim: true);
+        _coolLbl = Text9("", R, 308, CW, dim: true);
+        _fanProfile = Text9("", R, 330, CW);
         int pw = (CW - 8) / 2;
         _coolAc = CoolingChoice("Plugged in", R, pw, ac: true);
         _coolDc = CoolingChoice("On battery", R + pw + 8, pw, ac: false);
-        _fanModeLbl = Text9("Fan mode", R, 341, 150);
-        _fanMode = Add(new ComboBox { AccessibleName = "Firmware fan mode", DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, R + 150, 338, CW - 150, 24);
-        _fanMode.Items.AddRange(FanModes.Select(m => (object)HpThermalProfile.Label(m)).ToArray());
+        _fanModeLbl = Text9("Fan mode", R, 399, 173);
+        _fanMode = Add(new ComboBox { AccessibleName = "Firmware fan mode", AccessibleDescription = "Saves to the active profile and requests a firmware change. Adaptive is the default. Cool and Quiet limit GPU power.",
+            DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, R + 176, 396, CW - 176, 24);
+        _fanMode.Items.AddRange(FanModes.Select(m => (object)(m == FirmwareThermal.Adaptive ? "Adaptive (default)"
+            : HpThermalProfile.LimitsPower(m) ? $"{m} (power limited)" : m.ToString())).ToArray());
         _fanMode.SelectionChangeCommitted += async (_, _) =>
         {
             if (_fanMode.SelectedIndex < 0) return;
+            if (_fanBusy) { ReloadCooling(); return; }
             var want = FanModes[_fanMode.SelectedIndex];
+            string profile = Cfg.CurrentMode;
             if (HpThermalProfile.LimitsPower(want) &&
-                MessageBox.Show(this, HpThermalProfile.PowerLimitWarning + $"\n\nUse {want} for the {Cfg.CurrentMode} profile anyway?",
+                MessageBox.Show(this, HpThermalProfile.PowerLimitWarning + $"\n\nUse {want} for the {profile} profile anyway?",
                     "Fan mode limits power", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             {
                 ReloadCooling();
                 return;
             }
-            Status($"Fan mode {want}…");
-            try { Status(await Task.Run(() => ModeManager.SaveFanMode(AppConfig.Load(), want))); }
-            catch (Exception ex) { Status(ex.Message); }
-            _main.Cfg = AppConfig.Load();
-            ReloadCooling();
+            await SaveFanModeAsync(want, profile);
         };
 
         // ---------------- System (right)
-        Add(new Caption("System"), R, 386, 200, 16);
-        _startup = Add(new PillToggle { Text = "Start with Windows" }, R, 404, pw, 28);
-        _startup.CheckedChanged += (_, _) => { if (_loading) return; try { Startup.Set(_startup.Checked); Status($"Start with Windows {(_startup.Checked ? "on" : "off")}"); } catch (Exception ex) { Status(ex.Message); } };
-        _stall = Add(new PillToggle { Text = "Driver stall alerts" }, R + pw + 8, 404, pw, 28);
-        _stall.CheckedChanged += (_, _) => { if (_loading) return; bool on = _stall.Checked; _main.Cfg = AppConfig.Update(c => c.StallAlerts = on); };
-        _osd = Add(new PillToggle { Text = "On-screen notices" }, R, 438, pw, 28);
-        _osd.CheckedChanged += (_, _) => { if (_loading) return; bool on = _osd.Checked; _main.Cfg = AppConfig.Update(c => c.ShowOsd = on); };
-        _csv = Add(new PillToggle { Text = "Log sensors to CSV" }, R + pw + 8, 438, pw, 28);
-        _csv.CheckedChanged += (_, _) => { if (!_loading) _main.ToggleCsv(_csv.Checked); };
-        var cfgBtn = Add(new FlatButton { Text = "Open config folder" }, R, 472, pw, 28);
-        cfgBtn.Click += (_, _) => { try { System.Diagnostics.Process.Start("explorer.exe", AppConfig.Folder); } catch { } };
-        var nvBtn = Add(new FlatButton { Text = "Open NVIDIA app" }, R + pw + 8, 472, pw, 28);
-        nvBtn.Click += (_, _) => Core.Memory.UnifiedMemory.OpenNvidiaApp();
-        _keepDisplay = Add(new PillToggle { Text = "Keep screen on while the GPU is busy (avoids a driver crash on wake)" }, R, 506, CW, 28);
-        _keepDisplay.CheckedChanged += (_, _) => { if (_loading) return; bool on = _keepDisplay.Checked; _main.Cfg = AppConfig.Update(c => c.KeepDisplayOnGpuBusy = on); };
-        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 540, CW, 18, dim: true);
+        Add(new Caption("System"), R, 433, 200, 16);
+        _startup = Add(new PillToggle { Text = "Start with Windows" }, R, 451, pw, 28);
+        _startup.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            bool on = _startup.Checked;
+            try
+            {
+                Startup.Set(on);
+                Status(on ? "SparkHelper will start at the next Windows sign-in." : "Automatic start at Windows sign-in is off.");
+            }
+            catch (Exception ex) { _startup.SetQuiet(!on); Status(ex.Message, warning: true); }
+        };
+        _stall = Add(new PillToggle { Text = "Driver stall alerts" }, R + pw + 8, 451, pw, 28);
+        _stall.CheckedChanged += (_, _) => SavePreference(_stall, (c, on) => c.StallAlerts = on);
+        _osd = Add(new PillToggle { Text = "On-screen notices" }, R, 485, pw, 28);
+        _osd.CheckedChanged += (_, _) => SavePreference(_osd, (c, on) => c.ShowOsd = on);
+        _csv = Add(new PillToggle { Text = "Log sensors to CSV" }, R + pw + 8, 485, pw, 28);
+        _csv.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            try
+            {
+                _main.ToggleCsv(_csv.Checked);
+                var path = (_main.Csv?.BaseStream as FileStream)?.Name;
+                Status(path is null ? "Sensor CSV logging stopped." : $"Logging sensors to {path}");
+            }
+            catch (Exception ex) { _csv.SetQuiet(_main.Csv is not null); Status($"CSV logging failed · {ex.Message}", warning: true); }
+        };
+        var cfgBtn = Add(new FlatButton { Text = "Open config folder" }, R, 519, pw, 28);
+        cfgBtn.Click += (_, _) =>
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppConfig.Folder) { UseShellExecute = true });
+                Status("Opened the SparkHelper config folder.");
+            }
+            catch (Exception ex) { Status(ex.Message, warning: true); }
+        };
+        var nvBtn = Add(new FlatButton { Text = "Open NVIDIA app" }, R + pw + 8, 519, pw, 28);
+        nvBtn.Click += (_, _) =>
+        {
+            try
+            {
+                if (Core.Memory.UnifiedMemory.OpenNvidiaApp()) Status("Opened NVIDIA app.");
+                else Status("NVIDIA app is unavailable.", warning: true);
+            }
+            catch (Exception ex) { Status(ex.Message, warning: true); }
+        };
+        _keepDisplay = Add(new PillToggle { Text = "Keep screen on while the GPU is busy", AccessibleDescription = "Can prevent a driver crash on wake." }, R, 553, CW, 28);
+        _keepDisplay.CheckedChanged += (_, _) => SavePreference(_keepDisplay, (c, on) => c.KeepDisplayOnGpuBusy = on);
+        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 587, CW, 18, dim: true);
 
-        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, L, 570, 716 - 2 * L, 18);
+        _status = Add(new Label { ForeColor = Theme.Fg, BackColor = Theme.Bg, Font = new Font("Segoe UI", 8.5f),
+            AutoSize = false, AutoEllipsis = true, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite }, L, 610, 716 - 2 * L, 30);
     }
 
     ComboBox CoolingChoice(string label, int x, int width, bool ac)
     {
-        Text9(label, x, 290, width, dim: true);
-        var choice = Add(new ComboBox { AccessibleName = $"Cooling policy, {label}", DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, x, 306, width, 24);
+        Text9(label, x, 350, width, dim: true);
+        var choice = Add(new ComboBox { AccessibleName = $"Cooling policy, {label}", AccessibleDescription = "Saves to the active profile and applies to Windows immediately.",
+            DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, x, 368, width, 24);
         choice.Items.AddRange(new object[] { "Captured default", "Active", "Passive" });
         choice.SelectionChangeCommitted += (_, _) =>
         {
             var policy = choice.SelectedIndex switch { 1 => CoolingPolicy.Active, 2 => CoolingPolicy.Passive, _ => (CoolingPolicy?)null };
             try { Status(ModeManager.SaveCoolingPolicy(ac, policy, Cfg.CurrentMode)); }
-            catch (Exception ex) { Status(ex.Message); }
+            catch (Exception ex) { Status(ex.Message, warning: true); }
             _main.Cfg = AppConfig.Load();
             ReloadCooling();
         };
@@ -207,9 +257,8 @@ internal sealed class AdvancedForm : Form
         var ac = PowerControl.GetCooling(true);
         var dc = PowerControl.GetCooling(false);
         bool fanMode = HpThermalProfile.IsPresent;
-        _coolLbl.Text = $"Display {DisplayRefresh.CurrentHz} Hz (max {DisplayRefresh.AvailableHz().DefaultIfEmpty(60).Max()})\n" +
-            (fanMode ? "Fan mode picks the firmware fan table (via tuning helper)" : "Fan curve managed by firmware");
-        _fanModeLbl.Text = fanMode ? $"Fan mode · {mode?.Name ?? "no profile"}" : "Fan mode: not exposed";
+        _coolLbl.Text = $"Display {DisplayRefresh.CurrentHz} Hz (max {DisplayRefresh.AvailableHz().DefaultIfEmpty(60).Max()})";
+        _fanModeLbl.Text = fanMode ? "Saved firmware fan mode" : "Firmware fan mode unavailable";
         _fanMode.Enabled = fanMode && mode is not null;
         _fanMode.SelectedIndex = fanMode ? Array.IndexOf(FanModes, mode?.FanMode ?? FirmwareThermal.Adaptive) : -1;
         _fanProfile.Text = mode is null ? "Select a profile to edit Windows cooling policy" : $"Windows cooling policy · {mode.Name}";
@@ -238,10 +287,10 @@ internal sealed class AdvancedForm : Form
             _epp.Value = (int)Math.Clamp(PowerControl.GetEpp(true, true) ?? 30, 0, 100); _eppLbl.Text = _epp.Value.ToString();
             _boost.SelectedItem = (PowerControl.GetBoost(true) ?? BoostMode.Aggressive).ToString();
             _freq.Value = Math.Min(_freq.Maximum, PowerControl.GetCpuFreqMax(true) ?? 0);
-            var cur = Cfg.Find(Cfg.CurrentMode);
-            _gpuMax.Value = cur?.GpuMaxClockMHz is uint gc && gc > 0 ? Math.Clamp(gc, _gpuMax.Minimum, _gpuMax.Maximum) : _gpuMax.Maximum;
-            _helperLbl.Text = TuningHelper.IsInstalled ? "Tuning helper: installed" : "Tuning helper: not installed";
-            _helperLbl.ForeColor = TuningHelper.IsInstalled ? Theme.Fg : Theme.Warn;
+            ReloadGpuClock();
+            bool helperInstalled = TuningHelper.IsInstalled;
+            _helperLbl.Text = helperInstalled ? "Tuning helper installed" : "Tuning helper not installed";
+            _helperLbl.ForeColor = helperInstalled ? Theme.Fg : Theme.Warn;
             _refresh.SetQuiet(Cfg.AutoRefreshRate);
             ReloadCooling();
             _startup.SetQuiet(Startup.IsEnabled);
@@ -257,28 +306,121 @@ internal sealed class AdvancedForm : Form
         finally { _loading = false; }
     }
 
-    void Apply(uint status, string what) => Status(status == 0 ? what : $"{what}: failed (0x{status:X})");
+    void ReloadGpuClock()
+    {
+        var profile = Cfg.Find(Cfg.CurrentMode);
+        var cap = profile?.GpuMaxClockMHz;
+        _gpuMax.Value = cap is uint mhz && mhz > 0 ? Math.Clamp(mhz, _gpuMax.Minimum, _gpuMax.Maximum) : _gpuMax.Maximum;
+        _gpuProfile.Text = profile is null ? "Select a profile to save a cap. You can also apply a one-time cap."
+            : $"{profile.Name} · {(cap is null ? "no saved clock setting" : cap == 0 ? "saved as uncapped" : $"saved cap {cap} MHz")}";
+    }
+
+    void Apply(uint status, string what) => Status(status == 0
+        ? $"Applied to Windows · {what}"
+        : $"{what} failed (Windows error 0x{status:X})", warning: status != 0);
+
+    void SavePreference(PillToggle toggle, Action<AppConfig, bool> save, string? onTiming = null, string? offTiming = null)
+    {
+        if (_loading) return;
+        bool on = toggle.Checked;
+        try
+        {
+            _main.Cfg = AppConfig.Update(c => save(c, on));
+            string? timing = on ? onTiming : offTiming;
+            Status($"{toggle.Text} {(on ? "on" : "off")}. {timing}".TrimEnd());
+        }
+        catch (Exception ex)
+        {
+            toggle.SetQuiet(!on);
+            Status($"Could not save {toggle.Text.ToLowerInvariant()} · {ex.Message}", warning: true);
+        }
+    }
+
+    async Task SaveFanModeAsync(FirmwareThermal mode, string profile)
+    {
+        _fanBusy = true;
+        Status($"Saving firmware fan mode {mode}…");
+        try
+        {
+            var result = await Task.Run(() => ModeManager.SaveFanModeWithResult(AppConfig.Load(), mode, profile));
+            string message = result.Status == ProfileStepStatus.Queued
+                ? result.Message + @". See logs\tuning-helper.log for the result."
+                : result.Message;
+            Status(message, warning: result.Status is ProfileStepStatus.Skipped or ProfileStepStatus.Failed);
+        }
+        catch (Exception ex) { Status(ex.Message, warning: true); }
+        finally
+        {
+            _fanBusy = false;
+            _main.Cfg = AppConfig.Load();
+            if (!IsDisposed) ReloadCooling();
+        }
+    }
+
+    async Task RunTuningAsync(Func<Task> request)
+    {
+        if (_tuningBusy) return;
+        _tuningBusy = true;
+        try { await request(); }
+        catch (Exception ex) { Status(ex.Message, warning: true); }
+        finally { _tuningBusy = false; }
+    }
 
     async Task SetGpuCapAsync(uint cap)
     {
-        if (Cfg.Find(Cfg.CurrentMode) is not null)
-            _main.Cfg = AppConfig.Update(c => { if (c.Find(c.CurrentMode) is { } m) m.GpuMaxClockMHz = cap; });
-        string what = cap == 0 ? "GPU uncapped" : $"GPU cap {cap} MHz";
-        if (await Task.Run(TuningHelper.TriggerApply)) { Status($"{what} saved to {Cfg.CurrentMode}, applied by the helper"); return; }
-        Status("Waiting for UAC approval… (install the helper to skip this)");
+        string currentMode = Cfg.CurrentMode;
+        string? profile = Cfg.Find(currentMode)?.Name;
+        string saved = profile is null ? "" : $"Saved to {profile}. ";
+        string what = cap == 0 ? "GPU clock reset" : $"GPU clock cap {cap} MHz";
+        if (profile is not null)
+        {
+            _main.Cfg = AppConfig.Update(c =>
+            {
+                if (c.Suspended || !string.Equals(profile, c.CurrentMode, StringComparison.OrdinalIgnoreCase) || c.Find(profile) is not { } mode)
+                    throw new InvalidOperationException(Program.StaleGpuRequest);
+                mode.GpuMaxClockMHz = cap;
+            });
+            ReloadGpuClock();
+            Status($"{saved}Requesting {what.ToLowerInvariant()}…");
+            if (await Task.Run(TuningHelper.TriggerApply))
+            {
+                Status($"{saved}{what} queued through the tuning helper. " + @"See logs\tuning-helper.log for the result.");
+                return;
+            }
+        }
+        if (!Program.IsCurrentGpuRequest(currentMode, cap))
+        {
+            _main.Cfg = AppConfig.Load();
+            if (!IsDisposed) ReloadGpuClock();
+            Status($"{saved}{Program.StaleGpuRequest}", warning: true);
+            return;
+        }
+        Status($"{saved}Waiting for Windows elevation to change the GPU clock cap…");
         var exe = Environment.ProcessPath!;
-        var args = cap == 0 ? new[] { "--gpu-reset" } : new[] { "--gpu-lock", "0", cap.ToString() };
-        Status(await Task.Run(() => Elevation.RunElevated(exe, args)));
+        string profileArg = Program.GpuProfileArg + currentMode;
+        string[] args = cap == 0 ? ["--gpu-reset", profileArg]
+            : ["--gpu-lock", "0", cap.ToString(), profileArg];
+        string result = await Task.Run(() => Elevation.RunElevated(exe, args));
+        Status(saved + result, warning: result == Program.StaleGpuRequest);
     }
 
     async Task HelperAsync(string verb)
     {
         string spark = Path.Combine(AppContext.BaseDirectory, "spark.exe");
-        if (!File.Exists(spark)) { Status("spark.exe not found next to SparkHelper.exe (use the published build)"); return; }
-        Status("Waiting for UAC approval…");
+        if (!File.Exists(spark)) { Status("Use the published build with spark.exe next to SparkHelper.exe.", warning: true); return; }
+        Status("Waiting for Windows elevation…");
         Status((await Task.Run(() => Elevation.RunElevated(spark, new[] { "service", verb }))).Replace(Environment.NewLine, " | "));
-        Reload();
+        if (!IsDisposed) Reload();
     }
 
-    void Status(string text) { _status.Text = $"{DateTime.Now:HH:mm:ss}  {text}"; _main.Status(text); }
+    void Status(string text, bool warning = false)
+    {
+        if (!IsDisposed)
+        {
+            _status.ForeColor = warning ? Theme.Warn : Theme.Fg;
+            _status.Text = text;
+            _status.AccessibilityObject.RaiseLiveRegionChanged();
+        }
+        if (!_main.IsDisposed) _main.Status(text);
+    }
 }

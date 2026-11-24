@@ -69,6 +69,7 @@ Use `settings schema` to discover writable keys and values. `settings get` reads
 ```powershell
 .\spark.exe settings schema
 .\spark.exe settings get
+'{"alwaysOnTop":true}' | .\spark.exe settings set
 '{"stallAlerts":true}' | .\spark.exe settings set
 '{"eppDc":65,"coolingDc":"active"}' | .\spark.exe settings set --profile Efficient
 .\spark.exe settings apply Efficient

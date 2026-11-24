@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Diagnostics;
 using SparkHelper.Core.Memory;
@@ -9,7 +10,7 @@ using SparkHelper.Core.Sensors;
 namespace SparkHelper.App;
 
 /// <summary>
-/// Compact main window (no scrolling): profiles, auto-switch, four live tiles + graphs, memory, quick toggles.
+/// Compact main window: profiles, auto-switch, four live tiles + graphs, memory, quick toggles.
 /// Everything else lives in <see cref="AdvancedForm"/>. Closing hides to the tray.
 /// </summary>
 internal sealed class MainForm : Form
@@ -17,9 +18,13 @@ internal sealed class MainForm : Form
     internal AppConfig Cfg = AppConfig.Load();
     readonly SensorHub _hub = new(cpuPower: false);   // CPU watts only while something shows or logs them
     readonly System.Windows.Forms.Timer _timer = new();
+    readonly System.Windows.Forms.Timer _positionTimer = new() { Interval = 500 };
     readonly NotifyIcon _tray = new();
-    readonly bool _startHidden;
-    bool _exiting;
+    readonly Panel _dashboardPanel = new() { Dock = DockStyle.Fill, AutoScroll = true, TabStop = false };
+    readonly SemaphoreSlim _profileActions = new(1);
+    bool _suppressInitialShow, _placingDashboard;
+    DashboardPosition? _pendingPosition;
+    bool _exiting, _allowClose;
     internal StreamWriter? Csv;
     Branding.IconHandle? _trayIcon, _windowIcon;
     OsdForm? _osd;
@@ -30,31 +35,44 @@ internal sealed class MainForm : Form
     DateTime _memRefreshed, _lastStallCheck = DateTime.Now, _lastStallSeen = DateTime.Now;
     SensorSnapshot? _last;
     const int HotkeyId = 0x5348;
+    const int DashboardWidth = 452, DashboardHeight = 654;
+    const string ProfilePrompt = "Select a profile to apply its settings.";
 
     readonly Dictionary<string, ProfileCard> _cards = new();
     Label _title = null!, _subtitle = null!, _status = null!;
-    PillToggle _auto = null!, _boost = null!, _lid = null!, _ballToggle = null!;
+    Label _profileResult = null!;
+    FlatButton _profileDetails = null!;
+    string? _resultProfile;
+    IReadOnlyList<ProfileApplyStep> _profileSteps = [];
+    PillToggle _pin = null!, _auto = null!, _boost = null!, _lid = null!, _ballToggle = null!;
     StatTile _cpu = null!, _gpu = null!, _soc = null!, _power = null!, _mem = null!;
     Sparklines _spark = null!;
     bool _loading;
 
     public MainForm(bool startHidden)
     {
-        _startHidden = startHidden;
-        AutoScaleMode = AutoScaleMode.None;
-        Text = "SparkHelper";
+        _suppressInitialShow = startHidden;
+        SuspendLayout();
+        Text = WindowTitle;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(452, 626);
+        ClientSize = new Size(DashboardWidth, DashboardHeight);
+        Location = Cfg.DashboardLocation is { } saved ? new Point(saved.X, saved.Y)
+            : Screen.PrimaryScreen?.WorkingArea.Location ?? Point.Empty;
+        _ = Handle;   // Resolve the starting monitor's DPI and receive events even when the dashboard starts hidden.
 
+        Controls.Add(_dashboardPanel);
         BuildUi();
-        float dpi = DeviceDpi / 96f;
-        if (dpi > 1.01f) Scale(new SizeF(dpi, dpi));
-        BuildTray();
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        ResumeLayout();
+        PlaceDashboard();
+        _positionTimer.Tick += (_, _) => SaveDashboardPosition();
         LoadControls();
+        BuildTray();
         SyncHoverBall();
         StartSustained();
 
@@ -63,14 +81,15 @@ internal sealed class MainForm : Form
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
         _ = RefreshBatteryBoostAsync();
-        ListenForSecondInstance();
 
         // Once the message loop runs (also when started hidden in the tray): re-apply the profile after a cleanup exit.
         var resume = new System.Windows.Forms.Timer { Interval = 1500 };
         resume.Tick += async (_, _) => { resume.Stop(); resume.Dispose(); await ResumeAfterExitAsync(); };
         resume.Start();
+        ListenForSecondInstance();
     }
 
+    internal const string WindowTitle = "SparkHelper";
     internal const string ShowEvent = @"Local\SparkHelper.Show", ExitEvent = @"Local\SparkHelper.Exit";
     readonly List<(EventWaitHandle Event, RegisteredWaitHandle Wait)> _signals = new();
 
@@ -85,7 +104,8 @@ internal sealed class MainForm : Form
             var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
             var wait = ThreadPool.RegisterWaitForSingleObject(ev, (_, _) =>
             {
-                if (IsHandleCreated && !IsDisposed) BeginInvoke(action);
+                try { BeginInvoke(action); }
+                catch (InvalidOperationException) when (IsDisposed || !IsHandleCreated) { }
             }, null, Timeout.Infinite, executeOnlyOnce: false);
             _signals.Add((ev, wait));
         }
@@ -95,22 +115,25 @@ internal sealed class MainForm : Form
     {
         if (_exiting) return;
         Cfg = AppConfig.Load();
+        ClearProfileResult();
         SyncHoverBall();
         LoadControls();
         UpdateTrayIcon();
         if (_advanced is { IsDisposed: false }) _advanced.Reload();
     }
 
-    // ------------------------------------------------------------------ layout (96-dpi units, scaled once)
-    T Add<T>(T c, int x, int y, int w, int h) where T : Control { c.SetBounds(x, y, w, h); Controls.Add(c); return c; }
+    // ------------------------------------------------------------------ layout (96-dpi units)
+    T Add<T>(T c, int x, int y, int w, int h) where T : Control { c.SetBounds(x, y, w, h); _dashboardPanel.Controls.Add(c); return c; }
 
     void BuildUi()
     {
-        const int P = 14, W = 452 - 2 * P;
+        const int P = 14, W = DashboardWidth - 2 * P;
         var logo = Add(new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Bg }, P, 12, 30, 30);
         logo.Image = Branding.RenderAppIcon((int)(30 * DeviceDpi / 96f) + 2);
         _title = Add(new Label { Text = "SparkHelper", Font = new Font("Segoe UI Semibold", 13f), ForeColor = Theme.Fg, BackColor = Theme.Bg, AutoSize = false }, 52, 9, 250, 24);
-        _subtitle = Add(new Label { Font = new Font("Segoe UI", 8f), ForeColor = Theme.Dim, BackColor = Theme.Bg, AutoSize = false }, 53, 32, 380, 16);
+        _subtitle = Add(new Label { Font = new Font("Segoe UI", 8f), ForeColor = Theme.Dim, BackColor = Theme.Bg, AutoSize = false }, 53, 36, 380, 16);
+        _pin = Add(new PillToggle { Text = "Always on top" }, P + W - 136, 9, 136, 26);
+        _pin.CheckedChanged += (_, _) => SetAlwaysOnTop(_pin.Checked);
 
         Add(new Caption("Profile"), P, 58, 200, 16);
         int cw = (W - 16) / 3;
@@ -121,28 +144,37 @@ internal sealed class MainForm : Form
             card.Click += async (_, _) => await ApplyModeAsync(m);
             _cards[m.Name] = card;
         }
-        _auto = Add(new PillToggle(), P, 154, W, 30);
+        _profileResult = Add(new Label
+        {
+            Text = ProfilePrompt,
+            ForeColor = Theme.Dim, BackColor = Theme.Bg, TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true, UseMnemonic = false, LiveSetting = System.Windows.Forms.Automation.AutomationLiveSetting.Polite,
+        }, P, 150, W - 94, 24);
+        _profileDetails = Add(new FlatButton { Text = "Details…", AccessibleName = "Profile apply details", Visible = false }, P + W - 86, 150, 86, 24);
+        _profileDetails.Click += (_, _) => ShowProfileDetails();
+
+        _auto = Add(new PillToggle(), P, 182, W, 30);
         _auto.CheckedChanged += (_, _) => { if (_loading) return; bool on = _auto.Checked; Cfg = AppConfig.Update(c => c.AutoSwitch = on); Status($"Auto-switch {(on ? "on" : "off")}"); LoadControls(); };
 
-        Add(new Caption("Live"), P, 196, 200, 16);
+        Add(new Caption("Live"), P, 224, 200, 16);
         int tw = (W - 8) / 2;
-        _cpu = Add(new StatTile { Caption = "CPU" }, P, 214, tw, 64);
+        _cpu = Add(new StatTile { Caption = "CPU" }, P, 242, tw, 64);
         _tips.SetToolTip(_cpu, "CPU power (P and E cores) comes from a Windows energy meter or NVIDIA FrameView, read only while this window, the hover ball or CSV logging shows it.");
-        _gpu = Add(new StatTile { Caption = "GPU" }, P + tw + 8, 214, tw, 64);
-        _soc = Add(new StatTile { Caption = "SoC temperature" }, P, 286, tw, 64);
-        _power = Add(new StatTile { Caption = "Power" }, P + tw + 8, 286, tw, 64);
-        _spark = Add(new Sparklines { BackColor = Theme.Bg, ForeColor = Theme.Fg }, P, 358, W, 52);
+        _gpu = Add(new StatTile { Caption = "GPU" }, P + tw + 8, 242, tw, 64);
+        _soc = Add(new StatTile { Caption = "SoC temperature" }, P, 314, tw, 64);
+        _power = Add(new StatTile { Caption = "Battery" }, P + tw + 8, 314, tw, 64);
+        _spark = Add(new Sparklines { BackColor = Theme.Bg, ForeColor = Theme.Fg, TabStop = false }, P, 386, W, 52);
 
-        Add(new Caption("Unified memory"), P, 420, 200, 16);
-        _mem = Add(new StatTile { Caption = "GPU dedicated" }, P, 438, W - 96, 64);
-        var plan = Add(new FlatButton { Text = "Plan split…" }, P + W - 88, 438, 88, 64);
+        Add(new Caption("Unified memory"), P, 448, 200, 16);
+        _mem = Add(new StatTile { Caption = "GPU dedicated" }, P, 466, W - 96, 64);
+        var plan = Add(new FlatButton { Text = "Plan split…" }, P + W - 88, 466, 88, 64);
         plan.Click += (_, _) => { using var f = new MemoryPlannerForm(Cfg); f.ShowDialog(this); };
 
-        Add(new Caption("Quick"), P, 512, 200, 16);
+        Add(new Caption("Quick"), P, 540, 200, 16);
         int pw = (W - 16) / 3;
-        _boost = Add(new PillToggle { Text = "Battery Boost" }, P, 530, pw, 30);
+        _boost = Add(new PillToggle { Text = "Battery Boost" }, P, 558, pw, 30);
         _boost.CheckedChanged += async (_, _) => { if (!_loading) await SetBatteryBoostAsync(_boost.Checked); };
-        _lid = Add(new PillToggle { Text = "Lid: keep on" }, P + pw + 8, 530, pw, 30);
+        _lid = Add(new PillToggle { Text = "Lid: keep on" }, P + pw + 8, 558, pw, 30);
         _lid.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
@@ -150,15 +182,14 @@ internal sealed class MainForm : Form
             Status(ApplyLid(keep));
             Cfg = AppConfig.Update(c => c.LidKeepOn = keep);
         };
-        _ballToggle = Add(new PillToggle { Text = "Hover ball" }, P + 2 * (pw + 8), 530, pw, 30);
+        _ballToggle = Add(new PillToggle { Text = "Hover ball" }, P + 2 * (pw + 8), 558, pw, 30);
         _ballToggle.CheckedChanged += (_, _) => { if (!_loading) ShowBall(_ballToggle.Checked); };
 
-        var adv = Add(new FlatButton { Text = "Tuning && settings…", Primary = true }, P, 570, (W - 8) / 2, 32);
-        adv.Text = "Tuning & settings…";
+        var adv = Add(new FlatButton { Text = "Tuning & settings…", Primary = true }, P, 598, (W - 8) / 2, 32);
         adv.Click += (_, _) => OpenAdvanced();
-        var restore = Add(new FlatButton { Text = "Restore Windows defaults" }, P + (W - 8) / 2 + 8, 570, (W - 8) / 2, 32);
-        restore.Click += (_, _) => { var log = ModeManager.RestoreWindowsDefaults(Cfg); Cfg = AppConfig.Load(); LoadControls(); UpdateTrayIcon(); Status(string.Join(" | ", log)); };
-        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, P, 606, W, 16);
+        var restore = Add(new FlatButton { Text = "Restore Windows defaults" }, P + (W - 8) / 2 + 8, 598, (W - 8) / 2, 32);
+        restore.Click += async (_, _) => await RestoreDefaultsAsync();
+        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, P, 634, W, 16);
     }
 
     void OpenAdvanced()
@@ -172,9 +203,16 @@ internal sealed class MainForm : Form
     internal void OpenSustained()
     {
         if (_sustained is null) { Status("Sustained performance: telemetry not started yet."); return; }
-        if (_sustainedForm is { IsDisposed: false }) { _sustainedForm.Activate(); return; }
+        if (_sustainedForm is { IsDisposed: false }) { SyncSustainedOwner(); _sustainedForm.Activate(); return; }
         _sustainedForm = new SustainedForm(this, _sustained);
+        SyncSustainedOwner();
         _sustainedForm.Show();
+    }
+
+    void SyncSustainedOwner()
+    {
+        if (_sustainedForm is { IsDisposed: false } sustained)
+            sustained.Owner = TopMost && Visible && WindowState != FormWindowState.Minimized ? this : null;
     }
 
     void StartSustained()
@@ -205,7 +243,7 @@ internal sealed class MainForm : Form
         menu.Items.Add("Exit", null, (_, _) => ExitWithCleanup());
         _tray.ContextMenuStrip = menu;
         _tray.Text = "SparkHelper";
-        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleWindow(); };
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
         _tray.Visible = true;
         UpdateTrayIcon();
     }
@@ -227,31 +265,38 @@ internal sealed class MainForm : Form
         _ball?.SetProfile(Cfg.CurrentMode);
     }
 
-    internal void ToggleWindow() { if (Visible) Hide(); else ShowWindow(); }
-
     /// <summary>
     /// Tray Exit (and <c>--exit</c>): undo SparkHelper's effects (Windows power settings, lid action, GPU cap and firmware fan
     /// mode via the helper) but remember the profile, which <see cref="ResumeAfterExitAsync"/> re-applies on the next start.
     /// Windows shutdown does not come through here.
     /// </summary>
-    void ExitWithCleanup()
+    async void ExitWithCleanup()
     {
         if (_exiting) return;
-        try { ModeManager.RestoreWindowsDefaults(Cfg, forExit: true); }
-        catch (Exception e) { System.Diagnostics.Debug.WriteLine($"exit cleanup: {e.Message}"); }
         _exiting = true;
+        await _profileActions.WaitAsync();
+        try
+        {
+            if (IsDisposed) return;
+            ModeManager.RestoreWindowsDefaults(AppConfig.Load(), forExit: true);
+        }
+        catch (Exception e) { System.Diagnostics.Debug.WriteLine($"exit cleanup: {e.Message}"); }
+        finally { _profileActions.Release(); }
+        _allowClose = true;
         Close();
     }
 
     /// <summary>After an exit that restored Windows defaults, put the profile (and lid choice) back.</summary>
     async Task ResumeAfterExitAsync()
     {
+        if (_exiting) return;
         Cfg = AppConfig.Load();
         // Suspended with no profile = the user chose "Restore Windows defaults": stay on Windows settings.
         if (!Cfg.Suspended || Cfg.Find(Cfg.CurrentMode) is null) return;
         string name = Cfg.AutoSwitch ? Cfg.ProfileFor(ModeManager.OnAc()) : Cfg.CurrentMode;
         if (Cfg.Find(name) is { } mode) await ApplyModeAsync(mode, remember: false, notify: false);
         else Cfg = AppConfig.Update(c => c.Suspended = false);
+        if (_exiting) return;
         if (Cfg.LidKeepOn) ApplyLid(true);
         LoadControls();
     }
@@ -265,21 +310,140 @@ internal sealed class MainForm : Form
 
     internal void ShowWindow()
     {
-        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
-        Location = new Point(area.Right - Width - 12, Math.Max(area.Top, area.Bottom - Height - 12));
-        Show(); Activate();
+        if (_exiting) return;
+        _suppressInitialShow = false;
+        _placingDashboard = true;
+        try
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            FitDashboardToWorkingArea();
+            KeepTitleBarVisible();
+            if (!Visible) Show();
+            ActivateDashboardOrDialog();
+        }
+        finally { _placingDashboard = false; }
+    }
+
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+
+    void ActivateDashboardOrDialog()
+    {
+        if (!IsWindowEnabled(Handle))
+        {
+            const uint enabledPopup = 6;
+            var dialog = GetLastActivePopup(Handle);
+            if (dialog == Handle || !IsWindowEnabled(dialog) || !IsWindowVisible(dialog))
+                dialog = GetWindow(Handle, enabledPopup);
+            if (dialog != IntPtr.Zero && dialog != Handle && IsWindowVisible(dialog))
+            {
+                SetForegroundWindow(dialog);
+                return;
+            }
+        }
+        Activate();
+    }
+
+    void PlaceDashboard()
+    {
+        if (Cfg.DashboardLocation is { } saved) Location = new Point(saved.X, saved.Y);
+        else if (Screen.PrimaryScreen is { } primary)
+        {
+            var area = primary.WorkingArea;
+            FitDashboardToWorkingArea(area);
+            Location = new Point(Math.Max(area.Left, area.Right - Width - 12), Math.Max(area.Top, area.Bottom - Height - 12));
+        }
+        FitDashboardToWorkingArea();
+        KeepTitleBarVisible();
+    }
+
+    void FitDashboardToWorkingArea() => FitDashboardToWorkingArea(Screen.FromRectangle(Bounds).WorkingArea);
+
+    void FitDashboardToWorkingArea(Rectangle area)
+    {
+        const int verticalScrollbarWidth = 2;
+        int idealWidth = (int)Math.Round(DashboardWidth * DeviceDpi / 96.0);
+        int idealHeight = (int)Math.Round(DashboardHeight * DeviceDpi / 96.0);
+        int height = Math.Clamp(area.Height - (Height - ClientSize.Height), 1, idealHeight);
+        int width = idealWidth + (height < idealHeight ? GetSystemMetricsForDpi(verticalScrollbarWidth, (uint)DeviceDpi) : 0);
+        width = Math.Clamp(area.Width - (Width - ClientSize.Width), 1, width);
+        var fit = new Size(width, height);
+        if (ClientSize != fit) ClientSize = fit;
+        if (height < idealHeight && Top + Height > area.Bottom) Top = area.Top;
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || WindowState != FormWindowState.Normal) return;
+            FitDashboardToWorkingArea();
+            KeepTitleBarVisible();
+        });
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        if (WindowState != FormWindowState.Normal) return;
+        FitDashboardToWorkingArea();
+        KeepTitleBarVisible();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        SyncSustainedOwner();
+    }
+
+    void KeepTitleBarVisible()
+    {
+        var titleBar = new Rectangle(Left, Top, Width, SystemInformation.CaptionHeight);
+        if (Screen.AllScreens.Any(screen =>
+        {
+            var visible = Rectangle.Intersect(titleBar, screen.WorkingArea);
+            return visible.Width >= Math.Min(Width, 120 * DeviceDpi / 96) && visible.Height >= titleBar.Height;
+        })) return;
+
+        var area = Screen.FromRectangle(Bounds).WorkingArea;
+        Location = new Point(Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width)),
+            Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height)));
+    }
+
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        if (_placingDashboard || !Visible || WindowState != FormWindowState.Normal) return;
+        _pendingPosition = new(Left, Top);
+        _positionTimer.Stop();
+        _positionTimer.Start();
+    }
+
+    void SaveDashboardPosition()
+    {
+        _positionTimer.Stop();
+        var position = _pendingPosition;
+        _pendingPosition = null;
+        if (position is null || position == Cfg.DashboardLocation) return;
+        try { Cfg.DashboardLocation = AppConfig.Update(c => c.DashboardLocation = position).DashboardLocation; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Status($"Could not save dashboard position. {e.Message}"); }
     }
 
     protected override void SetVisibleCore(bool value)
     {
-        if (!IsHandleCreated && _startHidden) { CreateHandle(); value = false; }
+        if (value && _suppressInitialShow) { _suppressInitialShow = false; value = false; }
+        if (value && !_placingDashboard && WindowState == FormWindowState.Normal) FitDashboardToWorkingArea();
         base.SetVisibleCore(value);
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        ShowWindow();
         var args = Environment.GetCommandLineArgs();
         if (args.Contains("--settings")) OpenAdvanced();
         if (args.Contains("--sustained")) OpenSustained();
@@ -288,8 +452,11 @@ internal sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (!_exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
+        SaveDashboardPosition();
+        if (!_allowClose && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
+        _exiting = true;
         _timer.Stop();
+        _positionTimer.Dispose();
         foreach (var (ev, wait) in _signals) { wait.Unregister(null); ev.Dispose(); }
         _signals.Clear();
         if (IsHandleCreated) UnregisterHotKey(Handle, HotkeyId);
@@ -314,6 +481,9 @@ internal sealed class MainForm : Form
         try
         {
             foreach (var (name, card) in _cards) card.Selected = name.Equals(Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
+            _pin.SetQuiet(Cfg.AlwaysOnTop);
+            TopMost = Cfg.AlwaysOnTop;
+            SyncSustainedOwner();
             _auto.SetQuiet(Cfg.AutoSwitch);
             _auto.Text = $"Auto-switch  ·  AC → {Cfg.AcProfile}  ·  battery → {Cfg.BatteryProfile}";
             _auto.Invalidate();
@@ -322,6 +492,21 @@ internal sealed class MainForm : Form
             UpdateSubtitle();
         }
         finally { _loading = false; }
+    }
+
+    void SetAlwaysOnTop(bool enabled)
+    {
+        try
+        {
+            Cfg = AppConfig.Update(c => c.AlwaysOnTop = enabled);
+            TopMost = enabled;
+            SyncSustainedOwner();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _pin.SetQuiet(Cfg.AlwaysOnTop);
+            Status($"Could not save Always on top. {e.Message}");
+        }
     }
 
     void UpdateSubtitle()
@@ -334,16 +519,103 @@ internal sealed class MainForm : Form
 
     internal async Task ApplyModeAsync(ModeProfile m, bool remember = true, bool notify = true)
     {
-        Cfg = AppConfig.Load();
-        if (Cfg.Find(m.Name) is not { } latest) return;
-        m = latest;
-        var log = await ModeManager.ApplyAsync(Cfg, m, remember);
-        LoadControls();
-        UpdateTrayIcon();
-        var problems = log.Where(l => l.Contains("failed") || l.Contains("skipped")).ToList();
-        Status($"{m.Name}: {(problems.Count == 0 ? "applied" : string.Join(" | ", problems))}");
-        if (notify) ShowOsd(m.Name, m.Description ?? "");
-        if (_advanced is { IsDisposed: false }) _advanced.Reload();
+        await _profileActions.WaitAsync();
+        try
+        {
+            if (_exiting || IsDisposed) return;
+            Cfg = AppConfig.Load();
+            if (Cfg.Find(m.Name) is not { } latest) return;
+            IReadOnlyList<ProfileApplyStep> steps;
+            bool applyFailed = false;
+            try { steps = await ModeManager.ApplyWithResultsAsync(Cfg, latest, remember); }
+            catch (Exception e)
+            {
+                applyFailed = true;
+                steps = [new("profile", ProfileStepStatus.Failed, e.Message)];
+            }
+            if (_exiting || IsDisposed) return;
+            Cfg = AppConfig.Load();
+            LoadControls();
+            UpdateTrayIcon();
+            bool isActive = !Cfg.Suspended && string.Equals(Cfg.CurrentMode, latest.Name, StringComparison.OrdinalIgnoreCase);
+            if (isActive || applyFailed) SetProfileResult(latest.Name, steps);
+            else ClearProfileResult();
+            if (notify && isActive)
+                ShowOsd(latest.Name, steps.All(step => step.Status == ProfileStepStatus.Applied) ? latest.Description ?? "" : _profileResult.Text);
+            if (_advanced is { IsDisposed: false }) _advanced.Reload();
+        }
+        finally { _profileActions.Release(); }
+    }
+
+    async Task RestoreDefaultsAsync()
+    {
+        await _profileActions.WaitAsync();
+        try
+        {
+            if (_exiting || IsDisposed) return;
+            try { Status(string.Join(" | ", ModeManager.RestoreWindowsDefaults(AppConfig.Load()))); }
+            catch (Exception e) { Status($"Restore Windows defaults failed. {e.Message}"); }
+            Cfg = AppConfig.Load();
+            ClearProfileResult();
+            LoadControls();
+            UpdateTrayIcon();
+        }
+        finally { _profileActions.Release(); }
+    }
+
+    internal void SetProfileResult(string profile, IReadOnlyList<ProfileApplyStep> steps)
+    {
+        _resultProfile = profile;
+        _profileSteps = steps;
+        bool incomplete = steps.Any(step => step.Status is ProfileStepStatus.Failed or ProfileStepStatus.Skipped);
+        _profileResult.ForeColor = incomplete ? Theme.Warn : Theme.Dim;
+        _profileResult.Text = ProfileSummary(steps);
+        _profileDetails.Visible = true;
+        _tips.SetToolTip(_profileResult, _profileResult.Text);
+    }
+
+    static string ProfileSummary(IReadOnlyList<ProfileApplyStep> steps)
+    {
+        var pending = steps.Where(step => step.Status != ProfileStepStatus.Applied).ToArray();
+        if (pending.Length == 0) return "Profile applied";
+
+        if (pending.Length < steps.Count && pending.All(step => step.Status == ProfileStepStatus.Skipped &&
+            step.Setting is "gpuMaxClockMHz" or "fanMode" && step.Message.Contains("install the tuning helper", StringComparison.OrdinalIgnoreCase)))
+        {
+            string setting = pending.Length == 1 ? pending[0].Setting == "gpuMaxClockMHz" ? "GPU cap needs helper" : "Fan mode needs helper"
+                : "GPU cap and fan mode need helper";
+            return $"Windows settings applied · {setting}";
+        }
+
+        var counts = pending.GroupBy(step => step.Status).OrderByDescending(group => group.Key)
+            .Select(group => $"{group.Count()} {group.Key.ToString().ToLowerInvariant()}");
+        string outcome = pending.All(step => step.Status == ProfileStepStatus.Queued) ? "Waiting for tuning helper"
+            : pending.Length < steps.Count ? "Profile partially applied" : "Profile apply incomplete";
+        return $"{outcome} · {string.Join(", ", counts)}";
+    }
+
+    void ShowProfileDetails()
+    {
+        if (_resultProfile is null) return;
+        var details = new TaskDialogPage
+        {
+            Caption = "Profile apply details",
+            Heading = $"{_resultProfile} · {_profileResult.Text}",
+            Text = string.Join(Environment.NewLine, _profileSteps.Select(step => $"{step.Status} · {step.Message}")),
+            AllowCancel = true,
+            Buttons = { TaskDialogButton.Close },
+        };
+        TaskDialog.ShowDialog(this, details, TaskDialogStartupLocation.CenterOwner);
+    }
+
+    void ClearProfileResult()
+    {
+        _resultProfile = null;
+        _profileSteps = [];
+        _profileResult.ForeColor = Theme.Dim;
+        _profileResult.Text = ProfilePrompt;
+        _tips.SetToolTip(_profileResult, null);
+        _profileDetails.Visible = false;
     }
 
     void ShowOsd(string title, string subtitle)
@@ -402,9 +674,10 @@ internal sealed class MainForm : Form
                 if (!ModeManager.OnAc()) { await Task.Delay(Core.Service.TuningHelper.BatteryDebounce); if (ModeManager.OnAc()) return; }
                 Cfg = AppConfig.Load();
                 if (Cfg.AutoSwitch && !Cfg.Suspended && Cfg.Find(Cfg.ProfileFor(ModeManager.OnAc())) is { } target && target.Name != Cfg.CurrentMode)
-                    await ModeManager.ApplyAsync(Cfg, target, remember: false);
+                    await ApplyModeAsync(target, remember: false, notify: false);
             }
             Cfg = AppConfig.Load();
+            if (Cfg.CurrentMode != before && !string.Equals(_resultProfile, Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase)) ClearProfileResult();
             LoadControls();
             UpdateTrayIcon();
             Status($"Power source: {(ModeManager.OnAc() ? "AC" : "battery")} → {Cfg.CurrentMode}");
@@ -417,8 +690,8 @@ internal sealed class MainForm : Form
     }
 
     // ---- global hotkey (like G-Helper's Fn+F5)
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -528,9 +801,17 @@ internal sealed class MainForm : Form
         _gpu.Set(F(g?.PowerW, "0.0"), "W", g is null ? "n/a" : $"{g.ClockMHz} MHz · {g.UtilPct}% · {g.TempC}°C · P{g.PState}");
         _soc.Set(F(s.MaxThermalC, "0"), "°C", string.Join(" · ", s.ThermalZonesC.Select(z => $"{z.Key.Replace(@"\_TZ.", "")} {z.Value:0}")),
             s.MaxThermalC >= 90 ? Theme.Warn : null);
-        if (b is null) _power.Set("–", "", "no battery");
-        else if (b.SystemDrawW is double sys) _power.Set(F(sys, "0.0"), "W", $"system draw · {b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left");
-        else _power.Set(F(b.Percent), "%", b.Charging ? $"charging {b.RateW:0.0} W" : "on AC");
+        if (b?.SystemDrawW is double sys)
+        {
+            _power.Caption = "System draw";
+            _power.Set(F(sys, "0.0"), "W", $"Battery {b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left");
+        }
+        else
+        {
+            _power.Caption = "Battery";
+            if (b is null) _power.Set("–", "", "No battery reported");
+            else _power.Set(F(b.Percent), "%", b.Charging ? $"Charging {b.RateW:0.0} W" : b.AcOnline ? "On AC" : "On battery");
+        }
 
         if (DateTime.Now - _memRefreshed > TimeSpan.FromSeconds(15))
         {
@@ -594,6 +875,7 @@ internal sealed class MainForm : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
+        SyncSustainedOwner();
         // 1 s while open; in the tray 3 s on AC and 5 s on battery (each NVML poll can wake a power-gated GPU).
         _timer.Interval = Visible ? Math.Max(500, Cfg.RefreshMs)
                         : ModeManager.OnAc() ? Math.Max(3000, Cfg.RefreshMs * 3) : Math.Max(5000, Cfg.RefreshMs * 5);

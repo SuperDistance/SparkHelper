@@ -11,6 +11,8 @@ namespace SparkHelper.Core.Config;
 /// </summary>
 public enum HoverBallView { All, Cycle, Total, Cpu, Gpu }
 
+public sealed record DashboardPosition(int X, int Y);
+
 public sealed class ModeProfile
 {
     public string Name { get; set; } = "";
@@ -201,6 +203,11 @@ public sealed class AppConfig
     public HoverBallView HoverBallView { get; set; } = HoverBallView.All;
     public int HoverBallX { get; set; } = -1;
     public int HoverBallY { get; set; } = -1;
+
+    /// <summary>Keep the dashboard above other desktop windows.</summary>
+    public bool AlwaysOnTop { get; set; }
+    /// <summary>Last dashboard position in virtual desktop coordinates.</summary>
+    public DashboardPosition? DashboardLocation { get; set; }
 
     /// <summary>
     /// Auto refresh rate: 60 Hz in Battery Saver, max Hz in other profiles. Off by default — display mode changes are

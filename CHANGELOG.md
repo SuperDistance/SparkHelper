@@ -4,6 +4,16 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.1]
+
+- A left click on the tray icon brings the dashboard forward and restores its saved position. Close it with **×** to return it to the tray. **Always on top** in the header keeps the dashboard above other windows and remembers the choice across launches.
+- Clicking the hover ball opens the dashboard. Drag to move the ball or use its right-click menu to choose a power profile.
+- Profile cards now show the outcome of a switch, with details for queued, skipped and failed settings. Dashboard buttons, profile cards and switches support keyboard navigation and show focus.
+- The memory planner puts the recommended GPU allocation and the NVIDIA app action together. Sustained performance shows the bottleneck and whether firmware writes are enabled, and labels the read-only GPU voltage report.
+- Sustained performance now checks the measured GPU clock against the saved cap before identifying that cap as the bottleneck.
+
+## [0.3.0-dev]
+
 ### Installation and community
 
 - Added an MIT license for project-owned code, a first-launch guide, a CLI reference and a device-report walkthrough.

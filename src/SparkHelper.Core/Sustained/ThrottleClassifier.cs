@@ -46,7 +46,7 @@ public static class ThrottleClassifier
     {
         var busy = window.Where(s => s.Busy).ToList();
         if (busy.Count < 3 || busy.Count < window.Count / 2)
-            return new(Bottleneck.Idle, "GPU not busy (needs ≥70 % utilisation): nothing to limit.");
+            return new(Bottleneck.Idle, "Recent samples show too little sustained GPU load to identify a limit (busy threshold: 70% utilisation).");
 
         double Frac(ulong bit) => busy.Count(s => s.HasReason(bit)) / (double)busy.Count;
         double rel = Frac(Reliability), pcap = Frac(SwPowerCap), therm = Frac(SwThermal | HwThermal | HwSlowdown);
@@ -60,8 +60,8 @@ public static class ThrottleClassifier
             return new(Bottleneck.OemQuietMode, $"HP fan mode {fanMode} is a power-limited table (GPU P8, {mhz:0} MHz).", slope, rel);
         if (temp >= ThermalC || therm >= 0.3)
             return new(Bottleneck.Thermal, $"Thermal: SoC {temp:0} °C{(therm >= 0.3 ? ", NVML thermal slowdown" : "")}. Let the firmware cool it.", slope, rel);
-        if (capMhz is uint cap and > 0 && mhz >= cap - 60)
-            return new(Bottleneck.ConfiguredCap, $"Profile GPU cap {cap} MHz is holding clocks ({mhz:0} MHz).", slope, rel);
+        if (capMhz is uint cap and > 0 && mhz > 0 && Math.Abs(mhz - cap) <= 60)
+            return new(Bottleneck.ConfiguredCap, $"Busy GPU clocks average {mhz:0} MHz, near the profile cap of {cap} MHz.", slope, rel);
         // The last 30 s decide on their own too, so a return to the floor right after a recovery is not diluted by it.
         var last30 = busy.Where(x => busy[^1].Time - x.Time <= TimeSpan.FromSeconds(30)).ToList();
         bool floorNow = last30.Count >= 5 && Span(last30) >= TimeSpan.FromSeconds(20) &&

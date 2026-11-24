@@ -16,13 +16,13 @@ Tested on the HP OmniBook X 14-ks000 (128 GB). Available features depend on your
 
 If you already have a release ZIP, start with the checksum or extraction step. This README describes the current checkout. For an older download, use the docs at its matching Git tag. If Releases has no published archive, [build from source](#build-from-source).
 
-![SparkHelper with Performance selected, CPU cores drawing 15.8 W, GPU drawing 15.3 W, and 62.5 GB dedicated to the GPU](docs/images/screenshot.png)
+<a href="docs/images/screenshot.png"><img src="docs/images/screenshot.png" width="465" alt="SparkHelper dashboard showing the Always on top switch, three power profiles, live readings, and unified memory."></a>
 
-*Plugged in on the HP OmniBook X 14. The CPU and GPU tiles show component power. The Power tile shows battery charge and charging rate here. When the battery is discharging and reports system draw, the tile shows watts and estimated time remaining.*
+*The dashboard on an HP OmniBook X 14. Use **Always on top** to watch it alongside a workload. The battery tile shows charge when plugged in and switches to **System draw** when the discharging battery reports watts.*
 
 ## First launch
 
-1. The main window opens and SparkHelper saves your current Windows power settings for **Restore Windows defaults**. Efficient is the initial selection. Click a profile card to apply it, and check the status line for any settings that were skipped or failed.
+1. The main window opens and SparkHelper saves your current Windows power settings for **Restore Windows defaults**. Efficient is the initial selection. Click a profile card to apply it. The line below the cards shows the result. Open **Details** to see which settings applied, are queued, or need attention.
 2. **Auto-switch** starts enabled, with **Efficient** assigned to AC and **Battery Saver** assigned to battery. Selecting a profile remembers it for your current power source. Battery switching waits for the laptop to stay unplugged for about 45 seconds.
 3. For profile GPU caps and supported HP firmware fan modes, open **Tuning & settings… → GPU → Install helper**. This optional step asks for administrator approval and installs a scheduled task that can apply tuning on profile selection, logon, resume and power-source changes. [Tuning helper permissions](SECURITY.md)
 4. Close the window with **×** to leave SparkHelper running in the notification area. Enable **Tuning & settings… → System → Start with Windows** to start it in the tray at sign-in.
@@ -31,9 +31,9 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 
 | What you want to do | How |
 |---|---|
-| Show or hide the main window | Left-click the SparkHelper tray icon. The click toggles visibility, including when another window covers SparkHelper. For an explicit open action, right-click and choose **Open SparkHelper**. |
-| Monitor watts over another app | Turn on **Hover ball** in the main window. The ball stays above other windows without taking keyboard focus. The main dashboard has no always-on-top option in this preview. |
-| Use the hover ball | Drag to move it. **Single-click changes the power profile.** Double-click opens SparkHelper. Right-click **Show** to choose the readings, or **Hide ball** to dismiss it. |
+| Bring the dashboard forward | Left-click the SparkHelper tray icon to open or restore the dashboard where you left it. Close it with **×** to hide it in the tray. |
+| Keep the dashboard visible over another app | Turn on **Always on top** in the dashboard header. Turn it off to return to normal window stacking. SparkHelper remembers your choice. |
+| Monitor watts in a smaller window | Turn on **Hover ball**. Click the ball to open the dashboard, or drag it to move it. Right-click to choose a profile, change the readings under **Show**, or **Hide ball**. |
 | Quit SparkHelper | Right-click the tray icon and choose **Exit**. This restores captured Windows power settings and keeps your profile selection for the next launch. |
 
 ## Profiles
@@ -51,7 +51,7 @@ Lower numbers for CPU energy preference favor performance. GPU caps depend on dr
 - **Live sensors and logging.** The dashboard graphs GPU watts, SoC temperature, CPU utilization and system draw when available. CPU watts depend on a readable power source. Use **Tuning & settings… → System → Log sensors to CSV** to record the available measurements, including NPU watts, in `%APPDATA%\SparkHelper\logs`.
 - **Unified memory planner.** Open **Plan split…** to estimate the GPU allocation a workload needs, inspect the current split and check for a pending restart. Apply an allocation change in the NVIDIA app. [Unified memory FAQ](docs/FAQ.md#why-doesnt-it-change-the-ramvram-split-itself)
 - **Cooling and sustained performance.** Compatible HP firmware exposes preset fan tables. Open **Sustained performance…** from the tray menu to inspect power history and the likely bottleneck, export diagnostics, or compare saved benchmark runs. **Monitor only** is the default. The experimental controller requires validated firmware and explicit approval. [Fan modes](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)
-- **CPU and GPU tuning.** **Tuning & settings…** exposes Windows CPU controls and a GPU clock cap. A cap limits the maximum clock speed. **Sustained performance… → GPU undervolt…** opens a read-only report of the voltage controls the driver exposes. [GPU voltage capabilities](docs/UNDERVOLT.md)
+- **CPU and GPU tuning.** **Tuning & settings…** exposes Windows CPU controls and a GPU clock cap. A cap limits the maximum clock speed. **Sustained performance… → GPU voltage report…** shows the voltage and frequency data the driver exposes. [GPU voltage capabilities](docs/UNDERVOLT.md)
 - **Alerts and notices.** **On-screen notices** briefly displays the selected profile after a switch. **Driver stall alerts** reports display stalls recorded by Windows. Use `spark events` to inspect their history. [Display-stall FAQ](docs/FAQ.md#the-screen-freezes--goes-black-for-a-moment)
 - **Battery and display.** Check battery health and estimated runtime, use **Lid: keep on** for closed-lid workloads, and set the optional 60 Hz refresh rate in Battery Saver. Battery Boost uses the NVIDIA app integration. Press **Ctrl+Alt+Shift+P** to cycle power profiles.
 
