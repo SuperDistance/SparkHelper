@@ -11,7 +11,10 @@ namespace SparkHelper.Core.NvApp;
 /// </summary>
 public sealed class NvAppClient : IDisposable
 {
-    readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+    {
+        Timeout = TimeSpan.FromSeconds(10)
+    };
     string? _url, _session;
     string _protocol = "2025-11-25";
     int _id;
@@ -26,14 +29,18 @@ public sealed class NvAppClient : IDisposable
         {
             if (!File.Exists(ServerJsonPath)) return null;
             using var doc = JsonDocument.Parse(File.ReadAllText(ServerJsonPath));
-            return doc.RootElement.TryGetProperty("http", out var h) ? h.GetString() : null;
+            return doc.RootElement.TryGetProperty("http", out var h) ? LocalEndpoint(h.GetString()) : null;
         }
         catch { return null; }
     }
 
+    internal static string? LocalEndpoint(string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.IsLoopback
+            ? uri.AbsoluteUri : null;
+
     async Task<JsonElement?> PostAsync(object body)
     {
-        var req = new HttpRequestMessage(HttpMethod.Post, _url)
+        using var req = new HttpRequestMessage(HttpMethod.Post, _url)
         {
             Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
         };

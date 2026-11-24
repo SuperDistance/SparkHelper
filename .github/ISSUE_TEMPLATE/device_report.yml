@@ -1,38 +1,39 @@
 name: Device report
-description: Tell us what SparkHelper sees on your RTX Spark laptop (adds it to the compatibility table)
+description: Share the SparkHelper features available on your RTX Spark laptop
 labels: [device-report]
 body:
   - type: input
     id: device
     attributes:
       label: Laptop model and memory
-      placeholder: e.g. Surface Laptop Ultra, N1X, 128 GB
+      placeholder: Exact model, RTX Spark SoC and installed memory
     validations:
       required: true
   - type: input
-    id: driver
+    id: versions
     attributes:
-      label: NVIDIA driver and Windows build
-    validations:
-      required: true
+      label: SparkHelper version, NVIDIA driver, BIOS and Windows build
+      description: Include the versions you know. Run `.\spark.exe --version` from the extracted folder, or provide the archive name. Windows `winver` shows the build.
+      placeholder: 0.2.0 / 621.24 / F.06 / 28000
   - type: textarea
     id: probe
     attributes:
-      label: Output of `spark probe`
+      label: Capability probe
+      description: Run `.\spark.exe probe` in PowerShell from the extracted folder. Paste the output or the error you got when trying. Review what you share for personal details.
       render: text
     validations:
       required: true
   - type: textarea
     id: tune
     attributes:
-      label: Output of `spark tune`
+      label: Optional tuning capabilities
+      description: Run `.\spark.exe tune` in PowerShell from the extracted folder.
       render: text
-    validations:
-      required: true
   - type: textarea
     id: perf
     attributes:
-      label: Optional — `spark perftest --modes performance,efficient` output
+      label: Optional benchmark results
+      description: Include the exact command, power source and charger wattage. Use `--no-gpu` with `perftest` for CPU-only testing.
       render: text
   - type: checkboxes
     id: works
@@ -43,3 +44,4 @@ body:
         - label: GPU clock cap (with helper)
         - label: Auto-switch on AC/battery
         - label: Memory view shows the right split
+        - label: Firmware fan mode is available

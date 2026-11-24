@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using SparkHelper.Cli;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Diagnostics;
@@ -14,6 +15,19 @@ using SparkHelper.Core.Sensors;
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 var a = args.Select(x => x.Trim()).ToList();
 string cmd = a.Count > 0 ? a[0].ToLowerInvariant() : "status";
+if (a.Contains("-h", StringComparer.OrdinalIgnoreCase) || a.Contains("--help", StringComparer.OrdinalIgnoreCase))
+{
+    if (cmd == "settings") return await SettingsCommand.RunAsync(["schema"]);
+    if (cmd == "sustained") Console.WriteLine(SustainedCommand.Help);
+    else if (cmd == "undervolt") Console.WriteLine(UndervoltCommand.Help);
+    else Help();
+    return 0;
+}
+if (a.Contains("--version", StringComparer.OrdinalIgnoreCase))
+{
+    Console.WriteLine(typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion);
+    return 0;
+}
 if (cmd == "settings") return await SettingsCommand.RunAsync(args.Skip(1).ToArray());
 if (cmd == "sustained") return await SustainedCommand.RunAsync(args.Skip(1).ToArray());
 if (cmd == "undervolt") return UndervoltCommand.Run(args.Skip(1).ToArray());
@@ -45,7 +59,7 @@ try
         case "gpu-clock": GpuClock(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
         case "selftest": return SelfTest();
-        case "help": case "-h": case "--help": Help(); break;
+        case "help": Help(); break;
         default: Console.Error.WriteLine($"Unknown command '{cmd}'."); Help(); return 2;
     }
     return 0;
@@ -59,12 +73,14 @@ catch (Exception e)
 static void Help() => Console.WriteLine("""
 SparkHelper CLI (RTX Spark / Windows on ARM)
 
+  spark --version                      show the build version for a device or bug report
+  spark selftest                       run built-in checks without touching hardware
   spark status                         one-shot sensors, power settings and memory split
   spark settings schema|get            JSON settings contract or saved profiles and live Windows values
   spark settings set [--profile NAME]  save a JSON settings patch from stdin
   spark settings apply NAME            apply a saved profile and report outcomes as JSON
   spark monitor [--interval ms] [--csv file] [--duration s]
-  spark mode [silent|balanced|turbo|<custom>]   show or apply a mode
+  spark mode [performance|efficient|"battery saver"|<custom>]   list profiles or apply one
   spark cpu [--max N] [--dc N] [--boost <mode>] [--freq-max MHz] [--freq-max-dc MHz] [--epp 0-100] [--epp-dc 0-100]
             CPU max state %, boost, frequency cap (0 = none), energy/performance preference (0 = perf)
             boost modes: Disabled Enabled Aggressive EfficientEnabled EfficientAggressive
@@ -75,6 +91,8 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        recommend a GPU/RAM split for a workload
   spark probe                          which hardware interfaces this machine exposes
   spark fan [status]                   active Windows cooling policy and fan curve availability
+  spark fan mode performance|balanced|cool|quiet|adaptive
+                                       set the current profile's firmware fan mode on supported HP laptops
   spark fan policy ac|battery active|passive|default
                                        set cooling policy for the current SparkHelper profile
   spark fan trace [--seconds N | --etl file] [--csv file]
@@ -90,13 +108,14 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        profile switch without UAC (one-time UAC to install)
   spark gpu-clock --max MHz [--min MHz] | --reset
                                        lock GPU clock range (power/undervolt-like cap; UAC; until reboot)
-  spark perftest [--modes balanced,turbo] [--seconds N] [--no-gpu] [--csv file]
-                                       throughput per mode: CPU-only, GPU-only (WSL PyTorch), both
+  spark perftest [--modes performance,efficient] [--seconds N] [--no-gpu] [--csv file]
+                                       measure the current settings by default, or compare named profiles
+                                       CPU-only, GPU-only (WSL PyTorch), and combined throughput
   spark draintest [--seconds 60] [--profiles "battery saver,efficient,performance"]
                                        on battery: idle drain and estimated runtime per profile
   spark events [--hours 24]            display-driver stalls (live kernel dumps) and what preceded them
   spark restore                        restore the Windows settings captured on first run
-""" + SustainedCommand.Help + UndervoltCommand.Help);
+""" + Environment.NewLine + SustainedCommand.Help + Environment.NewLine + UndervoltCommand.Help);
 
 static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt) : "-";
 
@@ -213,6 +232,7 @@ async Task Mode()
 
 void Cpu()
 {
+    if (a.Count > 1) AppConfig.Load(); // Capture the original Windows settings before a CLI-first user changes them.
     if (Opt("--max") is string ac) Console.WriteLine($"CPU max AC -> {ac}%: {Code(PowerControl.SetCpuMax(true, uint.Parse(ac)))}");
     if (Opt("--dc") is string dc) Console.WriteLine($"CPU max battery -> {dc}%: {Code(PowerControl.SetCpuMax(false, uint.Parse(dc)))}");
     if (Opt("--boost") is string bs)
@@ -234,6 +254,7 @@ void Lid()
     if (a.Count >= 2 && !a[1].StartsWith("--"))
     {
         var act = a[1].ToLowerInvariant() switch { "nothing" or "donothing" => LidAction.DoNothing, "sleep" => LidAction.Sleep, "hibernate" => LidAction.Hibernate, "shutdown" => LidAction.ShutDown, _ => throw new ArgumentException("nothing|sleep|hibernate|shutdown") };
+        AppConfig.Load();
         Console.WriteLine($"Lid (AC) -> {act}: {Code(PowerControl.SetLid(true, act))}");
         if (!Flag("--ac-only")) Console.WriteLine($"Lid (battery) -> {act}: {Code(PowerControl.SetLid(false, act))}");
     }
@@ -242,9 +263,11 @@ void Lid()
 
 async Task BatteryBoost()
 {
+    string? state = a.ElementAtOrDefault(1)?.ToLowerInvariant();
+    if (a.Count > 2 || state is not (null or "on" or "off")) throw new ArgumentException("Usage: spark battery-boost [on|off]");
     using var nv = new NvAppClient();
     if (!await nv.ConnectAsync()) throw new InvalidOperationException("NVIDIA app MCP server not found. Is the NVIDIA app running?");
-    if (a.Count >= 2) Console.WriteLine(await nv.SetBatteryBoostAsync(a[1].Equals("on", StringComparison.OrdinalIgnoreCase)));
+    if (state is not null) Console.WriteLine(await nv.SetBatteryBoostAsync(state == "on"));
     var st = await nv.GetBatteryBoostAsync();
     Console.WriteLine(st is null ? "Battery Boost: unavailable" : $"Battery Boost: supported={st.Value.Supported} enabled={st.Value.Enabled}");
 }
@@ -513,7 +536,7 @@ void GpuClock()
 async Task RunPerfTest()
 {
     var cfg = AppConfig.Load();
-    var modes = (Opt("--modes") ?? "balanced,turbo").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var modes = (Opt("--modes") ?? "current").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 40;
     if (double.TryParse(Opt("--cool-to"), NumberStyles.Float, CultureInfo.InvariantCulture, out var cool)) PerfTest.CoolToC = cool;
     if (Opt("--phases") is string ph) PerfTest.PhaseFilter = ph.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet();

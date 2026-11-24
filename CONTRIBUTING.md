@@ -1,37 +1,42 @@
 # Contributing
 
-Thanks for helping! The most valuable contributions right now:
+Device reports help establish where SparkHelper works. Fixes and feature proposals are welcome, especially where a feature is unavailable or hard to diagnose. [Compatibility](docs/COMPATIBILITY.md) · [Research and roadmap](docs/RESEARCH.md#5-roadmap)
 
-1. **Device reports** — run `spark probe` and `spark tune` on your RTX Spark laptop and open a
-   [device report](../../issues/new?template=device_report.yml). This is how the compatibility table grows.
-2. **Measurements** — `spark perftest` / `spark powertest` results for other machines help tune the default profiles.
-3. **Bug fixes and features** — see the roadmap in [docs/RESEARCH.md](docs/RESEARCH.md#5-roadmap) and open issues.
+## Reporting problems
 
-## Ground rules
+On the project's GitHub page, choose **Issues → New issue → Bug report**. Describe the steps, what you expected and what happened. For hardware or startup issues, add the details you know about your laptop, installed versions, power source and tuning helper. If SparkHelper starts, include relevant output from the commands below. If it fails to start, include the exact error and which ZIP you extracted. [Bug report form](../../issues/new?template=bug_report.yml)
 
-- **Vendor-neutral only.** Use NVIDIA driver interfaces (NVML/NVAPI) and documented Windows APIs. No OEM-specific code,
-  no kernel drivers, no reverse-engineered firmware writes.
-- **Probe before use.** New hardware features must be detected at runtime and degrade gracefully.
-- **Reversible and least-privilege.** Anything that changes system state must be undoable via *Restore Windows defaults*;
-  anything needing admin goes through the tuning helper or an explicit UAC prompt.
-- **Measure.** Changes to profile defaults need `spark perftest` numbers in the PR.
+For tuning problems, `spark service status` prints the helper's latest results. Look for matching lines in `%APPDATA%\SparkHelper\logs\tuning-helper.log`. Review anything you post for usernames, personal paths or identifiers. Use the private reporting process for vulnerabilities. [Security policy](SECURITY.md)
+
+## Device reports
+
+From the extracted folder, run these commands in PowerShell. Paste the version and probe output or relevant error into **Issues → New issue → Device report** on GitHub. Add `tune` output if available and note which features you tried. [Device report form](../../issues/new?template=device_report.yml)
+
+```powershell
+.\spark.exe --version
+.\spark.exe probe
+.\spark.exe tune
+```
+
+If you are comparing profiles, include `spark perftest` results and record your power source, charger wattage and benchmark flags. `spark powertest` uses the battery gauge to measure system draw on battery. GPU benchmark phases use WSL Ubuntu with CUDA PyTorch at `/opt/bench/bin/python`. Pass `--no-gpu` to `perftest` for a CPU-only run. [CLI examples](docs/CLI.md)
 
 ## Development
 
-```
-dotnet build SparkHelper.slnx
-dotnet run --project src/SparkHelper.Cli -- selftest
-dotnet run --project src/SparkHelper.Cli -- status
+Use the .NET 10 SDK that matches your machine's Windows architecture (x64 or Arm64). From the repository root, run the same build, unit tests and CLI self-test used in CI. The self-test uses sample parsing and planning data and can run without an RTX Spark device. [Microsoft .NET downloads](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
+
+```powershell
+dotnet build SparkHelper.slnx -c Release
+dotnet test SparkHelper.slnx -c Release --no-build
+dotnet run --project src/SparkHelper.Cli -c Release --no-build -- selftest
 ```
 
-- Target: `net10.0-windows`, `win-arm64`. Native calls live in `src/SparkHelper.Core/Native`.
-- Keep ARM64 ABI in mind: e.g. `PowerSetActiveOverlayScheme` takes `ref Guid` (by-value works only on x64).
-- Add a `spark selftest` check for any parsing or planning logic.
-- Config shape changes need a `ConfigVersion` migration in `AppConfig.Load`.
+On a Windows Arm64 RTX Spark machine, use `dotnet run --project src/SparkHelper.App` for the tray app and `dotnet run --project src/SparkHelper.Cli -- status` for live diagnostics. Use `./build/release.ps1` on Arm64 to build the portable ZIPs. The tuning helper installs from the packaged single-file `spark.exe`.
+
+If long paths are disabled, set `$env:SPARKHELPER_ARTIFACTS = 'C:\shb'` to use a short build output directory. Native calls live in `src/SparkHelper.Core/Native`. Keep the Arm64 ABI in mind when editing interop, especially the `ref Guid` parameter to `PowerSetActiveOverlayScheme`. [Architecture](docs/ARCHITECTURE.md)
 
 ## Pull requests
 
-Small, focused PRs with a clear description and test notes (device, driver version, what you ran). By contributing you
-agree that your contribution is licensed under the project's license.
-
-Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Probe hardware capabilities before using them. Keep shared controls on NVIDIA and Windows interfaces, and isolate optional OEM features behind capability checks.
+- Use reversible settings changes and keep privileged actions behind the tuning helper or a specific UAC action. Add a config migration in `AppConfig.Load` when the saved shape or defaults require it.
+- Add coverage for new parsing or planning behavior. Include the device, driver version and what you ran. For changes to profile defaults, include comparable `spark perftest` measurements.
+- Keep pull requests focused. Contributions to MIT-licensed parts of SparkHelper are under the project's [MIT license](LICENSE). Follow the [Code of Conduct](CODE_OF_CONDUCT.md).

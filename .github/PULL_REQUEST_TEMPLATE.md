@@ -1,12 +1,10 @@
-## What and why
+## What changed and why?
 
-## How it was tested
-- Device / driver / Windows build:
-- Commands run (`spark selftest`, `spark probe`, `spark perftest`, …):
+<!-- Describe what users or contributors can do after this change. Link the issue if there is one. -->
 
-## Checklist
-- [ ] Vendor-neutral (NVIDIA driver / Windows interfaces only)
-- [ ] Capability is probed at runtime and degrades gracefully
-- [ ] Reversible via *Restore Windows defaults* (if it changes system state)
-- [ ] `spark selftest` passes; new parsing/planning logic has a selftest check
-- [ ] CHANGELOG.md updated
+## How did you check it?
+
+<!-- For code, include the commands and results. For docs, say which instructions or links you checked. -->
+
+<!-- For hardware changes, include the laptop, Windows build, driver, behavior when the feature is
+     unavailable, and how you verified that the setting can be restored. -->

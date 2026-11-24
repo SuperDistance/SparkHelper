@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What did you do, what did you expect, what happened instead?
+      description: Give the steps to reproduce, what you expected and what happened. If the app fails to open, include the archive name and exact error.
     validations:
       required: true
   - type: input
@@ -14,23 +14,26 @@ body:
     attributes:
       label: Laptop model
       placeholder: e.g. HP OmniBook X 14 (N1X, 128 GB)
-    validations:
-      required: true
   - type: input
     id: versions
     attributes:
-      label: SparkHelper version / NVIDIA driver / Windows build
-      placeholder: 0.2.0 / 621.24 / 28000
-    validations:
-      required: true
+      label: SparkHelper version, NVIDIA driver, BIOS and Windows build
+      description: Include the versions you know. Run `.\spark.exe --version` from the extracted folder, or provide the archive name. Windows `winver` shows the build.
+      placeholder: 0.2.0 / 621.24 / F.06 / 28000
+  - type: input
+    id: setup
+    attributes:
+      label: Profile, power source and tuning helper
+      placeholder: Efficient / plugged in / helper installed
   - type: textarea
     id: probe
     attributes:
-      label: Output of `spark probe` and `spark tune`
+      label: Hardware diagnostics
+      description: If the CLI starts, run `.\spark.exe probe` and `.\spark.exe tune` in PowerShell from the extracted folder. Review the output for usernames, local paths or other personal details before pasting.
       render: text
   - type: textarea
     id: logs
     attributes:
-      label: Relevant log lines
-      description: '%APPDATA%\SparkHelper\logs\tuning-helper.log, CLI output, screenshots'
+      label: Relevant helper results or logs
+      description: For tuning issues, include `.\spark.exe service status` or the relevant lines from `%APPDATA%\SparkHelper\logs\tuning-helper.log`. Review excerpts and screenshots for personal details.
       render: text

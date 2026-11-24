@@ -12,4 +12,4 @@ body:
     id: idea
     attributes:
       label: Proposed solution
-      description: Which NVIDIA / Windows interface could provide it, if you know? (SparkHelper stays vendor-neutral.)
+      description: If you know which Windows, NVIDIA or OEM interface could support it, include that information and your laptop model.

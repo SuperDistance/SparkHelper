@@ -15,10 +15,11 @@ SparkHelper runs as the normal user except for one optional component:
 | Task `\SparkHelper\ApplyTuning` | highest privileges, current user, S4U (runs whether or not you are signed in; no password stored; non-interactive, so no window) | Triggers: logon, resume, AC/battery change, on demand. Action is fixed (`spark.exe apply-tuning`); it reads the current profile from `%APPDATA%\SparkHelper\config.json` and only applies Windows power settings, a GPU clock range clamped to the driver's limits and, on HP laptops, the firmware fan mode. With the opt-in Experimental sustained-performance mode it may also re-send the active profile's HP fan-mode value when `%APPDATA%\SparkHelper\sustained-request.json` asks; it re-checks every guard itself (request ≤ 90 s old, mode, explicit approval, dry run off, exact hardware + DSDT hash, AC, its own rate limit) and the request cannot choose the value ([docs/SUSTAINED.md](docs/SUSTAINED.md)). |
 | UAC prompts | elevation on demand | Only for: installing/removing the helper, GPU clock cap without the helper. |
 
-Known trade-off (shared with similar tools): a process running as the same user can edit `config.json` and so choose
-which *valid* profile the helper applies. It cannot run arbitrary code elevated.
+A process running as the same user can edit `config.json` and choose which profile the helper applies. The scheduled
+task starts a fixed executable with a fixed command. Treat the config and sustained-performance request as untrusted
+inputs when adding helper features.
 
 ## Supply chain
 
-- Releases are built by GitHub Actions from tagged commits; `SHA256SUMS.txt` is attached to every release.
+- The release workflow builds a draft from a version tag and attaches the ZIPs and `SHA256SUMS.txt`.
 - No third-party runtime dependencies besides Microsoft's `System.Management`.

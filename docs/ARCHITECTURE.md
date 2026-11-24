@@ -23,22 +23,21 @@ SparkHelper.exe (tray, WinForms)      spark.exe (CLI)            Scheduled task 
 | `Native/` | P/Invoke declarations; DXGI via raw vtables; read-only NVAPI | `nvml.dll`, `nvapia64.dll`, `dxgi.dll`, `pdh.dll`, `powrprof.dll`, kernel32 |
 | `Sensors/` | `SensorHub` (one sample of everything), NVML wrapper, PDH wrapper, CPU topology | NVML, PDH, `GetSystemCpuSetInformation`, `CallNtPowerInformation` |
 | `Power/` | Windows power settings, profiles (`ModeManager`) | power overlays, `SYSCOOLPOL`, `PERFBOOSTMODE`, `PROCTHROTTLEMAX`, `PROCFREQMAX`, `PERFEPP`, lid action |
-| `Tuning/` | GPU capability report and clock cap | NVML `SetGpuLockedClocks`, NVAPI `GetPstates20` (read) |
+| `Tuning/` | GPU capability reports, voltage telemetry and clock cap | NVML `SetGpuLockedClocks`, read-only NVAPI queries |
 | `Memory/` | Unified-memory model, firmware allocation store, planner | DXGI `QueryVideoMemoryInfo`, NVML memory, NVIDIA's published split rule |
 | `NvApp/` | NVIDIA app integration (optional) | local MCP server (Battery Boost), NVIDIA app log (allocation info) |
+| `Platform/`, `Sustained/` | HP firmware fan mode and optional controller, battery temperature and sustained-load diagnostics | HP BIOS WMI on compatible hardware, Windows event data, NVIDIA and Windows sensors |
 | `Service/` | Elevated tuning helper install / apply | Task Scheduler (`schtasks /xml`) |
 | `Diagnostics/` | probe, CPU stress, power and performance tests | WSL + PyTorch for GPU load |
 | `Config/` | `config.json` model, versioned migrations, captured Windows defaults | `%APPDATA%\SparkHelper` |
 
 ## Design rules
 
-1. **Vendor-neutral.** Only NVIDIA driver and Windows interfaces; nothing OEM-specific, no kernel drivers.
-2. **Probe, don't assume.** Capabilities are detected at runtime (`spark probe`, `spark tune`); unsupported features say so.
-3. **Least privilege.** Everything runs as the user except the GPU clock cap. The elevated part is a copy of `spark.exe`
-   in Program Files (admin-write-only) started by a task that only reads numbers from the user's config and clamps them.
-4. **Reversible.** Windows values are captured on first run; `Restore Windows defaults` undoes every change; GPU clock
-   locks reset on reboot.
-5. **Cheap in the tray.** 3 s polling while hidden, no UI work, cached expensive reads (target < 1 % of one core).
+1. **Shared interfaces.** The tray app and CLI use NVIDIA driver and Windows APIs for their common features. The Windows release runs in user space. HP firmware controls are an optional platform extension.
+2. **Capability checks.** `spark probe` and `spark tune` report interfaces found at runtime. Experimental sustained-performance writes additionally require a validated model, board and firmware. [Compatibility](COMPATIBILITY.md)
+3. **Least privilege.** The tray app normally runs as the user. GPU clock locks and HP firmware commands require administrator access. The optional tuning helper is a protected copy of `spark.exe` in Program Files, launched by a scheduled task whose action is fixed. [Security policy](../SECURITY.md)
+4. **Reversible profiles.** The app captures Windows power settings on first run. Restore reapplies the captured settings and queues GPU and HP fan defaults when the helper is installed. GPU clock locks also reset on reboot. [Restore and removal](../README.md#restore-update-or-remove)
+5. **Tray polling.** The app slows sensor polling when hidden and releases the CPU power source when the window, hover ball and CSV logging are all inactive.
 
 ## Config migrations
 

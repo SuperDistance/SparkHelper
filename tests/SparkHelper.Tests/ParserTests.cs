@@ -9,6 +9,16 @@ namespace SparkHelper.Tests;
 
 public class ParserTests
 {
+    [Theory]
+    [InlineData("http://127.0.0.1:8000/mcp", true)]
+    [InlineData("http://[::1]:8000/mcp", true)]
+    [InlineData("https://localhost/mcp", true)]
+    [InlineData("https://example.org/mcp", false)]
+    [InlineData("file://localhost/share", false)]
+    [InlineData("bad address", false)]
+    public void NvidiaAppEndpointMustUseLoopbackHttp(string address, bool allowed) =>
+        Assert.Equal(allowed, NvAppClient.LocalEndpoint(address) is not null);
+
     // Captured from the NVIDIA app (11.0.9.588) console.log on an RTX Spark laptop.
     const string RealLog =
         "2026-11-21 18:51:19.405 INFO  nvapp/GpuMemoryAllocationService  GPU Memory Allocation info received {\n" +

@@ -3,57 +3,172 @@
   Builds a SparkHelper release: win-arm64 zip(s) + SHA256SUMS.txt in ./dist.
 
 .DESCRIPTION
-  Two flavours, like G-Helper offers:
+  Two flavours:
     SparkHelper-<ver>-win-arm64.zip       self-contained single-file exes (no .NET install needed)
     SparkHelper-<ver>-win-arm64-fx.zip    framework-dependent (small; needs the .NET 10 Desktop Runtime arm64)
-  Both contain SparkHelper.exe (tray app), spark.exe (CLI + elevated tuning helper), tools/, README, LICENSE.
+  Both contain SparkHelper.exe (tray app), spark.exe (CLI + elevated tuning helper), documentation, and GPU tools.
+  SHA256SUMS.txt covers the ZIPs from this invocation. Other files in the output directory are preserved.
 
 .EXAMPLE
   ./build/release.ps1                 # version from Directory.Build.props
   ./build/release.ps1 -Version 0.3.0  # override (CI passes the tag)
+  ./build/release.ps1 -OutputDirectory C:\temp\spark-release
 #>
 [CmdletBinding()]
 param(
     [string]$Version,
     [switch]$SkipFramework,
-    [string]$Dotnet = 'dotnet'
+    [string]$Dotnet = 'dotnet',
+    [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+if (-not $Version) {
+    $Version = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version |
+        Select-Object -First 1
+}
+
+# Accept a version or its v-prefixed tag. Restrict the filename and MSBuild version to the same syntax.
+$versionNumber = '(?:0|[1-9][0-9]*)'
+$prereleaseId = '(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+if ($Version -cnotmatch "\Av?($versionNumber\.$versionNumber\.$versionNumber(?:-$prereleaseId(?:\.$prereleaseId)*)?)\z") {
+    throw "Invalid release version '$Version'. Use 0.3.0 or v0.3.0, optionally with a suffix such as -rc.1."
+}
+$Version = $Matches[1]
+
+$outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$dist = [IO.Directory]::CreateDirectory($outputPath)
+$work = Join-Path $dist.FullName ('.release-' + [IO.Path]::GetRandomFileName())
+[IO.Directory]::CreateDirectory($work) | Out-Null
+$keepWork = $false
+
 Push-Location $root
 try {
-    if (-not $Version) { $Version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version | Select-Object -First 1 }
-    $Version = $Version.TrimStart('v')
-    $dist = Join-Path $root 'dist'
-    if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
-    New-Item -ItemType Directory $dist | Out-Null
-
     & $Dotnet test SparkHelper.slnx -c Release
-    if ($LASTEXITCODE -ne 0) { throw 'unit tests failed' }
+    if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
     & $Dotnet run --project src/SparkHelper.Cli -c Release -- selftest
-    if ($LASTEXITCODE -ne 0) { throw 'selftest failed' }
+    if ($LASTEXITCODE -ne 0) { throw 'CLI selftest failed.' }
 
-    $flavours = @(@{ Name = ''; Args = @('--self-contained', 'true') })
-    if (-not $SkipFramework) { $flavours += @{ Name = '-fx'; Args = @('--self-contained', 'false') } }
+    $flavours = @(@{ Suffix = ''; SelfContained = 'true' })
+    if (-not $SkipFramework) { $flavours += @{ Suffix = '-fx'; SelfContained = 'false' } }
+    $projects = @(
+        @{ Path = 'src/SparkHelper.App'; Exe = 'SparkHelper.exe' }
+        @{ Path = 'src/SparkHelper.Cli'; Exe = 'spark.exe' }
+    )
+    $packageFiles = @(
+        'README.md', 'CHANGELOG.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md'
+        'assets/brand/logo.svg'
+        'docs/ARCHITECTURE.md', 'docs/CLI.md', 'docs/COMPATIBILITY.md', 'docs/FAQ.md', 'docs/FAN.md'
+        'docs/RESEARCH.md', 'docs/SUSTAINED.md', 'docs/UNDERVOLT.md'
+        'docs/images/screenshot.png', 'docs/images/sustained.png'
+        'tools/gpu_load.py', 'tools/gpu_verify.py'
+    )
+    $publishProperties = @(
+        '-p:RuntimeIdentifier=win-arm64', '-p:PublishSingleFile=true', '-p:DebugType=none', "-p:Version=$Version"
+    )
 
-    foreach ($f in $flavours) {
-        $name = "SparkHelper-$Version-win-arm64$($f.Name)"
-        $stage = Join-Path $dist $name
-        foreach ($proj in 'SparkHelper.App', 'SparkHelper.Cli') {
-            & $Dotnet publish "src/$proj" -c Release -r win-arm64 @($f.Args) `
-                -p:PublishSingleFile=true -p:DebugType=none -p:Version=$Version -o $stage
-            if ($LASTEXITCODE -ne 0) { throw "publish $proj failed" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archives = foreach ($f in $flavours) {
+        $name = "SparkHelper-$Version-win-arm64$($f.Suffix)"
+        $package = Join-Path $work $name
+        [IO.Directory]::CreateDirectory($package) | Out-Null
+
+        foreach ($project in $projects) {
+            $publishDir = Join-Path $work "$([IO.Path]::GetFileNameWithoutExtension($project.Exe))$($f.Suffix)-publish"
+            & $Dotnet publish $project.Path -c Release --self-contained $f.SelfContained @publishProperties -o $publishDir |
+                Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Publish failed for $($project.Path)." }
+            Copy-Item -LiteralPath (Join-Path $publishDir $project.Exe) -Destination $package
         }
-        Copy-Item tools (Join-Path $stage 'tools') -Recurse
-        Copy-Item README.md, CHANGELOG.md $stage
-        if (Test-Path LICENSE) { Copy-Item LICENSE $stage }
-        Get-ChildItem $stage -Filter *.pdb -Recurse | Remove-Item -Force
-        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath "$stage.zip" -CompressionLevel Optimal
-        Remove-Item $stage -Recurse -Force
+
+        foreach ($file in $packageFiles) {
+            $destination = Join-Path $package $file
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+            Copy-Item -LiteralPath $file -Destination $destination
+        }
+
+        # Resolve the exact packs used by publish, including installations with a custom NuGet cache.
+        if ($f.SelfContained -eq 'true') {
+            $assetJson = & $Dotnet msbuild src/SparkHelper.App -nologo -v:q -clp:ErrorsOnly `
+                '-t:ResolveFrameworkReferences,ResolvePackageAssets' '-getItem:ResolvedRuntimePack,RuntimeCopyLocalItems' `
+                -p:Configuration=Release -p:SelfContained=true @publishProperties
+            if ($LASTEXITCODE -ne 0) {
+                $assetJson | Out-Host
+                throw 'Could not locate .NET redistribution notices.'
+            }
+            $assets = ($assetJson -join "`n" | ConvertFrom-Json).Items
+            $dotnetRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.NETCore.App').PackageDirectory
+            $desktopRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.WindowsDesktop.App').PackageDirectory
+            $management = $assets.RuntimeCopyLocalItems | Where-Object NuGetPackageId -EQ 'System.Management'
+            $managementPackage = $management.FullPath.Substring(0, $management.FullPath.Length - $management.PathInPackage.Length)
+            Copy-Item -LiteralPath (Join-Path $desktopRuntime 'LICENSE') -Destination (Join-Path $package 'LICENSE-WindowsDesktop.txt')
+            Copy-Item -LiteralPath (Join-Path $dotnetRuntime 'THIRD-PARTY-NOTICES.TXT') `
+                -Destination (Join-Path $package 'THIRD-PARTY-NOTICES-DotNet.txt')
+        }
+        Copy-Item -LiteralPath (Join-Path $dotnetRuntime 'LICENSE.TXT') -Destination (Join-Path $package 'LICENSE-DotNet.txt')
+        Copy-Item -LiteralPath (Join-Path $managementPackage 'THIRD-PARTY-NOTICES.TXT') `
+            -Destination (Join-Path $package 'THIRD-PARTY-NOTICES-System.Management.txt')
+
+        $archive = Join-Path $work "$name.zip"
+        [IO.Compression.ZipFile]::CreateFromDirectory($package, $archive, [IO.Compression.CompressionLevel]::Optimal, $false)
+        Get-Item -LiteralPath $archive
     }
 
-    $sums = Get-ChildItem $dist -Filter *.zip | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
-    $sums | Set-Content (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
-    Get-ChildItem $dist | Format-Table Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } -AutoSize
+    $sums = $archives | ForEach-Object {
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+    }
+    $manifest = Join-Path $work 'SHA256SUMS.txt'
+    [IO.File]::WriteAllText($manifest, (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
+
+    # Finish both builds and the manifest before replacing any existing outputs.
+    $releaseFiles = @($archives) + (Get-Item -LiteralPath $manifest)
+    $lockPath = Join-Path $dist.FullName '.sparkhelper-release.lock'
+    $outputLock = [IO.FileStream]::new(
+        $lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None,
+        4096, [IO.FileOptions]::DeleteOnClose
+    )
+    $published = @()
+    try {
+        foreach ($file in $releaseFiles) {
+            $destination = Join-Path $dist.FullName $file.Name
+            $backup = "$($file.FullName).previous"
+            if ([IO.File]::Exists($destination)) {
+                [IO.File]::Replace($file.FullName, $destination, $backup)
+            }
+            else {
+                [IO.File]::Move($file.FullName, $destination)
+            }
+            $published += @{ Destination = $destination; Backup = $backup }
+        }
+    }
+    catch {
+        $keepWork = $true
+        foreach ($file in $published) {
+            if ([IO.File]::Exists($file.Backup)) {
+                [IO.File]::Replace($file.Backup, $file.Destination, "$($file.Backup).rollback")
+            }
+            else {
+                [IO.File]::Delete($file.Destination)
+            }
+        }
+        $keepWork = $false
+        throw
+    }
+    finally { $outputLock.Dispose() }
+
+    $published | ForEach-Object { Get-Item -LiteralPath $_.Destination } |
+        Format-Table Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } -AutoSize
 }
-finally { Pop-Location }
+finally {
+    Pop-Location
+    if ($keepWork) {
+        Write-Warning "Release recovery files remain in $work."
+    }
+    else {
+        $resolvedWork = Get-Item -LiteralPath (Resolve-Path -LiteralPath $work).ProviderPath
+        if ($resolvedWork.Parent.FullName.TrimEnd('\') -ne $dist.FullName.TrimEnd('\')) {
+            throw "Release staging directory was outside $($dist.FullName)."
+        }
+        Remove-Item -LiteralPath $resolvedWork.FullName -Recurse -Force
+    }
+}

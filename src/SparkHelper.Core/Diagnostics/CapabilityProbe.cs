@@ -92,7 +92,7 @@ public static class CapabilityProbe
                 using var nv = new NvAppClient();
                 await nv.ConnectAsync();
                 var tools = await nv.ListToolsAsync();
-                r.Add(new("NVIDIA app", "MCP server", ProbeStatus.Ok, $"{url} - {tools.Count} tools"));
+                r.Add(new("NVIDIA app", "MCP server", ProbeStatus.Ok, $"connected, {tools.Count} tools"));
                 var bb = await nv.GetBatteryBoostAsync();
                 r.Add(new("NVIDIA app", "Battery Boost", bb is null ? ProbeStatus.Missing : ProbeStatus.Ok, bb is null ? "unavailable" : $"supported={bb.Value.Supported}, enabled={bb.Value.Enabled}"));
                 r.Add(new("NVIDIA app", "GPU memory allocation via MCP", ProbeStatus.Missing,

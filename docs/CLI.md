@@ -1,0 +1,88 @@
+# SparkHelper CLI
+
+Run `spark.exe` in PowerShell from the folder containing the two extracted executables. Use the full path when running it from another folder.
+
+```powershell
+.\spark.exe --version
+.\spark.exe --help
+.\spark.exe status
+```
+
+From the repository root, `dotnet run --project src/SparkHelper.Cli -- status` reads live sensors on a supported laptop. Use `dotnet run --project src/SparkHelper.Cli -- selftest` to check parsing and memory planning without an RTX Spark device. [Development setup](../CONTRIBUTING.md#development)
+
+## Sensors and diagnostics
+
+| PowerShell command | Result |
+|---|---|
+| `.\spark.exe status` | One-shot sensors, Windows power settings and unified memory. |
+| `.\spark.exe monitor --csv log.csv` | Live sensor readings at the default 1 Hz and a local CSV. Press Ctrl+C to stop or pass `--duration` in seconds. |
+| `.\spark.exe probe` | Interfaces that Windows, the driver and firmware expose. |
+| `.\spark.exe tune` | GPU clock, offset, power-limit and voltage capabilities, plus Windows CPU settings. |
+| `.\spark.exe fan status` | Windows and profile cooling policy and, on compatible HP firmware, fan mode. Live HP fan-mode readback requires elevation. |
+| `.\spark.exe fan trace --seconds 30 --csv fan-rpm.csv` | Trace Windows ACPI fan RPM events, where available. Live capture requires elevation. |
+| `.\spark.exe events --hours 24` | Recent display-driver stalls and preceding power or standby events. |
+| `.\spark.exe memory` | Current RAM/VRAM split, firmware allocation info and a what-if table. |
+| `.\spark.exe memory plan --llm 70 --bits 4 --ctx 32` | Estimate a split for a 70B model at 4 bits with a 32k context. Apply your chosen split in the NVIDIA app. |
+| `.\spark.exe sustained status` | HP N1X sustained-power telemetry, NVPCF health, bottleneck classification and controller status. |
+| `.\spark.exe undervolt probe` | Read-only GPU voltage, voltage-frequency curve and offset capability report. Add `--json` for JSON output. |
+
+[Device report instructions](../CONTRIBUTING.md#device-reports) · [Fan control](FAN.md) · [Sustained performance](SUSTAINED.md) · [GPU voltage capabilities](UNDERVOLT.md)
+
+## Profiles and tuning
+
+Run `.\spark.exe mode` to list saved profiles and `.\spark.exe service status` to check for the tuning helper and see recent task results. The commands below change settings.
+
+```powershell
+.\spark.exe mode efficient
+.\spark.exe auto on --ac efficient --battery "battery saver"
+.\spark.exe cpu --freq-max 2600 --epp 20
+.\spark.exe gpu-clock --max 1500
+.\spark.exe gpu-clock --reset
+.\spark.exe fan mode performance
+.\spark.exe fan policy battery passive
+.\spark.exe restore
+```
+
+- `mode NAME` applies a saved profile and remembers it for the current power source. Quote names with spaces. `auto` changes which profiles are selected when the power source changes.
+- `cpu` changes the selected Windows CPU settings directly. `gpu-clock` sets a temporary GPU clock range directly and requests UAC approval if needed. Use `settings set --profile NAME` to save a cap as part of a profile.
+- `fan mode` sets the current profile's compatible HP firmware fan table (`performance`, `balanced`, `cool`, `quiet` or `adaptive`). `fan policy` changes the current profile's Windows cooling policy for `ac` or `battery`.
+- `service install` and `service uninstall` install and remove the optional privileged scheduled task. `restore` attempts to restore the captured Windows power settings and, via the helper or elevation, the GPU cap and HP fan mode. Check the printed results and any queued helper work. [Restore and removal steps](../README.md#restore-update-or-remove)
+
+## Benchmarks
+
+```powershell
+.\spark.exe perftest --no-gpu
+.\spark.exe perftest --modes performance,efficient --csv profiles.csv
+.\spark.exe powertest
+.\spark.exe draintest
+.\spark.exe sustained bench --label baseline --minutes 30 --gemm
+```
+
+- `perftest` measures throughput with current settings by default. `--modes` applies and compares named profiles. The GPU phases require WSL Ubuntu with CUDA PyTorch available at `/opt/bench/bin/python`. `--no-gpu` measures CPU throughput alone.
+- `powertest` measures whole-system draw for idle, E-core, P-core and all-core load on battery. `draintest` compares idle battery drain and estimated runtime across profiles.
+- `sustained bench` records a long run with checkpoints at 2, 5, 10, 15 and 30 minutes. The `--gemm` workload uses the same WSL CUDA setup. [Sustained benchmark guide](SUSTAINED.md)
+
+## JSON settings for automation
+
+Use `settings schema` to discover writable keys and values. `settings get` reads saved profiles, the last config write, live Windows values and tuning helper status.
+
+```powershell
+.\spark.exe settings schema
+.\spark.exe settings get
+'{"stallAlerts":true}' | .\spark.exe settings set
+'{"eppDc":65,"coolingDc":"active"}' | .\spark.exe settings set --profile Efficient
+.\spark.exe settings apply Efficient
+```
+
+Pass a nonempty JSON object to `set` over standard input. Field names are case-sensitive and the patch updates the keys it contains. Saved profile edits take effect the next time the profile is applied. The tuning helper can also pick up a saved GPU cap or fan mode for the current profile on a scheduled run. `apply` applies the whole named profile, remembers it for the current power source and notifies the tray app in the same Windows session.
+
+Each `settings` command returns one JSON object containing `schemaVersion`, `command`, `status` and `data`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Command succeeded or Task Scheduler accepted queued work. |
+| 1 | Execution error. |
+| 2 | Invalid input. |
+| 3 | A profile apply skipped or failed one or more steps. |
+
+Inspect `data.steps` after applying a profile. For a `queued` step, check `service status` for the eventual GPU or fan result. `settings get` reports the last recorded GPU cap request with its timestamp. Live HP firmware fan-mode readback requires elevation.

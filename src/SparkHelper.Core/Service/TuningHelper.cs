@@ -92,9 +92,19 @@ public static class TuningHelper
         if (!Elevation.IsElevated) return "uninstall needs administrator rights";
         StopRunningHelper();
         if (Platform.HpThermalProfile.IsPresent) Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive);   // hand the fan back to the firmware default
-        var r = Schtasks("/delete", "/tn", FullTaskName, "/f");
-        try { if (Directory.Exists(InstallDir)) Directory.Delete(InstallDir, true); } catch (Exception e) { return $"task removed ({r.Code}); folder: {e.Message}"; }
+        var r = Schtasks("/delete", "/tn", FullTaskName, "/f", "/hresult");
+        const int taskNotFound = unchecked((int)0x80070002);
+        if (r.Code != 0 && r.Code != taskNotFound) return $"Could not remove scheduled task {FullTaskName}: {r.Output}";
+        try { RemoveHelperFiles(InstallDir); } catch (Exception e) { return $"Task removed. Could not remove helper files: {e.Message}"; }
         return "Uninstalled helper and task.";
+    }
+
+    internal static void RemoveHelperFiles(string directory)
+    {
+        // A portable installation can share this directory and uses spark.exe as its CLI.
+        if (!Directory.Exists(directory) || File.Exists(Path.Combine(directory, "SparkHelper.exe"))) return;
+        File.Delete(Path.Combine(directory, "spark.exe"));
+        if (!Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
     }
 
     /// <summary>Asks the installed task to apply the current profile now (no UAC). Returns false if not installed.</summary>
