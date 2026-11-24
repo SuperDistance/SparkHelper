@@ -362,7 +362,7 @@ internal sealed class SustainedForm : Form
             Status("Experimental mode starts in dry run. Approve to allow real writes.");
         var (cfg, msg) = SustainedManager.SetMode(m, _host.Compat);
         _host.InvalidateConfig(); _main.Cfg = cfg;
-        if (m != SustainedMode.MonitorOnly) _host.Controller.Start(DateTime.Now);
+        if (m != SustainedMode.MonitorOnly && cfg.Sustained.Mode == m && _host.Compat.ControlAllowed) _host.Controller.Start(DateTime.Now);
         Status(msg);
         Refresh2();
     }

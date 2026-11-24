@@ -1,5 +1,6 @@
 using SparkHelper.Core.Config;
 using SparkHelper.Core.NvApp;
+using SparkHelper.Core.Platform;
 
 namespace SparkHelper.Core.Power;
 
@@ -102,7 +103,7 @@ public static class ModeManager
         cfg.CurrentMode = mode.Name; cfg.AcProfile = saved.AcProfile; cfg.BatteryProfile = saved.BatteryProfile; cfg.Suspended = false;
 
         // GPU clock cap needs admin: apply directly when elevated, otherwise via the installed helper task (no UAC).
-        bool helperTriggered = false;
+        bool? helperQueued = null;
         if (mode.GpuMaxClockMHz is uint cap)
         {
             string what = cap == 0 ? "GPU clock -> uncapped" : $"GPU clock cap -> {cap} MHz";
@@ -115,50 +116,74 @@ public static class ModeManager
             }
             else
             {
-                helperTriggered = Service.TuningHelper.TriggerApply();
-                log.Add(helperTriggered
+                helperQueued = Service.TuningHelper.TriggerApply();
+                log.Add(helperQueued.Value
                     ? new("gpuMaxClockMHz", ProfileStepStatus.Queued, $"{what}: queued through the tuning helper")
                     : new("gpuMaxClockMHz", ProfileStepStatus.Skipped,
                         $"{what}: skipped - install the tuning helper or check its scheduled task"));
             }
         }
 
-        // Firmware fan mode (HP thermal profile) also needs admin; the helper run triggered above applies it too.
-        if (Platform.HpThermalProfile.IsPresent)
-            log.Add(ApplyFanMode(mode.FanMode ?? Platform.FirmwareThermal.Adaptive, helperTriggered));
-        else if (mode.FanMode is not null)
-            log.Add(new("fanMode", ProfileStepStatus.Skipped, "Compatible HP firmware interface unavailable."));
+        if (ApplyThermalPreset(mode.ThermalPreset, helperQueued) is { } thermal)
+            log.Add(thermal);
         return log;
     }
 
-    static ProfileApplyStep ApplyFanMode(Platform.FirmwareThermal fan, bool helperAlreadyTriggered)
+    internal static ProfileApplyStep? ApplyThermalPreset(ThermalPresetSelection? selection, bool? helperQueued = null) =>
+        ApplyThermalPreset(ThermalPresetRegistry.BuiltIn, selection, Elevation.IsElevated, helperQueued, Service.TuningHelper.TriggerApply);
+
+    internal static ProfileApplyStep? ApplyThermalPreset(ThermalPresetRegistry registry, ThermalPresetSelection? selection,
+        bool elevated, bool? helperQueued, Func<bool> triggerHelper)
     {
-        if (Elevation.IsElevated) return Platform.HpThermalProfile.ApplyWithResult(fan);
-        if (helperAlreadyTriggered || Service.TuningHelper.TriggerApply())
-            return new("fanMode", ProfileStepStatus.Queued, $"Fan mode -> {fan}: queued through the tuning helper");
+        var resolved = registry.Resolve(selection);
+        // A machine with no provider and no saved preset has no thermal setting to apply.
+        if (selection is null && resolved.Status == ThermalPresetResolutionStatus.Unavailable) return null;
+        if (resolved.Selection is not { } canonical) return UnresolvedThermalPreset(resolved);
+        if (elevated) return registry.Apply(canonical);
+        string action = HpThermalPresets.ToLegacy(canonical) is { } hpMode
+            ? $"Fan mode -> {hpMode}" : $"Firmware thermal preset -> {resolved.Preset!.Label}";
+        if (helperQueued ?? triggerHelper())
+            return new("fanMode", ProfileStepStatus.Queued, $"{action}: queued through the tuning helper");
         return new("fanMode", ProfileStepStatus.Skipped,
-            $"Fan mode -> {fan}: skipped - install the tuning helper or check its scheduled task");
+            $"{action}: skipped - install the tuning helper or check its scheduled task");
     }
 
-    /// <summary>Saves the current profile's firmware fan mode (null = firmware default) and applies it.</summary>
-    public static string SaveFanMode(AppConfig cfg, Platform.FirmwareThermal? fan) => SaveFanModeWithResult(cfg, fan).Message;
+    static ProfileApplyStep UnresolvedThermalPreset(ThermalPresetResolution resolution) =>
+        new("fanMode", resolution.Status == ThermalPresetResolutionStatus.DetectionFailed
+            ? ProfileStepStatus.Failed : ProfileStepStatus.Skipped, resolution.Message);
 
-    /// <summary>Saves the fan mode and reports whether it was applied, queued, skipped or failed.</summary>
-    public static ProfileApplyStep SaveFanModeWithResult(AppConfig cfg, Platform.FirmwareThermal? fan, string? expectedProfile = null)
+    /// <summary>Saves and applies the current profile's HP fan mode.</summary>
+    public static string SaveFanMode(AppConfig cfg, FirmwareThermal? fan) => SaveFanModeWithResult(cfg, fan).Message;
+
+    public static ProfileApplyStep SaveFanModeWithResult(AppConfig cfg, FirmwareThermal? fan, string? expectedProfile = null)
     {
-        if (!Platform.HpThermalProfile.IsPresent) throw new InvalidOperationException("This laptop exposes no firmware fan mode SparkHelper supports.");
-        var stored = fan == Platform.FirmwareThermal.Adaptive ? null : fan;
-        string? name = null;
-        AppConfig.Update(c =>
+        var resolved = ThermalPresetRegistry.BuiltIn.Resolve(HpThermalPresets.FromLegacy(fan ?? FirmwareThermal.Adaptive));
+        if (resolved.Selection is not { } selection)
+            throw new InvalidOperationException(resolved.Status == ThermalPresetResolutionStatus.Unavailable
+                ? "This laptop exposes no firmware fan mode SparkHelper supports." : resolved.Message);
+        return SaveThermalPreset(cfg, fan is null ? null : selection, selection, expectedProfile);
+    }
+
+    /// <summary>Saves a compatible firmware thermal preset and applies it to the active profile.</summary>
+    public static ProfileApplyStep SaveThermalPresetWithResult(AppConfig cfg, ThermalPresetSelection selection, string? expectedProfile = null)
+    {
+        var resolved = ThermalPresetRegistry.BuiltIn.Resolve(selection);
+        if (resolved.Selection is not { } canonical) return UnresolvedThermalPreset(resolved);
+        return SaveThermalPreset(cfg, canonical, canonical, expectedProfile);
+    }
+
+    static ProfileApplyStep SaveThermalPreset(AppConfig cfg, ThermalPresetSelection? stored, ThermalPresetSelection selection, string? expectedProfile)
+    {
+        var saved = AppConfig.Update(c =>
         {
             if (expectedProfile is not null && !string.Equals(expectedProfile, c.CurrentMode, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The active profile changed. Select the fan mode again.");
-            var mode = c.Find(c.CurrentMode) ?? throw new InvalidOperationException("Select a SparkHelper profile to edit its fan mode.");
-            mode.FanMode = stored;
-            name = mode.Name;
+                throw new InvalidOperationException("The active profile changed. Select the firmware thermal preset again.");
+            var mode = c.Find(c.CurrentMode) ?? throw new InvalidOperationException("Select a SparkHelper profile to edit its firmware thermal preset.");
+            mode.ThermalPreset = stored;
         });
-        if (cfg.Find(name!) is { } mine) mine.FanMode = stored;
-        var result = ApplyFanMode(fan ?? Platform.FirmwareThermal.Adaptive, helperAlreadyTriggered: false);
+        string name = saved.Find(saved.CurrentMode)!.Name;
+        if (cfg.Find(name) is { } mine) mine.ThermalPreset = stored;
+        var result = ApplyThermalPreset(selection)!;
         return result with { Message = $"Saved to {name}. {result.Message}" };
     }
 
@@ -218,7 +243,7 @@ public static class ModeManager
 
     /// <summary>
     /// Puts every Windows setting SparkHelper touches back to what it found on first run, and (through the tuning helper)
-    /// uncaps the GPU and returns the firmware fan mode to Adaptive. Both forms set <see cref="AppConfig.Suspended"/> so
+    /// uncaps the GPU and returns the firmware thermal preset to the local default. Both forms set <see cref="AppConfig.Suspended"/> so
     /// nothing auto-switches back. With <paramref name="forExit"/> the profile choice is kept and the app re-applies it on
     /// its next start; otherwise the current profile becomes "Windows" (stays until the user picks a profile) and the lid
     /// toggle is cleared.
@@ -235,14 +260,12 @@ public static class ModeManager
         });
         cfg.CurrentMode = saved.CurrentMode; cfg.Suspended = saved.Suspended; cfg.LidKeepOn = saved.LidKeepOn;
         bool elevated = Elevation.IsElevated;
-        bool queued = !elevated && Service.TuningHelper.TriggerApply();
+        bool? queued = elevated ? null : Service.TuningHelper.TriggerApply();
         string gpu = elevated ? $"GPU clocks reset: {Tuning.GpuTuning.Describe(Tuning.GpuTuning.ResetClocks())}"
-                   : queued ? "GPU clock reset queued through the tuning helper"
+                   : queued == true ? "GPU clock reset queued through the tuning helper"
                    : "GPU clock reset could not be queued through the tuning helper. Reboot to reset the clocks.";
-        // The helper run above also resets the firmware fan mode (no profile -> firmware default).
-        string? fan = !Platform.HpThermalProfile.IsPresent ? null
-                    : elevated ? Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive)
-                    : queued ? "Fan mode Adaptive queued through the tuning helper" : "Fan mode reset could not be queued through the tuning helper";
+        // The helper run above also resets the firmware thermal preset to the local default.
+        string? thermal = ApplyThermalPreset(selection: null, helperQueued: queued)?.Message;
         // Auto refresh rate may have left the panel at 60 Hz (Battery Saver); give it its full rate back. Only from the
         // user's session: the helper task runs in session 0, where display modes are not the user's.
         string? display = cfg.AutoRefreshRate && System.Diagnostics.Process.GetCurrentProcess().SessionId != 0
@@ -251,7 +274,7 @@ public static class ModeManager
         return new List<string?>
         {
             gpu,
-            fan,
+            thermal,
             display,
             Step($"Power mode -> {o.Overlay}", PowerControl.SetOverlay(PowerControl.ParseOverlay(o.Overlay))),
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),

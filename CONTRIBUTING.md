@@ -20,6 +20,10 @@ From the extracted folder, run these commands in PowerShell. Paste the version a
 
 If you are comparing profiles, include `spark perftest` results and record your power source, charger wattage and benchmark flags. `spark powertest` uses the battery gauge to measure system draw on battery. GPU benchmark phases use WSL Ubuntu with CUDA PyTorch at `/opt/bench/bin/python`. Pass `--no-gpu` to `perftest` for a CPU-only run. [CLI examples](docs/CLI.md)
 
+## Add thermal preset support for a laptop
+
+SparkHelper ships OEM thermal controls as built-in providers. Start with the HP adapter and the hardware-free test provider. The contributor guide walks through probing a machine, describing its presets, registering the adapter and testing its behavior. [Thermal preset providers](docs/THERMAL-PROVIDERS.md)
+
 ## Development
 
 Use the .NET 10 SDK that matches your machine's Windows architecture (x64 or Arm64). From the repository root, run the same build, unit tests and CLI self-test used in CI. The self-test uses sample parsing and planning data and can run without an RTX Spark device. [Microsoft .NET downloads](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)

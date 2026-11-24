@@ -15,13 +15,15 @@ public class GpuClampCheckTests
     [Fact]
     public void ReportsOnceAfterTenSecondsAndNamesThePowerLimitedFanMode()
     {
-        var check = new GpuClampCheck();
+        var hp = new HpThermalPresets(() => true, () => null, _ => throw new InvalidOperationException("Diagnostics must never write."));
+        var check = new GpuClampCheck(new ThermalPresetRegistry(hp));
         var t0 = new DateTime(2026, 11, 22, 15, 0, 0);
         Assert.Null(check.Observe(Gpu(96, 8, 790), Perf, t0));
         Assert.Null(check.Observe(Gpu(96, 8, 800), Perf, t0.AddSeconds(9)));
         var msg = check.Observe(Gpu(96, 8, 800), Perf, t0.AddSeconds(10));
         Assert.NotNull(msg);
-        Assert.Contains("fan mode Cool", msg);
+        Assert.Contains("Cool", msg);
+        Assert.Contains(HpThermalProfile.PowerLimitWarning, msg);
         Assert.Null(check.Observe(Gpu(96, 8, 800), Perf, t0.AddSeconds(20)));       // once per episode
         Assert.Null(check.Observe(Gpu(96, 0, 2200, 50, 0x4), Perf, t0.AddSeconds(22)));  // released
         Assert.Null(check.Observe(Gpu(96, 8, 800), Perf, t0.AddSeconds(23)));

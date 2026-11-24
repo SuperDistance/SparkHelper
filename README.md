@@ -80,6 +80,7 @@ Use `probe` and `tune` for a device report. The CLI also supports live monitorin
 - Read the [FAQ](docs/FAQ.md) or check [what has been tested on your hardware](docs/COMPATIBILITY.md).
 - Open [Issues](../../issues) on GitHub for bug reports and feature requests. [What to include in a report](CONTRIBUTING.md#reporting-problems)
 - Share diagnostics from another RTX Spark laptop. [How to submit a device report](CONTRIBUTING.md#device-reports)
+- Contribute a firmware thermal preset provider for your laptop. [Provider guide and test example](docs/THERMAL-PROVIDERS.md)
 - Report vulnerabilities privately. [Security policy](SECURITY.md)
 
 ## Build from source

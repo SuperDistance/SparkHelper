@@ -18,13 +18,20 @@ public static class SustainedManager
     {
         if (mode != SustainedMode.MonitorOnly && !compat.ControlAllowed)
             return (AppConfig.Load(), $"Not available: {compat.Reason}");
-        bool profileChanged = false;
+        bool profileChanged = false, incompatiblePreset = false;
         var cfg = AppConfig.Update(c =>
         {
+            var profile = c.Find(c.CurrentMode);
+            if (mode != SustainedMode.MonitorOnly && profile?.ThermalPreset is not null && profile.FanMode is null)
+            {
+                incompatiblePreset = true;
+                return;
+            }
             c.Sustained.Mode = mode;
-            if (mode != SustainedMode.MonitorOnly && !c.Suspended && c.Find(c.CurrentMode) is { } p && p.FanMode != FirmwareThermal.Performance)
-            { p.FanMode = FirmwareThermal.Performance; profileChanged = true; }
+            if (mode != SustainedMode.MonitorOnly && !c.Suspended && profile is not null && profile.FanMode != FirmwareThermal.Performance)
+            { profile.FanMode = FirmwareThermal.Performance; profileChanged = true; }
         });
+        if (incompatiblePreset) return (cfg, "Choose a compatible HP thermal preset for the current profile before enabling HP sustained performance.");
         string msg = mode switch
         {
             SustainedMode.MonitorOnly => "Monitor only: no firmware writes from this feature.",

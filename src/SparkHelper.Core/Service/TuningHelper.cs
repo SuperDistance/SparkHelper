@@ -1,16 +1,17 @@
 using System.Diagnostics;
 using System.Security.Principal;
 using SparkHelper.Core.Config;
+using SparkHelper.Core.Power;
 using SparkHelper.Core.Tuning;
 
 namespace SparkHelper.Core.Service;
 
 /// <summary>
-/// Applies admin-only tuning (the GPU clock cap) without a UAC prompt each time, G-Helper style:
+/// Applies admin-only tuning (the GPU clock cap and firmware thermal preset) without a UAC prompt each time:
 /// a one-time elevated install copies the self-contained CLI to Program Files (admin-only, so the elevated
 /// binary cannot be swapped by a normal process) and registers a scheduled task that runs it with highest
-/// privileges at logon and on resume. Profile switches trigger the same task on demand. The task only reads
-/// the current profile's GPU cap from the user's config and clamps it to the driver's range.
+/// privileges at logon and on resume. Profile switches trigger the same task on demand. The task validates
+/// the GPU cap against the driver and the firmware thermal preset against the local provider.
 /// </summary>
 public static class TuningHelper
 {
@@ -91,12 +92,12 @@ public static class TuningHelper
     {
         if (!Elevation.IsElevated) return "uninstall needs administrator rights";
         StopRunningHelper();
-        if (Platform.HpThermalProfile.IsPresent) Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive);   // hand the fan back to the firmware default
         var r = Schtasks("/delete", "/tn", FullTaskName, "/f", "/hresult");
         const int taskNotFound = unchecked((int)0x80070002);
         if (r.Code != 0 && r.Code != taskNotFound) return $"Could not remove scheduled task {FullTaskName}: {r.Output}";
-        try { RemoveHelperFiles(InstallDir); } catch (Exception e) { return $"Task removed. Could not remove helper files: {e.Message}"; }
-        return "Uninstalled helper and task.";
+        string thermal = ModeManager.ApplyThermalPreset(selection: null) is { } step ? " " + step.Message : "";
+        try { RemoveHelperFiles(InstallDir); } catch (Exception e) { return $"Task removed. Could not remove helper files: {e.Message}.{thermal}"; }
+        return "Uninstalled helper and task." + thermal;
     }
 
     internal static void RemoveHelperFiles(string directory)
@@ -113,10 +114,11 @@ public static class TuningHelper
     /// <summary>
     /// Executed by the task (elevated) at logon, resume, power-source change and on demand.
     /// With auto-switch on and the current profile not matching the power source, the whole profile for that source
-    /// is applied (including the GPU cap); otherwise only the current profile's GPU cap is re-applied.
+    /// is applied. Otherwise, the current profile's GPU cap and firmware thermal preset are re-applied.
     /// </summary>
     public static string ApplyFromConfig()
     {
+        if (!Elevation.IsElevated) return Log("Applying tuning from the helper needs administrator rights.");
         var sw = Stopwatch.StartNew();
         try
         {
@@ -135,8 +137,10 @@ public static class TuningHelper
             if (cfg.Suspended)
             {
                 // Exit from the tray or "Restore Windows defaults": driver defaults too, and no auto-switch.
-                string d = Log($"Windows defaults (exit/restore): {ApplyGpuCap(cfg)}" +
-                               (Platform.HpThermalProfile.IsPresent ? "; " + Platform.HpThermalProfile.Apply(Platform.FirmwareThermal.Adaptive) : "") +
+                string gpu = ApplyGpuCap(cfg);
+                var thermal = ModeManager.ApplyThermalPreset(selection: null);
+                string d = Log($"Windows defaults (exit/restore): {gpu}" +
+                               (thermal is not null ? "; " + thermal.Message : "") +
                                $" [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
                 return WaitForPendingGpu(sw) ?? d;
             }
@@ -153,9 +157,9 @@ public static class TuningHelper
                 }
             }
             string r = Log($"{ApplyGpuCap(cfg)} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
-            // Firmware fan mode: re-applied at logon and resume too (HP firmware returns to Adaptive after hibernate).
-            if (Platform.HpThermalProfile.IsPresent)
-                r = Log($"profile '{cfg.CurrentMode}': " + Platform.HpThermalProfile.Apply(cfg.Find(cfg.CurrentMode)?.FanMode ?? Platform.FirmwareThermal.Adaptive));
+            // Firmware may reset its active thermal preset across hibernate.
+            if (ModeManager.ApplyThermalPreset(cfg.Find(cfg.CurrentMode)?.ThermalPreset) is { } applied)
+                r = Log($"profile '{cfg.CurrentMode}': {applied.Message}");
             return WaitForPendingGpu(sw) ?? r;
         }
         catch (Exception e)

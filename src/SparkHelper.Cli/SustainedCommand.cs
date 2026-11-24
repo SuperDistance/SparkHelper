@@ -81,7 +81,7 @@ internal static class SustainedCommand
         Console.WriteLine($"Platform    {id.Manufacturer} {id.Model} | board {id.Board} | BIOS {id.BiosVersion} | {id.OsVersion} | {id.Architecture} | NVIDIA {id.NvidiaDriver ?? "–"}");
         Console.WriteLine($"Support     {compat.Level}: {compat.Reason}");
         Console.WriteLine($"NVPCF       {nv.State}: {nv.Summary}");
-        Console.WriteLine($"Power       {(last.OnAc is bool ac ? ac ? "AC" : "battery" : "unknown")} | profile {(cfg.Suspended ? "Windows defaults" : cfg.CurrentMode)} | HP thermal profile {mode?.FanMode?.ToString() ?? "Adaptive"} (configured; live read needs admin)");
+        Console.WriteLine($"Power       {(last.OnAc is bool ac ? ac ? "AC" : "battery" : "unknown")} | profile {(cfg.Suspended ? "Windows defaults" : cfg.CurrentMode)} | thermal preset {SustainedDiagnostics.ConfiguredThermalPreset(mode)} (configured; live read needs admin)");
         Console.WriteLine($"PL1 / PL2   unavailable: {SustainedSample.Pl1Unavailable}");
         Console.WriteLine($"SoC         measured CPU+GPU+NPU {F(last.MeasuredSocW)} W (not PL1) | CPU {F(last.CpuW)} W | temp {F(last.SocTempC)} °C ({last.SocTempSource ?? "–"})");
         Console.WriteLine($"GPU         {F(last.GpuW)} W | {last.GpuMhz?.ToString() ?? "–"} MHz | util {last.GpuUtil?.ToString() ?? "–"} % | {last.GpuTempC?.ToString() ?? "–"} °C | P{last.PState?.ToString() ?? "–"} | {ClockEvents.Describe(last.Reasons)}");

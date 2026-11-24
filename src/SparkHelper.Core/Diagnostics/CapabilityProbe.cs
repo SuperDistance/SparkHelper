@@ -2,6 +2,7 @@ using System.Management;
 using SparkHelper.Core.Memory;
 using SparkHelper.Core.Native;
 using SparkHelper.Core.NvApp;
+using SparkHelper.Core.Platform;
 using SparkHelper.Core.Power;
 using SparkHelper.Core.Sensors;
 
@@ -77,7 +78,13 @@ public static class CapabilityProbe
         r.Add(new("Memory", "Unified memory split", m.CarveoutGB is null ? ProbeStatus.Missing : ProbeStatus.Ok,
             $"installed {m.InstalledGB:0} GB, GPU carve-out {m.CarveoutGB:0.0} GB, OS RAM {m.OsVisibleGB:0.0} GB, shared-to-GPU {m.SharedGpuGB:0.0} GB"));
 
-        // --- Firmware (HP)
+        var thermal = ThermalPresetRegistry.BuiltIn.Resolve(null);
+        r.Add(thermal.Selection is not null && thermal.Provider is { } provider
+            ? new("Firmware", "Thermal presets", ProbeStatus.Ok,
+                $"{provider.Label} [{provider.Id}] · {string.Join(", ", provider.Presets.Select(p => p.Id))} · default {provider.DefaultPresetId}. Changes require the tuning helper or elevation.")
+            : new("Firmware", "Thermal presets", thermal.Status == ThermalPresetResolutionStatus.Unavailable ? ProbeStatus.Missing : ProbeStatus.Limited, thermal.Message));
+
+        // --- Additional firmware diagnostics
         r.Add(ProbeWmi("Firmware", "HP BIOS settings (root\\HP\\InstrumentedBIOS)", @"root\HP\InstrumentedBIOS", "SELECT Name FROM HPBIOS_BIOSEnumeration"));
         r.Add(ProbeWmi("Firmware", "HP CPS command interface (root\\wmi)", @"root\wmi", "SELECT InstanceName FROM hpCpsPubGetSetCommand"));
         r.Add(ProbeWmi("Fan", "ACPI fan (Win32_Fan)", @"root\cimv2", "SELECT Name, DesiredSpeed FROM Win32_Fan", limitedNote: "present, no speed or curve control"));

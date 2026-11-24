@@ -2,6 +2,8 @@
 
 ## Firmware fan mode (HP)
 
+Run `spark fan preset` to see which built-in provider matches your laptop, its available presets, and their IDs. This section documents the HP provider. [Contribute support for another laptop](THERMAL-PROVIDERS.md)
+
 Windows on Arm has no generic way to set a fan curve. Laptops run their own fan tables in the embedded controller (EC). On HP laptops, the OEM's software chooses one of those tables through the HP BIOS WMI **thermal profile** (command `0x4C`). SparkHelper uses the same call when the HP interface is present. It is an optional platform extension; on other laptops the setting is hidden and nothing is called.
 
 | Fan mode | HP code | EC register 0x95 | Used by |
