@@ -507,6 +507,17 @@ public class ReassertGateTests
         Assert.Equal(FirmwareThermal.Performance, ReassertGate.TargetMode(Cfg()));
         Assert.Equal(FirmwareThermal.Adaptive, ReassertGate.TargetMode(Cfg(fan: null)));
     }
+
+    [Theory]
+    [InlineData("other-oem", "quiet")]
+    [InlineData("hp", "unrecognized")]
+    public void IncompatiblePresetCannotTriggerAnHpRecovery(string provider, string preset)
+    {
+        var cfg = Cfg();
+        cfg.Find(cfg.CurrentMode)!.ThermalPreset = new(provider, preset);
+        Assert.Null(ReassertGate.TargetMode(cfg));
+        Assert.Contains("no compatible HP thermal preset", ReassertGate.Check(cfg, true, Ok, null, Now, Req(), 35));
+    }
 }
 
 public class BatteryTests

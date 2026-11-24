@@ -8,7 +8,7 @@ namespace SparkHelper.Core.Sensors;
 /// so the cause is reported instead of silently costing 3-5x throughput. On the HP OmniBook X N1X the firmware fan modes
 /// Cool and Quiet do exactly this; clock-event reason 0x400 is the firmware/platform limit.
 /// </summary>
-public sealed class GpuClampCheck
+public sealed class GpuClampCheck(ThermalPresetRegistry? registry = null)
 {
     public static readonly TimeSpan Hold = TimeSpan.FromSeconds(10);
     DateTime? _since;
@@ -26,16 +26,17 @@ public sealed class GpuClampCheck
         _since ??= now;
         if (_reported || now - _since < Hold) return null;
         _reported = true;
-        return Explain(g, mode);
+        return Explain(g, mode, registry);
     }
 
-    public static string Explain(GpuReading g, ModeProfile? mode)
+    public static string Explain(GpuReading g, ModeProfile? mode, ThermalPresetRegistry? registry = null)
     {
         string what = $"GPU held at {g.ClockMHz} MHz / {g.PowerW:0} W while {g.UtilPct}% busy";
-        if (HpThermalProfile.LimitsPower(mode?.FanMode))
-            return $"{what}: the {mode!.Name} profile uses fan mode {mode.FanMode}, which limits power. Use Performance or Adaptive (Tuning & settings → Fan mode).";
+        if (mode?.ThermalPreset is { } selection &&
+            (registry ?? ThermalPresetRegistry.BuiltIn).Resolve(selection).Preset is { Warning: { Length: > 0 } warning } preset)
+            return $"{what}. The {mode.Name} profile requests {preset.Label}. {warning}";
         if ((g.ClockEventReasons & 0x400) != 0)
-            return $"{what}: held by the firmware power limit (reason 0x400). Check the firmware fan mode (Cool/Quiet limit power).";
+            return $"{what}: held by the firmware power limit (reason 0x400). Check the active firmware thermal preset.";
         return $"{what}: no clock cap is set; reasons {g.ReasonsText}.";
     }
 }

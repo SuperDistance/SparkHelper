@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SparkHelper.Core.Platform;
 using SparkHelper.Core.Power;
 
 namespace SparkHelper.Core.Config;
@@ -15,6 +16,9 @@ public sealed record DashboardPosition(int X, int Y);
 
 public sealed class ModeProfile
 {
+    ThermalPresetSelection? _thermalPreset;
+    bool _thermalPresetSpecified;
+
     public string Name { get; set; } = "";
     /// <summary>efficiency | balanced | performance (the Windows power-mode slider).</summary>
     public string Overlay { get; set; } = "balanced";
@@ -36,11 +40,31 @@ public sealed class ModeProfile
     public uint? CpuFreqMaxDc { get; set; }
     /// <summary>GPU clock cap in MHz (admin, applied by the tuning helper); 0 = uncapped; null = leave alone.</summary>
     public uint? GpuMaxClockMHz { get; set; }
-    /// <summary>
-    /// Firmware fan/thermal mode where the laptop exposes one (HP thermal profile; admin, applied by the tuning helper).
-    /// null = firmware default (Adaptive).
-    /// </summary>
-    public Platform.FirmwareThermal? FanMode { get; set; }
+    /// <summary>Saved firmware preset scoped to its provider. Null selects the local firmware default.</summary>
+    public ThermalPresetSelection? ThermalPreset
+    {
+        get => _thermalPreset;
+        set { _thermalPreset = value; _thermalPresetSpecified = true; }
+    }
+
+    /// <summary>Compatibility view for callers using the HP fan mode enum.</summary>
+    [JsonIgnore]
+    public FirmwareThermal? FanMode
+    {
+        get => HpThermalPresets.ToLegacy(ThermalPreset);
+        set => ThermalPreset = HpThermalPresets.FromLegacy(value);
+    }
+
+    // Keep the old field writable by the JSON reader. The new field wins regardless of property order.
+    [JsonInclude, JsonPropertyName("FanMode")]
+    internal FirmwareThermal? LegacyFanMode
+    {
+        get => FanMode;
+        set
+        {
+            if (!_thermalPresetSpecified) _thermalPreset = HpThermalPresets.FromLegacy(value);
+        }
+    }
     /// <summary>One-line description shown in the UI.</summary>
     public string? Description { get; set; }
 
@@ -177,7 +201,7 @@ public sealed class AppConfig
 
     /// <summary>
     /// Windows defaults are in effect: SparkHelper was exited from the tray, or "Restore Windows defaults" was used. The
-    /// tuning helper then applies driver defaults (GPU uncapped, firmware fan Adaptive) and skips auto-switch. Picking a
+    /// tuning helper then applies device defaults (GPU uncapped, firmware thermal default) and skips auto-switch. Picking a
     /// profile clears it; after an exit (profile still set) the app re-applies the profile on its next start.
     /// </summary>
     public bool Suspended { get; set; }
@@ -331,7 +355,7 @@ public sealed class AppConfig
         if (cfg.ConfigVersion < 7)
         {
             // v7: firmware fan mode. The built-in Performance profile uses the firmware's Performance fan table.
-            if (cfg.Find("Performance") is { FanMode: null } perf) perf.FanMode = Platform.FirmwareThermal.Performance;
+            if (cfg.Find("Performance") is { ThermalPreset: null } perf) perf.FanMode = FirmwareThermal.Performance;
             cfg.ConfigVersion = 7;
             dirty = true;
         }

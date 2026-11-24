@@ -1,4 +1,5 @@
 using SparkHelper.Core.Config;
+using SparkHelper.Core.Platform;
 using SparkHelper.Core.Power;
 using Xunit;
 
@@ -88,6 +89,64 @@ public class ConfigTests
         var json = cfg.ToJson();
         Assert.Contains("\"FanMode\": \"Performance\"", json);
         Assert.Equal(SparkHelper.Core.Platform.FirmwareThermal.Performance, AppConfig.FromJson(json).Find("Performance")!.FanMode);
+    }
+
+    [Theory]
+    [InlineData("Quiet", "quiet", FirmwareThermal.Quiet)]
+    [InlineData("Adaptive", "adaptive", FirmwareThermal.Adaptive)]
+    public void LegacyFanModeNormalizesToAnHpSelection(string legacy, string id, FirmwareThermal expected)
+    {
+        var cfg = AppConfig.FromJson($$"""
+            { "ConfigVersion": 9, "Modes": [{ "Name": "Efficient", "FanMode": "{{legacy}}" }] }
+            """);
+        var profile = cfg.Find("Efficient")!;
+        var selection = new ThermalPresetSelection("hp", id);
+        Assert.Equal(selection, profile.ThermalPreset);
+        Assert.Equal(expected, profile.FanMode);
+
+        string json = cfg.ToJson();
+        Assert.Contains($"\"FanMode\": \"{legacy}\"", json);
+        Assert.Equal(selection, AppConfig.FromJson(json).Find("Efficient")!.ThermalPreset);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void ExplicitThermalSelectionWinsAndRoundTrips(bool legacyFirst, bool useLocalDefault)
+    {
+        const string legacy = "\"FanMode\": \"Performance\"";
+        string scoped = useLocalDefault
+            ? "\"ThermalPreset\": null"
+            : "\"ThermalPreset\": { \"ProviderId\": \"FutureOEM\", \"PresetId\": \"boost-2027\" }";
+        string fields = legacyFirst ? $"{legacy}, {scoped}" : $"{scoped}, {legacy}";
+        var cfg = AppConfig.FromJson($$"""{ "Modes": [{ "Name": "Efficient", {{fields}} }] }""");
+        var expected = useLocalDefault ? null : new ThermalPresetSelection("FutureOEM", "boost-2027");
+        Assert.Equal(expected, cfg.Find("Efficient")!.ThermalPreset);
+        Assert.Null(cfg.Find("Efficient")!.FanMode);
+
+        string json = cfg.ToJson();
+        Assert.DoesNotContain("\"FanMode\"", json);
+        Assert.Equal(expected, AppConfig.FromJson(json).Find("Efficient")!.ThermalPreset);
+    }
+
+    [Fact]
+    public void MigrationPreservesForeignThermalSelectionInTheBuiltInPerformanceProfile()
+    {
+        var selection = new ThermalPresetSelection("fixture", "performance");
+        var cfg = new AppConfig { ConfigVersion = 6, Originals = FakeOriginals() };
+        var profile = cfg.Find("Performance")!;
+        profile.ThermalPreset = selection;
+
+        Assert.True(AppConfig.Migrate(cfg, FakeOriginals));
+        Assert.Equal(selection, profile.ThermalPreset);
+        Assert.Null(profile.FanMode);
+
+        profile.FanMode = FirmwareThermal.Balanced;
+        Assert.Equal(new ThermalPresetSelection("hp", "balanced"), profile.ThermalPreset);
+        profile.FanMode = null;
+        Assert.Null(profile.ThermalPreset);
     }
 
     [Theory]

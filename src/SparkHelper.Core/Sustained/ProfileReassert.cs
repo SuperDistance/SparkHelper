@@ -32,7 +32,9 @@ public static class ReassertGate
         if (!compat.ControlAllowed) return compat.Reason;
         if (!onAc) return "not on AC";
         if (cfg.Suspended) return "Windows defaults are active (Restore/exit)";
-        if (HpThermalProfile.LimitsPower(TargetMode(cfg))) return "profile uses a power-limited fan mode (Cool/Quiet)";
+        var target = TargetMode(cfg);
+        if (target is null) return "the active profile has no compatible HP thermal preset";
+        if (HpThermalProfile.LimitsPower(target)) return "profile uses a power-limited fan mode (Cool/Quiet)";
         if (batteryC is null && batteryRequired) return "battery temperature unavailable";
         if (batteryC >= s.BatteryMaxC) return $"battery {batteryC:0} °C ≥ {s.BatteryMaxC:0} °C";
         if (lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(s.MinIntervalSec - 5)) return $"rate limit: last write {(now - lw).TotalSeconds:0} s ago";
@@ -49,7 +51,11 @@ public static class ReassertGate
     }
 
     /// <summary>The value that is re-sent: the active profile's fan mode (firmware default Adaptive when unset).</summary>
-    public static FirmwareThermal TargetMode(AppConfig cfg) => cfg.Find(cfg.CurrentMode)?.FanMode ?? FirmwareThermal.Adaptive;
+    public static FirmwareThermal? TargetMode(AppConfig cfg)
+    {
+        if (cfg.Find(cfg.CurrentMode) is not { } profile) return null;
+        return profile.ThermalPreset is null ? FirmwareThermal.Adaptive : profile.FanMode;
+    }
 
     public static void WriteRequest(ReassertRequest r)
     {
@@ -90,8 +96,7 @@ public static class ReassertGate
         if (why is not null) result = new(req.Id, now, false, $"refused: {why}");
         else
         {
-            var mode = TargetMode(cfg);
-            var step = HpThermalProfile.Reassert(mode);
+            var step = HpThermalProfile.Reassert(TargetMode(cfg)!.Value);
             result = new(req.Id, DateTime.Now, step.Status == Power.ProfileStepStatus.Applied, step.Message);
         }
         // LastReassert = last attempted write (rate limit counts failed writes too); LastReassertResult = last answer.

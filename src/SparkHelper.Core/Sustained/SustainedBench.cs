@@ -114,7 +114,7 @@ public static class SustainedBenchRunner
                 if (command is not null && work!.HasExited && !gemm) { progress("workload exited"); break; }
             }
             var summary = new BenchSummary(label, start, Math.Round((DateTime.Now - start).TotalMinutes, 2), command, gemm ? "fp16 GEMM 8192³ (WSL)" : null, epp,
-                cfg.Suspended ? "Windows defaults" : cfg.CurrentMode, mode?.FanMode?.ToString() ?? "Adaptive",
+                cfg.Suspended ? "Windows defaults" : cfg.CurrentMode, SustainedDiagnostics.ConfiguredThermalPreset(mode),
                 BenchSummary.ComputeCheckpoints(samples, start, tflops), BenchSummary.ClassShares(samples), rec.CsvPath);
             File.WriteAllText(Path.Combine(outDir, $"summary-{stem}.json"), summary.ToJson());
             return summary;

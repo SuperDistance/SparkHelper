@@ -55,10 +55,20 @@ internal static class SettingsCommand
         Number("cpuFreqMaxDc", p => p.CpuFreqMaxDc, (p, v) => p.CpuFreqMaxDc = v, "CPU cap in MHz on battery. 0 uncaps and null restores the captured value."),
         Number("gpuMaxClockMHz", p => p.GpuMaxClockMHz, (p, v) => p.GpuMaxClockMHz = v,
             "GPU cap in MHz. The driver range limits nonzero values. 0 uncaps and null leaves clocks alone. Applying requires elevation or the tuning helper."),
-        Choice<ModeProfile, FirmwareThermal>("fanMode", p => p.FanMode, (p, v) => p.FanMode = v == FirmwareThermal.Adaptive ? null : v,
+        Choice<ModeProfile, FirmwareThermal>("fanMode", p => p.FanMode == FirmwareThermal.Adaptive ? null : p.FanMode, (p, v) => p.FanMode = v,
             "HP firmware thermal mode. Adaptive and null use the firmware default; performance gives the strongest fan. " +
             "cool and quiet are power-limited tables, not extra cooling: under load they hold the GPU near 800 MHz / 8 W (about 1/5 throughput). " +
             "Applying requires compatible HP firmware and elevation or the tuning helper."),
+        new("thermalPreset", p => p.ThermalPreset, (p, v) => p.ThermalPreset = ReadThermalPreset(v), new
+        {
+            type = "object",
+            nullable = true,
+            required = new[] { "providerId", "presetId" },
+            properties = new { providerId = new { type = "string" }, presetId = new { type = "string" } },
+            additionalProperties = false,
+            description = "Registered firmware thermal preset. Local choices are reported by settings get. Null uses the local provider's default. " +
+                "Set either thermalPreset or fanMode in the same patch. Applying requires matching hardware and elevation or the tuning helper.",
+        }),
         new("batteryBoost", p => p.BatteryBoost, (p, v) => p.BatteryBoost = v.ValueKind == JsonValueKind.Null ? null : ReadBool("batteryBoost", v),
             new { type = "boolean", nullable = true, description = "NVIDIA Battery Boost. Null leaves it alone. Applying requires the NVIDIA app endpoint." }),
     ];
@@ -111,8 +121,11 @@ internal static class SettingsCommand
     static object Snapshot()
     {
         var config = AppConfig.Load();
-        bool hpFirmware = HpThermalProfile.IsPresent;
+        var registry = ThermalPresetRegistry.BuiltIn;
+        var thermal = registry.Resolve(null);
         bool elevated = Elevation.IsElevated;
+        var liveThermalPreset = elevated && thermal.Provider is { } provider && registry.ReadCurrent() is { } preset
+            ? new ThermalPresetSelection(provider.Id, preset.Id) : null;
         int hz = DisplayRefresh.CurrentHz;
         // Sandboxed or virtualized shells can see a stale copy of %APPDATA%: report which file was read and when it was
         // last written, so a caller can compare with the tray app's view.
@@ -127,7 +140,16 @@ internal static class SettingsCommand
             powerSource = ModeManager.OnAc() ? "ac" : "battery",
             preferences = ReadFields(config, Preferences),
             profiles = config.Modes.Select(p => new { p.Name, p.Description, settings = ReadFields(p, ProfileFields) }),
-            capabilities = new { tuningHelper = TuningHelper.IsInstalled, hpFirmwareInterface = hpFirmware, elevated, availableRefreshHz = DisplayRefresh.AvailableHz() },
+            capabilities = new
+            {
+                tuningHelper = TuningHelper.IsInstalled,
+                hpFirmwareInterface = HpThermalProfile.IsPresent,
+                elevated,
+                availableRefreshHz = DisplayRefresh.AvailableHz(),
+                thermalPresetProvider = thermal.Provider,
+                thermalPresetStatus = thermal.Status,
+                thermalPresetDetail = thermal.Message,
+            },
             live = new
             {
                 overlay = PowerControl.GetOverlay(),
@@ -135,8 +157,9 @@ internal static class SettingsCommand
                 refreshHz = hz > 0 ? hz : (int?)null,
                 ac = ReadPower(true),
                 battery = ReadPower(false),
-                fanMode = hpFirmware && elevated ? ReadFanMode() : null,
+                fanMode = HpThermalPresets.ToLegacy(liveThermalPreset),
                 lastGpuCapRequestApplied = HelperState.Load().GpuCapApplied,
+                thermalPreset = liveThermalPreset,
             },
         };
     }
@@ -153,13 +176,6 @@ internal static class SettingsCommand
         cpuFreqMax = PowerControl.GetCpuFreqMax(ac),
         cpuFreqMaxPCores = PowerControl.GetCpuFreqMax(ac, true),
     };
-
-    static FirmwareThermal? ReadFanMode()
-    {
-        try { return HpThermalProfile.Get(); }
-        catch (Exception e) when (e is System.Management.ManagementException or UnauthorizedAccessException
-                                    or InvalidOperationException or System.Runtime.InteropServices.COMException) { return null; }
-    }
 
     static async Task<int> ApplyProfile(string name)
     {
@@ -179,7 +195,25 @@ internal static class SettingsCommand
     internal static void ApplyPatch(AppConfig config, string? profile, JsonElement patch)
     {
         if (profile is null) WriteFields(config, Preferences, patch);
-        else WriteFields(Find(config, profile), ProfileFields, patch);
+        else
+        {
+            if (patch.ValueKind == JsonValueKind.Object && patch.TryGetProperty("fanMode", out _) && patch.TryGetProperty("thermalPreset", out _))
+                throw new ArgumentException("Set either 'fanMode' or 'thermalPreset' in a profile patch.");
+            WriteFields(Find(config, profile), ProfileFields, patch);
+        }
+    }
+
+    static ThermalPresetSelection? ReadThermalPreset(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Null) return null;
+        if (value.ValueKind != JsonValueKind.Object || value.EnumerateObject().Count() != 2 ||
+            !value.TryGetProperty("providerId", out var provider) || provider.ValueKind != JsonValueKind.String ||
+            !value.TryGetProperty("presetId", out var preset) || preset.ValueKind != JsonValueKind.String)
+            throw BadValue("thermalPreset", "a JSON object with string providerId and presetId fields, or null");
+
+        var selection = new ThermalPresetSelection(provider.GetString()!, preset.GetString()!);
+        return ThermalPresetRegistry.BuiltIn.TryNormalizeRegistered(selection)
+            ?? throw new ArgumentException($"Unknown thermal preset '{selection.ProviderId}:{selection.PresetId}'. Run settings get for local choices.");
     }
 
     static ModeProfile Find(AppConfig config, string name) => config.Find(name)
@@ -243,7 +277,7 @@ internal static class SettingsCommand
 
     static ArgumentException BadValue(string name, string expected) => new($"Setting '{name}' expects {expected}.");
 
-    static void NotifyTray()
+    internal static void NotifyTray()
     {
         try
         {

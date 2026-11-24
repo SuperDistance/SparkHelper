@@ -9,6 +9,7 @@ using SparkHelper.Core.Tuning;
 using SparkHelper.Core.Service;
 using SparkHelper.Core.Memory;
 using SparkHelper.Core.NvApp;
+using SparkHelper.Core.Platform;
 using SparkHelper.Core.Power;
 using SparkHelper.Core.Sensors;
 
@@ -90,9 +91,12 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark memory plan --preset llm-70b | --llm 70 --bits 4 --ctx 32 | --gpu-gb 40 [--os-gb 16]
                                        recommend a GPU/RAM split for a workload
   spark probe                          which hardware interfaces this machine exposes
-  spark fan [status]                   active Windows cooling policy and fan curve availability
+  spark fan [status]                   Windows cooling policy and firmware thermal preset readback
+  spark fan preset                     list supported firmware thermal presets
+  spark fan preset [<provider-id>:]<preset-id>
+                                       save and apply a firmware thermal preset to the current profile
   spark fan mode performance|balanced|cool|quiet|adaptive
-                                       set the current profile's firmware fan mode on supported HP laptops
+                                       legacy aliases for the HP firmware thermal presets
   spark fan policy ac|battery active|passive|default
                                        set cooling policy for the current SparkHelper profile
   spark fan trace [--seconds N | --etl file] [--csv file]
@@ -104,7 +108,7 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        switch profile automatically on AC / battery (picking a profile
                                        manually also sets it for the current power source)
   spark service install|uninstall|status
-                                       tuning helper: applies the profile's GPU cap at logon/resume and on
+                                       tuning helper: applies GPU caps and thermal presets at logon/resume and on
                                        profile switch without UAC (one-time UAC to install)
   spark gpu-clock --max MHz [--min MHz] | --reset
                                        lock GPU clock range (power/undervolt-like cap; UAC; until reboot)
@@ -136,8 +140,12 @@ static async Task Status()
     var statusMode = statusCfg.Suspended ? null : statusCfg.Find(statusCfg.CurrentMode);
     if (s.Gpu is { } sg && GpuClampCheck.LooksClamped(sg, statusMode))
         Console.WriteLine("Warning  " + GpuClampCheck.Explain(sg, statusMode));
-    else if (SparkHelper.Core.Platform.HpThermalProfile.LimitsPower(statusMode?.FanMode))
-        Console.WriteLine($"Note     the {statusMode!.Name} profile uses fan mode {statusMode.FanMode}: " + SparkHelper.Core.Platform.HpThermalProfile.PowerLimitWarning);
+    else if (statusMode is not null && ThermalPresetRegistry.BuiltIn.Resolve(statusMode.ThermalPreset) is
+             { Provider: { } provider, Preset: { Warning: string warning } preset })
+    {
+        string setting = provider.Id == HpThermalPresets.ProviderId ? $"fan mode {statusMode.FanMode}" : $"thermal preset {preset.Label}";
+        Console.WriteLine($"Note     the {statusMode.Name} profile uses {setting}: {warning}");
+    }
     if (s.Battery is { } b)
         Console.WriteLine($"Battery  {b.Percent:0}%  {(b.AcOnline ? "AC" : "battery")}  rate {b.RateW:+0.0;-0.0} W{(b.SystemDrawW is double w ? $"  (system draw {w:0.0} W)" : "")}");
     if (BatteryInfo.Read() is { } bh)
@@ -288,20 +296,7 @@ async Task<int> Fan()
     {
         case null:
         case "status" when a.Count == 2:
-            var cfg = AppConfig.Load();
-            var mode = cfg.Find(cfg.CurrentMode);
-            if (SparkHelper.Core.Platform.HpThermalProfile.IsPresent)
-            {
-                string live = Elevation.IsElevated ? (SparkHelper.Core.Platform.HpThermalProfile.Get()?.ToString() ?? "no answer") : "run elevated to read";
-                Console.WriteLine($"Fan mode (HP firmware thermal profile): {live}");
-                if (mode is not null) Console.WriteLine($"{mode.Name} fan mode: {SparkHelper.Core.Platform.HpThermalProfile.Label(mode.FanMode)}");
-            }
-            else Console.WriteLine("Fan curve: managed by firmware (no supported fan mode interface)");
-            Console.WriteLine($"Windows cooling policy: AC {PowerControl.GetCooling(true)?.ToString() ?? "unavailable"} / battery {PowerControl.GetCooling(false)?.ToString() ?? "unavailable"}");
-            if (mode is not null)
-                Console.WriteLine($"{mode.Name} cooling settings: AC {mode.CoolingAc?.ToString() ?? "captured default"} / battery {mode.CoolingDc?.ToString() ?? "captured default"}");
-            Console.WriteLine("The platform firmware and drivers determine how Windows cooling policy affects the fan.");
-            Console.WriteLine("Use 'spark fan trace' to look for Windows ACPI fan RPM events.");
+            ShowFanStatus();
             return 0;
         case "policy" when a.Count == 4:
             bool ac = a[2].ToLowerInvariant() switch { "ac" => true, "battery" => false, _ => throw new ArgumentException("Choose AC or battery.") };
@@ -314,19 +309,83 @@ async Task<int> Fan()
             };
             Console.WriteLine(ModeManager.SaveCoolingPolicy(ac, policy));
             return 0;
-        case "mode" when a.Count == 3:
-            var fanMode = SparkHelper.Core.Platform.HpThermalProfile.Parse(a[2]);
-            if (SparkHelper.Core.Platform.HpThermalProfile.LimitsPower(fanMode))
-                Console.WriteLine("Warning: " + SparkHelper.Core.Platform.HpThermalProfile.PowerLimitWarning);
-            Console.WriteLine(ModeManager.SaveFanMode(AppConfig.Load(), fanMode));
+        case "preset" when a.Count == 2:
+            ShowThermalPresets();
             return 0;
+        case "mode" when a.Count == 3:
+        case "preset" when a.Count == 3:
+            bool legacy = a[1].Equals("mode", StringComparison.OrdinalIgnoreCase);
+            var registry = ThermalPresetRegistry.BuiltIn;
+            var selection = registry.Parse(legacy ? $"{HpThermalPresets.ProviderId}:{a[2]}" : a[2]);
+            if (registry.Resolve(selection).Preset?.Warning is string warning)
+                Console.WriteLine("Warning: " + warning);
+            var result = ModeManager.SaveThermalPresetWithResult(AppConfig.Load(), selection);
+            SettingsCommand.NotifyTray();
+            Console.WriteLine(result.Message);
+            return !legacy && (result.Status is ProfileStepStatus.Failed or ProfileStepStatus.Skipped) ? 3 : 0;
         case "trace":
             await FanTrace();
             return 0;
         default:
-            Console.Error.WriteLine("Usage: spark fan status | mode performance|balanced|cool|quiet|adaptive | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
+            Console.Error.WriteLine("Usage: spark fan status | preset [[<provider-id>:]<preset-id>] | mode performance|balanced|cool|quiet|adaptive | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
             return 2;
     }
+}
+
+static void ShowFanStatus()
+{
+    var cfg = AppConfig.Load();
+    var mode = cfg.Find(cfg.CurrentMode);
+    var registry = ThermalPresetRegistry.BuiltIn;
+    var local = registry.Resolve(null);
+    if (local.Provider is { } provider)
+    {
+        bool hp = provider.Id == HpThermalPresets.ProviderId;
+        string live = "run elevated to read";
+        if (Elevation.IsElevated)
+        {
+            var current = registry.ReadCurrent();
+            live = current?.Label ?? "no answer";
+            if (hp && current is not null)
+                live = HpThermalPresets.ToLegacy(new(provider.Id, current.Id))?.ToString() ?? live;
+        }
+        Console.WriteLine(hp ? $"Fan mode (HP firmware thermal profile): {live}" : $"Thermal preset ({provider.Label}): {live}");
+        if (mode is not null)
+        {
+            var saved = registry.Resolve(mode.ThermalPreset);
+            string setting = hp ? "fan mode" : "thermal preset";
+            Console.WriteLine($"{mode.Name} {setting}: {saved.Preset?.Label ?? saved.Message}");
+        }
+    }
+    else
+    {
+        Console.WriteLine("Fan curve: managed by firmware (no supported fan mode interface)");
+        Console.WriteLine(local.Message);
+    }
+    Console.WriteLine($"Windows cooling policy: AC {PowerControl.GetCooling(true)?.ToString() ?? "unavailable"} / battery {PowerControl.GetCooling(false)?.ToString() ?? "unavailable"}");
+    if (mode is not null)
+        Console.WriteLine($"{mode.Name} cooling settings: AC {mode.CoolingAc?.ToString() ?? "captured default"} / battery {mode.CoolingDc?.ToString() ?? "captured default"}");
+    Console.WriteLine("The platform firmware and drivers determine how Windows cooling policy affects the fan.");
+    Console.WriteLine("Use 'spark fan trace' to look for Windows ACPI fan RPM events.");
+}
+
+static void ShowThermalPresets()
+{
+    var local = ThermalPresetRegistry.BuiltIn.Resolve(null);
+    if (local.Provider is not { } provider)
+    {
+        Console.WriteLine(local.Message);
+        return;
+    }
+
+    Console.WriteLine($"Firmware thermal presets for {provider.Label} ({provider.Id})");
+    foreach (var preset in provider.Presets)
+    {
+        Console.WriteLine($"  {preset.Id,-14} {preset.Label}");
+        if (preset.Warning is string warning) Console.WriteLine($"    {warning}");
+    }
+    Console.WriteLine($"Default preset is {provider.DefaultPresetId}.");
+    Console.WriteLine($"Use 'spark fan preset {provider.Id}:<preset-id>' to save and apply a preset.");
 }
 
 async Task FanTrace()

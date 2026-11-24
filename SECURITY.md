@@ -19,6 +19,8 @@ A process running as the same user can edit `config.json` and choose which profi
 task starts a fixed executable with a fixed command. Treat the config and sustained-performance request as untrusted
 inputs when adding helper features.
 
+For a normal firmware preset, the helper identifies a single local provider from its compiled-in registry and validates the saved preset ID against that provider's catalog. A profile file can name a preset. It cannot supply a DLL, script, firmware command or register address. The HP recovery controller independently validates the board and firmware before a repeated write.
+
 ## Supply chain
 
 - The release workflow builds a draft from a version tag and attaches the ZIPs and `SHA256SUMS.txt`.

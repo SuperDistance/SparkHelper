@@ -39,6 +39,10 @@ SparkHelper.exe (tray, WinForms)      spark.exe (CLI)            Scheduled task 
 4. **Reversible profiles.** The app captures Windows power settings on first run. Restore reapplies the captured settings and queues GPU and HP fan defaults when the helper is installed. GPU clock locks also reset on reboot. [Restore and removal](../README.md#restore-update-or-remove)
 5. **Tray polling.** The app slows sensor polling when hidden and releases the CPU power source when the window, hover ball and CSV logging are all inactive.
 
+## Thermal preset providers
+
+The tray, CLI and privileged helper share a registry of built-in thermal preset providers. A saved preset identifies its provider and preset. Each process resolves it against the hardware it detects. On an unmatched machine, profile application can still apply Windows settings and report the thermal step as skipped. The HP sustained-performance controller has a separate model and firmware validation path. [Adding a thermal preset provider](THERMAL-PROVIDERS.md)
+
 ## Config migrations
 
 `AppConfig.ConfigVersion` is bumped whenever defaults change shape (v2 cooling policy, v3 EPP/frequency cap,

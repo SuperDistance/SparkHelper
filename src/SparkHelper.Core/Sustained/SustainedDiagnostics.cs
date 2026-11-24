@@ -7,6 +7,12 @@ namespace SparkHelper.Core.Sustained;
 /// <summary>Everything the feature knows, as one JSON document (CLI `spark sustained diag`, UI "Export diagnostics").</summary>
 public static class SustainedDiagnostics
 {
+    public static string ConfiguredThermalPreset(ModeProfile? profile)
+    {
+        if (profile?.ThermalPreset is not { } selection) return "Firmware default";
+        return profile.FanMode?.ToString() ?? $"{selection.ProviderId}:{selection.PresetId}";
+    }
+
     static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.Never,
@@ -30,7 +36,8 @@ public static class SustainedDiagnostics
             nvpcf,
             settings = cfg.Sustained.Normalized(),
             activeProfile = cfg.Suspended ? "Windows defaults" : cfg.CurrentMode,
-            profileFanMode = mode?.FanMode?.ToString() ?? "Adaptive (firmware default)",
+            profileFanMode = ConfiguredThermalPreset(mode),
+            thermalPreset = mode?.ThermalPreset,
             profileGpuCapMhz = mode?.GpuMaxClockMHz,
             current = last is null ? null : new
             {

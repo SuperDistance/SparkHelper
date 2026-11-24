@@ -75,6 +75,14 @@ Use `settings schema` to discover writable keys and values. `settings get` reads
 .\spark.exe settings apply Efficient
 ```
 
+Use `spark fan preset` to list the detected provider and its preset IDs. To save a preset in a profile for its next application, pipe a provider-qualified selection into the settings command. For example, this saves the HP Balanced preset to Efficient.
+
+```powershell
+'{"thermalPreset":{"providerId":"hp","presetId":"balanced"}}' | .\spark.exe settings set --profile Efficient
+```
+
+To change the active profile immediately on an HP laptop, use `spark fan preset hp:balanced`. Existing HP commands such as `spark fan mode balanced` and scripts using the `fanMode` setting remain available.
+
 Pass a nonempty JSON object to `set` over standard input. Field names are case-sensitive and the patch updates the keys it contains. Saved profile edits take effect the next time the profile is applied. The tuning helper can also pick up a saved GPU cap or fan mode for the current profile on a scheduled run. `apply` applies the whole named profile, remembers it for the current power source and notifies the tray app in the same Windows session.
 
 Each `settings` command returns one JSON object containing `schemaVersion`, `command`, `status` and `data`.
