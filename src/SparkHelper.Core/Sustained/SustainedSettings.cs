@@ -1,14 +1,14 @@
 namespace SparkHelper.Core.Sustained;
 
-/// <summary>What the HP sustained-performance feature is allowed to do.</summary>
+/// <summary>What the sustained-performance controller is allowed to do.</summary>
 public enum SustainedMode
 {
     /// <summary>Default: telemetry, diagnosis and history only. The feature itself never writes to firmware.</summary>
     MonitorOnly,
-    /// <summary>Select HP's Performance thermal profile once (through the tuning helper); no repeated writes.</summary>
+    /// <summary>Select the provider’s performance preset once (through the tuning helper); no repeated writes.</summary>
     OemPerformance,
     /// <summary>
-    /// Opt-in: re-send the active HP thermal profile when the platform power-policy decline is detected, guarded by AC,
+    /// Opt-in: re-send the active thermal preset when the platform power-policy decline is detected, guarded by AC,
     /// thermal and rate limits. Writes happen only when <see cref="SustainedSettings.ExperimentalApproved"/> is set and
     /// <see cref="SustainedSettings.DryRun"/> is off; otherwise the controller only logs what it would do.
     /// </summary>
@@ -22,8 +22,22 @@ public enum SustainedMode
 public sealed class SustainedSettings
 {
     public SustainedMode Mode { get; set; } = SustainedMode.MonitorOnly;
-    /// <summary>The user explicitly approved re-sending the HP thermal profile (WMI 0x4C) for this machine.</summary>
+    /// <summary>The user explicitly approved the recovery operation for the named provider.</summary>
     public bool ExperimentalApproved { get; set; }
+    /// <summary>Older versions recorded approval exclusively for the HP N1X recovery operation.</summary>
+    public string? ApprovedProviderId { get; set; }
+
+    public bool ApprovedFor(string? providerId) => ExperimentalApproved && providerId is not null &&
+        string.Equals(ApprovedProviderId ?? HpN1xSustainedProvider.ProviderId, providerId, StringComparison.OrdinalIgnoreCase);
+
+    public SustainedSettings ForProvider(string? providerId)
+    {
+        var settings = Normalized();
+        settings.ExperimentalApproved = ApprovedFor(providerId);
+        if (!settings.ExperimentalApproved) settings.DryRun = true;
+        return settings;
+    }
+
     /// <summary>Log the decisions without writing. On by default; turning it off requires approval.</summary>
     public bool DryRun { get; set; } = true;
     /// <summary>Telemetry sampling interval for the controller, seconds (2..10).</summary>

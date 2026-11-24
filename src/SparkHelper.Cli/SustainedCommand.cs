@@ -5,7 +5,7 @@ using SparkHelper.Core.Sustained;
 
 namespace SparkHelper.Cli;
 
-/// <summary>`spark sustained …`: HP N1X sustained-performance diagnostics, modes, controller and benchmark harness.</summary>
+/// <summary>`spark sustained …`: OEM sustained-performance diagnostics, modes, controller and benchmark harness.</summary>
 internal static class SustainedCommand
 {
     public const string Help = """
@@ -35,12 +35,14 @@ internal static class SustainedCommand
                 case "diag": await Diag(Opt("--out")); return 0;
                 case "mode": return Mode(a.Count > 1 ? a[1] : null);
                 case "approve":
-                    Console.WriteLine(SustainedManager.ApprovalText);
+                    var support = SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read());
+                    if (!support.Available) { Console.WriteLine(support.Compatibility.Reason); return 2; }
+                    Console.WriteLine(support.Provider!.ApprovalText);
                     if (!Flag("--i-understand")) { Console.WriteLine("\nRe-run with --i-understand to approve (add --live to write; otherwise dry run)."); return 2; }
-                    var c = SustainedManager.SetApproval(true, dryRun: !Flag("--live"));
+                    var c = SustainedManager.SetApproval(support, true, dryRun: !Flag("--live"));
                     Console.WriteLine($"\nApproved. Dry run: {c.Sustained.DryRun}. Mode: {c.Sustained.Mode} (set it with 'spark sustained mode experimental').");
                     return 0;
-                case "revoke": SustainedManager.SetApproval(false, true); Console.WriteLine("Approval withdrawn; dry run on."); return 0;
+                case "revoke": SustainedManager.SetApproval(null, false, true); Console.WriteLine("Approval withdrawn; dry run on."); return 0;
                 case "stop": SustainedManager.EmergencyStop(); Console.WriteLine("Emergency stop: monitor only, approval withdrawn, dry run on. The tray app stops writing at its next sample."); return 0;
                 case "guard": return Guard(Opt("--warn"), Opt("--suspend"), Opt("--resume"), Opt("--interval"), Opt("--battery"));
                 case "watch": await Watch(double.TryParse(Opt("--minutes"), out var m) ? m : 0); return 0;
@@ -58,28 +60,29 @@ internal static class SustainedCommand
         catch (Exception ex) { Console.Error.WriteLine($"error: {ex.Message}"); return 1; }
     }
 
-    static async Task<List<SustainedSample>> Sample(int count, int intervalMs = 2000)
+    static async Task<List<SustainedSample>> Sample(int count, ISustainedProvider? provider, int intervalMs = 2000)
     {
         using var hub = new SensorHub(cpuPower: true);
         await hub.WaitForCpuPowerAsync(TimeSpan.FromSeconds(6));
         var list = new List<SustainedSample>();
-        for (int i = 0; i < count; i++) { if (i > 0) await Task.Delay(intervalMs); list.Add(SustainedSample.From(hub.Sample())); }
+        for (int i = 0; i < count; i++) { if (i > 0) await Task.Delay(intervalMs); list.Add(SustainedSample.From(hub.Sample(), provider)); }
         return list;
     }
 
     static async Task Status()
     {
         var id = PlatformIdentity.Read();
-        var compat = HpN1xCompatibility.Evaluate(id);
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(id);
+        var compat = support.Compatibility;
         var nv = NvpcfHealth.Read();
         var cfg = AppConfig.Load();
-        var s = cfg.Sustained.Normalized();
-        var samples = await Sample(3);
+        var s = cfg.Sustained.ForProvider(support.Provider?.Id);
+        var samples = await Sample(3, support.Provider);
         var last = samples[^1];
         var mode = cfg.Find(cfg.CurrentMode);
         string F(double? v, string f = "0.0") => v is double d ? d.ToString(f) : "–";
         Console.WriteLine($"Platform    {id.Manufacturer} {id.Model} | board {id.Board} | BIOS {id.BiosVersion} | {id.OsVersion} | {id.Architecture} | NVIDIA {id.NvidiaDriver ?? "–"}");
-        Console.WriteLine($"Support     {compat.Level}: {compat.Reason}");
+        Console.WriteLine($"Provider    {support.Provider?.Id ?? "none"}\nSupport     {compat.Level}: {compat.Reason}");
         Console.WriteLine($"NVPCF       {nv.State}: {nv.Summary}");
         Console.WriteLine($"Power       {(last.OnAc is bool ac ? ac ? "AC" : "battery" : "unknown")} | profile {(cfg.Suspended ? "Windows defaults" : cfg.CurrentMode)} | thermal preset {SustainedDiagnostics.ConfiguredThermalPreset(mode)} (configured; live read needs admin)");
         Console.WriteLine($"PL1 / PL2   unavailable: {SustainedSample.Pl1Unavailable}");
@@ -88,8 +91,8 @@ internal static class SustainedCommand
         Console.WriteLine($"Fan         unavailable: {SustainedSample.FanUnavailable}");
         var bat = HelperState.Load().Battery;
         Console.WriteLine(bat is { TempC: double bt } ? $"Battery     {bt:0} °C (read by the tuning helper {(DateTime.Now - bat.At).TotalMinutes:0.#} min ago; limit for writes {s.BatteryMaxC:0} °C)"
-                        : $"Battery     temperature not read yet (the tuning helper reads it on each run; HP WMI needs admin)");
-        var cls = ThrottleClassifier.Classify(samples, mode?.GpuMaxClockMHz, mode?.FanMode);
+                        : $"Battery     temperature not read yet (the tuning helper reads it on each run)");
+        var cls = support.Classify(samples, mode?.GpuMaxClockMHz, mode?.ThermalPreset);
         Console.WriteLine($"Bottleneck  {cls.Kind}: {cls.Explanation}  (3 samples; `spark sustained watch` classifies over 2 min)");
         Console.WriteLine($"Controller  mode {s.Mode} | approved {s.ExperimentalApproved} | dry run {s.DryRun} | interval ≥{s.MinIntervalSec} s | warn {s.WarnC:0} °C, hold {s.SuspendC:0} °C, resume <{s.ResumeC:0} °C, battery <{s.BatteryMaxC:0} °C");
         var h = HelperState.Load();
@@ -99,8 +102,9 @@ internal static class SustainedCommand
     static async Task Diag(string? outPath)
     {
         Console.WriteLine("Collecting 10 s of telemetry…");
-        var samples = await Sample(6);
-        var doc = SustainedDiagnostics.Build(PlatformIdentity.Read(), NvpcfHealth.Read(), AppConfig.Load(), samples, null, HelperState.Load());
+        var identity = PlatformIdentity.Read();
+        var samples = await Sample(6, SustainedProviderRegistry.BuiltIn.Resolve(identity).Provider);
+        var doc = SustainedDiagnostics.Build(identity, NvpcfHealth.Read(), AppConfig.Load(), samples, null, HelperState.Load());
         Console.WriteLine($"Wrote {SustainedDiagnostics.Export(doc, outPath)}");
     }
 
@@ -121,7 +125,7 @@ internal static class SustainedCommand
         });
         var s = cfg.Sustained;
         Console.WriteLine($"Guard: warning {s.WarnC:0} °C, no writes at ≥{s.SuspendC:0} °C, resume after {s.ResumeHoldSec} s below {s.ResumeC:0} °C; battery limit {s.BatteryMaxC:0} °C; ≥{s.MinIntervalSec} s between writes.");
-        Console.WriteLine("Ranges: suspend 85–95 °C, resume 75–90 °C (≤ suspend − 3), warning 80 °C–suspend, battery 40–50 °C, interval 30–900 s. Firmware trip points: _HOT 104 °C, _CRT 105 °C.");
+        Console.WriteLine("Ranges: suspend 85–95 °C, resume 75–90 °C (≤ suspend − 3), warning 80 °C–suspend, battery 40–50 °C, interval 30–900 s.");
         return 0;
     }
 
@@ -135,30 +139,30 @@ internal static class SustainedCommand
             _ => null,
         };
         if (m is null) { Console.WriteLine("usage: spark sustained mode monitor|oem|experimental"); return 2; }
-        var (_, msg) = SustainedManager.SetMode(m.Value, HpN1xCompatibility.Evaluate(PlatformIdentity.Read()));
+        var (_, msg, success) = SustainedManager.SetMode(m.Value, SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read()));
         Console.WriteLine(msg);
-        return 0;
+        return success ? 0 : 2;
     }
 
     /// <summary>The same controller as the tray app, in the console. Writes go through the tuning helper (or directly when elevated).</summary>
     static async Task Watch(double minutes)
     {
-        var compat = HpN1xCompatibility.Evaluate(PlatformIdentity.Read());
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read());
         IProfileReasserter writer = Elevation.IsElevated ? new DirectReasserter() : new HelperReasserter();
-        var ctl = new SustainedController(writer, () => AppConfig.Load().Sustained, () => compat,
+        var ctl = new SustainedController(writer, () => AppConfig.Load().Sustained, () => support,
             () => { var c = AppConfig.Load(); return c.Suspended ? 0 : c.Find(c.CurrentMode)?.GpuMaxClockMHz; },
-            () => { var c = AppConfig.Load(); return c.Suspended ? null : c.Find(c.CurrentMode)?.FanMode; });
+            () => { var c = AppConfig.Load(); return c.Suspended ? null : c.Find(c.CurrentMode)?.ThermalPreset; });
         using var rec = new SustainedRecorder();
         ctl.EventRaised += e => { rec.Write(e); Console.WriteLine($"{e.Time:HH:mm:ss} [{e.Kind}] {e.Message}"); };
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-        Console.WriteLine($"{compat.Level}: {compat.Reason}\nRecording to {rec.CsvPath} (Ctrl+C to stop)");
+        Console.WriteLine($"{support.Compatibility.Level}: {support.Compatibility.Reason}\nRecording to {rec.CsvPath} (Ctrl+C to stop)");
         using var hub = new SensorHub(cpuPower: true);
         var start = DateTime.Now;
         int n = 0;
         while (!cts.IsCancellationRequested && (minutes <= 0 || DateTime.Now - start < TimeSpan.FromMinutes(minutes)))
         {
-            var s = SustainedSample.From(hub.Sample());
+            var s = SustainedSample.From(hub.Sample(), support.Provider);
             ctl.Observe(s);
             rec.Write(s, ctl.LastClassification?.Kind, ctl.State);
             if (n++ % 15 == 0)
@@ -174,9 +178,16 @@ internal static class SustainedCommand
         if (path is null || !File.Exists(path)) { Console.WriteLine("usage: spark sustained replay telemetry.csv"); return 2; }
         var samples = ReadCsv(path);
         if (samples.Count == 0) { Console.WriteLine("no samples"); return 2; }
+        var ids = samples.Select(s => s.ProviderId).Distinct().ToArray();
+        if (ids.Length > 1) { Console.WriteLine("Replay requires a recording from a single sustained provider."); return 2; }
+        var provider = SustainedProviderRegistry.BuiltIn.FindForReplay(ids[0] ?? "");
+        if (ids[0] is not null && provider is null) { Console.WriteLine($"Unknown recorded provider: {ids[0]}"); return 2; }
+        var replaySupport = new SustainedSupport(provider, provider is null
+            ? new(CompatibilityLevel.Unsupported, "monitor-only recording") : new(CompatibilityLevel.Validated, "offline replay"));
+        Console.WriteLine($"Recorded provider: {provider?.Id ?? "none"} (offline dry run)");
         var ctl = new SustainedController(new NoReasserter(),
             () => new SustainedSettings { Mode = SustainedMode.Experimental, ExperimentalApproved = false },
-            () => new Compatibility(CompatibilityLevel.Validated, "replay"));
+            () => replaySupport);
         ctl.EventRaised += e => { if (e.Kind is "dry-run" or "warning") Console.WriteLine($"{e.Time:HH:mm:ss} [{e.Kind}] {e.Message}"); };
         string? lastKind = null; DateTime lastPrint = DateTime.MinValue;
         foreach (var s in samples)
@@ -190,7 +201,7 @@ internal static class SustainedCommand
             }
         }
         Console.WriteLine($"{samples.Count} samples, {samples[0].Time:HH:mm:ss}–{samples[^1].Time:HH:mm:ss}; dry-run decisions {ctl.DryRunDecisions}.");
-        Console.WriteLine("Time in class: " + string.Join(", ", BenchSummary.ClassShares(samples).Select(kv => $"{kv.Key} {kv.Value:P0}")));
+        Console.WriteLine("Time in class: " + string.Join(", ", BenchSummary.ClassShares(samples, replaySupport).Select(kv => $"{kv.Key} {kv.Value:P0}")));
         return 0;
     }
 
@@ -209,7 +220,8 @@ internal static class SustainedCommand
             ulong? reasons = G(f, "reasons") is string r ? Convert.ToUInt64(r.Replace("0x", ""), 16) : null;
             list.Add(new(t.Kind == DateTimeKind.Utc ? t.ToLocalTime() : t, G(f, "ac") is string ac ? ac == "1" : null,
                 D(f, "gpu_w"), (uint?)D(f, "gpu_mhz"), (uint?)D(f, "gpu_util"), (uint?)D(f, "gpu_c"), (int?)D(f, "pstate"), reasons,
-                D(f, "cpu_w"), D(f, "npu_w"), D(f, "soc_c"), D(f, "soc_c") is null ? null : "recorded") { BatteryTempC = D(f, "battery_c") });
+                D(f, "cpu_w"), D(f, "npu_w"), D(f, "soc_c"), D(f, "soc_c") is null ? null : "recorded") { BatteryTempC = D(f, "battery_c"),
+                    ProviderId = head.ContainsKey("sustained_provider") ? G(f, "sustained_provider") : HpN1xSustainedProvider.ProviderId });
         }
         return list;
     }

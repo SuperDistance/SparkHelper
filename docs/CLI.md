@@ -23,7 +23,7 @@ From the repository root, `dotnet run --project src/SparkHelper.Cli -- status` r
 | `.\spark.exe events --hours 24` | Recent display-driver stalls and preceding power or standby events. |
 | `.\spark.exe memory` | Current RAM/VRAM split, firmware allocation info and a what-if table. |
 | `.\spark.exe memory plan --llm 70 --bits 4 --ctx 32` | Estimate a split for a 70B model at 4 bits with a 32k context. Apply your chosen split in the NVIDIA app. |
-| `.\spark.exe sustained status` | HP N1X sustained-power telemetry, NVPCF health, bottleneck classification and controller status. |
+| `.\spark.exe sustained status` | Detected sustained provider, firmware compatibility, power telemetry, NVPCF health and controller status. |
 | `.\spark.exe undervolt probe` | Read-only GPU voltage, voltage-frequency curve and offset capability report. Add `--json` for JSON output. |
 
 [Device report instructions](../CONTRIBUTING.md#device-reports) · [Fan control](FAN.md) · [Sustained performance](SUSTAINED.md) · [GPU voltage capabilities](UNDERVOLT.md)

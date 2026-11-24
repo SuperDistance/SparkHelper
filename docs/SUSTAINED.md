@@ -3,6 +3,8 @@
 Why the GPU on the HP OmniBook X 14 N1X runs at full power for a few minutes and then drops to about half, what
 SparkHelper shows about it, and the guarded, opt-in controller that can keep the full budget.
 
+The HP behavior described here is implemented by the built-in `hp-n1x` provider. Other OEMs can supply their own sensors, decline signature and recovery logic. [Contributor guide](THERMAL-PROVIDERS.md#add-a-sustained-performance-provider)
+
 **Short answer:** this is HP's platform power policy, not heat, and it happens on stock Windows too. After any HP
 thermal-profile write, the SoC keeps its full budget for about 2 minutes. The budget then shrinks linearly for about
 6 minutes until the GPU sits at about 28 W instead of about 55 W. Re-sending HP's thermal-profile command (WMI 0x4C)
@@ -242,12 +244,15 @@ All thresholds are clamped to validated ranges when loaded, so editing config.js
 application safeguards, not HP specifications. The firmware's own thermal protection (including `_HOT`/`_CRT`) stays
 in charge.
 
+### When the HP controller leaves a limit alone
+
+The F.06 laptop recorded sustained NVML 0x400 at 2.51–2.56 GHz and 20–27 W. The helper confirmed the preset writes, but GPU power and clocks stayed steady. SparkHelper now requires the latest busy sample and most samples in the last ten seconds to show both 0x400 and a GPU clock below 2.4 GHz before treating that flag as the recoverable HP floor. The cutoff is specific to this provider. A missing clock reading, high clocks or a cleared flag produces an unconfirmed diagnosis and keeps monitoring. The separate power-capped decline detector and the stop after three genuine failed recoveries still apply.
+
 ### Privilege split
 
-The tray app and CLI run unelevated. A write is a request: `%APPDATA%\SparkHelper\sustained-request.json` plus a
-trigger of the existing tuning-helper task. The elevated helper (`ReassertGate.HandlePending`) re-checks every guard
-itself, including the request's age (≤ 90 s), mode, approval, dry run, hardware/DSDT, AC, Restore state, Cool/Quiet,
-battery temperature and its own rate limit. It re-sends **only** the active profile's fan-mode value and records the result in
+The tray app and CLI run unelevated. A write is a request: `%APPDATA%\SparkHelper\sustained-provider-request.json` plus a
+trigger of the existing tuning-helper task. The elevated helper (`ReassertGate.HandlePending`) checks the requested provider against its own hardware probe and checks the request's age (≤ 90 s), mode, approval, dry run, hardware/DSDT, AC, Restore state, Cool/Quiet,
+fresh SoC and battery temperatures, and its own rate limit. It re-sends **only** the active profile's fan-mode value and records the result in
 `helper-state.json`. A forged request cannot choose the value or skip a guard.
 
 There is no network interface, no kernel driver, no physical-memory access, and no raw EC access from SparkHelper.
@@ -255,7 +260,7 @@ There is no network interface, no kernel driver, no physical-memory access, and 
 ### Recording
 
 - `%APPDATA%\SparkHelper\sustained\telemetry-YYYYMMDD.csv`: written while the GPU is busy or the controller is active.
-  Empty field = unavailable.
+  Empty field = unavailable. New recordings include the sustained provider ID for offline replay.
 - `events-YYYYMMDD.jsonl`: state changes, warnings, writes, dry-run decisions, recoveries, failures.
 - `diagnostics-*.json`: from Export.
 

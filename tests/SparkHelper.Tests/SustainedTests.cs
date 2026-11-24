@@ -19,9 +19,10 @@ static class Fake
 sealed class FakeReasserter : IProfileReasserter
 {
     public int Starts;
+    public string? LastProviderId;
     public bool Accept = true, Ok = true, Respond = true;
     public string? FailMessage;
-    public ReassertTicket Start(string reason, DateTime now) { Starts++; return new(Accept, Accept ? "ok" : "refused", now, $"id{Starts}"); }
+    public ReassertTicket Start(string providerId, string reason, DateTime now) { LastProviderId = providerId; Starts++; return new(Accept, Accept ? "ok" : "refused", now, $"id{Starts}"); }
     public ReassertOutcome? Poll(ReassertTicket ticket, DateTime now) => Respond ? new(Ok, Ok ? "Re-sent" : FailMessage ?? "HP BIOS returned 1", now) : null;
 }
 
@@ -125,9 +126,9 @@ public class TelemetryTests
     [Fact]
     public void SocTempPrefersTsocAndRejectsImplausibleValues()
     {
-        Assert.Equal((77.0, @"\_TZ.TSOC"), SustainedSample.SocTemp(new Dictionary<string, double> { [@"\_TZ.TZ01"] = 76, [@"\_TZ.TSOC"] = 77 }));
-        Assert.Equal((null, null), SustainedSample.SocTemp(new Dictionary<string, double> { [@"\_TZ.TSOC"] = -273 }));
-        Assert.Equal((null, null), SustainedSample.SocTemp(new Dictionary<string, double>()));
+        Assert.Equal((77.0, @"\_TZ.TSOC"), new HpN1xSustainedProvider().SocTemperature(new Dictionary<string, double> { [@"\_TZ.TZ01"] = 76, [@"\_TZ.TSOC"] = 77 }));
+        Assert.Equal((null, null), new HpN1xSustainedProvider().SocTemperature(new Dictionary<string, double> { [@"\_TZ.TSOC"] = -273 }));
+        Assert.Equal((null, null), new HpN1xSustainedProvider().SocTemperature(new Dictionary<string, double>()));
     }
 
     [Fact]
@@ -198,7 +199,7 @@ public class ClassifierTests
 
     [Fact]
     public void CoolFanModeClampIsOemQuietMode() =>
-        Assert.Equal(Bottleneck.OemQuietMode, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 7, 0x400, mhz: 800, pstate: 8)), fanMode: FirmwareThermal.Cool).Kind);
+        Assert.Equal(Bottleneck.OemQuietMode, ThrottleClassifier.Classify(Run(30, i => Fake.S(i * 2, 7, 0x400, mhz: 800, pstate: 8)), powerLimitedPreset: "HP Cool").Kind);
 
     [Fact]
     public void NoReasonIsUnconstrained() =>
@@ -208,13 +209,14 @@ public class ClassifierTests
 public class ControllerTests
 {
     static SustainedSettings Live => new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false, MinIntervalSec = 60, TriggerHoldSec = 20, VerifySec = 20 };
-    static readonly Compatibility Ok = new(CompatibilityLevel.Validated, "test");
+    static readonly SustainedSupport Ok = new(new HpN1xSustainedProvider(), new(CompatibilityLevel.Validated, "test"));
 
     static (SustainedController C, FakeReasserter W) Make(SustainedSettings? s = null, Compatibility? compat = null)
     {
         var w = new FakeReasserter();
         var settings = s ?? Live;
-        return (new SustainedController(w, () => settings, () => compat ?? Ok), w);
+        var support = Ok with { Compatibility = compat ?? Ok.Compatibility };
+        return (new SustainedController(w, () => settings, () => support), w);
     }
 
     /// <summary>Feeds samples every 2 s from <paramref name="from"/> (inclusive) to <paramref name="to"/> (exclusive).</summary>
@@ -482,30 +484,30 @@ public class ReassertGateTests
         c.Sustained = new() { Mode = SustainedMode.Experimental, ExperimentalApproved = live, DryRun = !live };
         return c;
     }
-    static readonly Compatibility Ok = new(CompatibilityLevel.Validated, "test");
+    static readonly SustainedSupport Ok = new(new HpN1xSustainedProvider(), new(CompatibilityLevel.Validated, "test"));
     static readonly DateTime Now = Fake.T0;
-    static ReassertRequest Req(double ageSec = 2) => new("id", Now.AddSeconds(-ageSec), "test");
+    static ReassertRequest Req(double ageSec = 2) => new("id", Now.AddSeconds(-ageSec), "test", Ok.Provider!.Id);
 
-    [Fact] public void AllowedWhenEveryGuardPasses() => Assert.Null(ReassertGate.Check(Cfg(), true, Ok, Now.AddMinutes(-5), Now, Req(), 35));
-    [Fact] public void RefusesStaleRequests() => Assert.Contains("expired", ReassertGate.Check(Cfg(), true, Ok, null, Now, Req(120), 35));
-    [Fact] public void RefusesWithoutApproval() => Assert.Contains("not enabled", ReassertGate.Check(Cfg(live: false), true, Ok, null, Now, Req(), 35));
-    [Fact] public void RefusesOnBattery() => Assert.Contains("AC", ReassertGate.Check(Cfg(), false, Ok, null, Now, Req(), 35));
-    [Fact] public void RefusesUnvalidatedHardware() => Assert.NotNull(ReassertGate.Check(Cfg(), true, new(CompatibilityLevel.Unsupported, "no"), null, Now, Req(), 35));
-    [Fact] public void EnforcesItsOwnRateLimit() => Assert.Contains("rate limit", ReassertGate.Check(Cfg(), true, Ok, Now.AddSeconds(-20), Now, Req(), 35));
-    [Fact] public void RefusesPowerLimitedFanModes() => Assert.Contains("Cool/Quiet", ReassertGate.Check(Cfg(fan: FirmwareThermal.Quiet), true, Ok, null, Now, Req(), 35));
+    [Fact] public void AllowedWhenEveryGuardPasses() => Assert.Null(ReassertGate.Check(Cfg(), true, Ok, Now.AddMinutes(-5), Now, Req(), 35, 72));
+    [Fact] public void RefusesStaleRequests() => Assert.Contains("expired", ReassertGate.Check(Cfg(), true, Ok, null, Now, Req(120), 35, 72));
+    [Fact] public void RefusesWithoutApproval() => Assert.Contains("not enabled", ReassertGate.Check(Cfg(live: false), true, Ok, null, Now, Req(), 35, 72));
+    [Fact] public void RefusesOnBattery() => Assert.Contains("AC", ReassertGate.Check(Cfg(), false, Ok, null, Now, Req(), 35, 72));
+    [Fact] public void RefusesUnvalidatedHardware() => Assert.NotNull(ReassertGate.Check(Cfg(), true, new(null, new(CompatibilityLevel.Unsupported, "no")), null, Now, Req(), 35, 72));
+    [Fact] public void EnforcesItsOwnRateLimit() => Assert.Contains("rate limit", ReassertGate.Check(Cfg(), true, Ok, Now.AddSeconds(-20), Now, Req(), 35, 72));
+    [Fact] public void RefusesPowerLimitedFanModes() => Assert.Contains("Cool/Quiet", ReassertGate.Check(Cfg(fan: FirmwareThermal.Quiet), true, Ok, null, Now, Req(), 35, 72));
 
     [Fact]
     public void RefusesWhileWindowsDefaultsAreActive()
     {
         var c = Cfg(); c.Suspended = true;
-        Assert.Contains("Windows defaults", ReassertGate.Check(c, true, Ok, null, Now, Req(), 35));
+        Assert.Contains("Windows defaults", ReassertGate.Check(c, true, Ok, null, Now, Req(), 35, 72));
     }
 
     [Fact]
     public void ReSendsTheActiveProfilesFanMode()
     {
-        Assert.Equal(FirmwareThermal.Performance, ReassertGate.TargetMode(Cfg()));
-        Assert.Equal(FirmwareThermal.Adaptive, ReassertGate.TargetMode(Cfg(fan: null)));
+        Assert.Equal(FirmwareThermal.Performance, HpN1xSustainedProvider.Target(Cfg().Find("Performance")!.ThermalPreset));
+        Assert.Equal(FirmwareThermal.Adaptive, HpN1xSustainedProvider.Target(Cfg(fan: null).Find("Performance")!.ThermalPreset));
     }
 
     [Theory]
@@ -515,8 +517,8 @@ public class ReassertGateTests
     {
         var cfg = Cfg();
         cfg.Find(cfg.CurrentMode)!.ThermalPreset = new(provider, preset);
-        Assert.Null(ReassertGate.TargetMode(cfg));
-        Assert.Contains("no compatible HP thermal preset", ReassertGate.Check(cfg, true, Ok, null, Now, Req(), 35));
+        Assert.Null(HpN1xSustainedProvider.Target(cfg.Find("Performance")!.ThermalPreset));
+        Assert.Contains("no compatible HP thermal preset", ReassertGate.Check(cfg, true, Ok, null, Now, Req(), 35, 72));
     }
 }
 
@@ -539,15 +541,15 @@ public class BatteryTests
         c.Sustained = new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false };
         return c;
     }
-    static readonly Compatibility Ok = new(CompatibilityLevel.Validated, "test");
+    static readonly SustainedSupport Ok = new(new HpN1xSustainedProvider(), new(CompatibilityLevel.Validated, "test"));
 
     [Fact]
     public void GateRefusesHotOrUnknownBattery()
     {
-        var req = new ReassertRequest("id", Fake.T0, "t");
-        Assert.Null(ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, 38));
-        Assert.Contains("battery 46", ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, 46));
-        Assert.Contains("unavailable", ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, null));
+        var req = new ReassertRequest("id", Fake.T0, "t", Ok.Provider!.Id);
+        Assert.Null(ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, 38, 72));
+        Assert.Contains("battery 46", ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, 46, 72));
+        Assert.Contains("unavailable", ReassertGate.Check(Live(), true, Ok, null, Fake.T0, req, null, 72));
     }
 
     [Fact]
@@ -614,11 +616,11 @@ public class RecorderTests
             using (var r = new SustainedRecorder(dir, "day"))
             {
                 Assert.EndsWith("telemetry-day-2.csv", r.CsvPath);
-                r.Write(Fake.S(0, 50) with { BatteryTempC = 38, GpuCoreMv = 805 });
+                r.Write(Fake.S(0, 50) with { BatteryTempC = 38, GpuCoreMv = 805, ProviderId = "test-oem" });
             }
             var lines = File.ReadAllLines(Path.Combine(dir, "telemetry-day-2.csv"));
             Assert.Equal(SustainedRecorder.CsvHeader, lines[0]);
-            Assert.EndsWith(",38,805", lines[1]);
+            Assert.EndsWith(",38,805,test-oem", lines[1]);
             using (var again = new SustainedRecorder(dir, "day")) Assert.EndsWith("telemetry-day-2.csv", again.CsvPath);   // same header: append
         }
         finally { Directory.Delete(dir, true); }

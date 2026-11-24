@@ -117,7 +117,7 @@ internal sealed class AdvancedForm : Form
         drain.Click += (_, _) => MessageBox.Show(this, "Unplug the charger, leave the laptop idle, then run:\n\n  spark draintest\n\nIt applies each profile, waits for it to settle and measures system draw with the battery fuel gauge only.", "Drain test", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         // ---------------- Sustained performance (left, bottom)
-        Add(new Caption("HP sustained performance"), L, 460, 250, 16);
+        Add(new Caption("Sustained performance"), L, 460, 250, 16);
         Text9("Why GPU power drops after a few minutes, NVPCF health, power history, and an opt-in guarded controller.", L, 478, CW, 30, dim: true);
         var sus = Add(new FlatButton { Text = "Sustained performance…" }, L, 512, CW, 28);
         sus.Click += (_, _) => _main.OpenSustained();

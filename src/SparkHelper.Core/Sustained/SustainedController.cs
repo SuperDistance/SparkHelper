@@ -25,16 +25,16 @@ public sealed record ControllerEvent(DateTime Time, string Kind, string Message)
 public sealed record ReassertTicket(bool Accepted, string Message, DateTime At, string Id = "");
 public sealed record ReassertOutcome(bool Ok, string Message, DateTime At);
 
-/// <summary>Re-sends the active HP thermal profile (WMI 0x4C → \_SB.WMID.STPS). Implementations must be rate-limited too.</summary>
+/// <summary>Reasserts the active thermal preset through the selected OEM provider. Implementations must be rate-limited too.</summary>
 public interface IProfileReasserter
 {
-    ReassertTicket Start(string reason, DateTime now);
+    ReassertTicket Start(string providerId, string reason, DateTime now);
     /// <summary>Null while the write is pending.</summary>
     ReassertOutcome? Poll(ReassertTicket ticket, DateTime now);
 }
 
 /// <summary>
-/// Guarded controller for the HP N1X platform power-policy decline. It acts only in <see cref="SustainedMode.Experimental"/>
+/// Guarded controller for provider-detected power-policy declines. It acts only in <see cref="SustainedMode.Experimental"/>
 /// on validated hardware, on AC, with fresh SoC temperature telemetry below the guard, after the decline signature held
 /// for <see cref="SustainedSettings.TriggerHoldSec"/>, at most once per <see cref="SustainedSettings.MinIntervalSec"/> and
 /// <see cref="SustainedSettings.MaxWritesPerHour"/>; every write is verified in telemetry, and repeated failures fault.
@@ -45,9 +45,9 @@ public sealed class SustainedController
 {
     readonly IProfileReasserter _reasserter;
     readonly Func<SustainedSettings> _settings;
-    readonly Func<Compatibility> _compat;
+    readonly Func<SustainedSupport> _support;
     readonly Func<uint?> _capMhz;
-    readonly Func<FirmwareThermal?> _fanMode;
+    readonly Func<ThermalPresetSelection?> _preset;
     readonly List<SustainedSample> _history = new();
     readonly List<ControllerEvent> _events = new();
     readonly List<DateTime> _writes = new();
@@ -74,19 +74,17 @@ public sealed class SustainedController
     bool _stopped, _batteryHot;
     DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom;
     ReassertTicket? _ticket;
-    double _preGpuW, _preReliability;
-    /// <summary>GPU power reached after the last verified recovery: the "full budget" reference for early detection.</summary>
-    double? _refGpuW;
+    IReadOnlyList<SustainedSample> _before = [];
+    ISustainedProvider? _lastProvider;
+    /// <summary>Reference returned by the provider after its last verified recovery.</summary>
+    double? _reference;
     string? _dropReason;
 
-    /// <summary>Early signature: GPU still power-capped and busy, not heating, but ≥10 % below the post-recovery power.</summary>
-    public const double BudgetDropFraction = 0.10;
-
-    public SustainedController(IProfileReasserter reasserter, Func<SustainedSettings> settings, Func<Compatibility> compat,
-                               Func<uint?>? capMhz = null, Func<FirmwareThermal?>? fanMode = null)
+    public SustainedController(IProfileReasserter reasserter, Func<SustainedSettings> settings, Func<SustainedSupport> support,
+                               Func<uint?>? capMhz = null, Func<ThermalPresetSelection?>? preset = null)
     {
-        _reasserter = reasserter; _settings = settings; _compat = compat;
-        _capMhz = capMhz ?? (() => null); _fanMode = fanMode ?? (() => null);
+        _reasserter = reasserter; _settings = settings; _support = support;
+        _capMhz = capMhz ?? (() => null); _preset = preset ?? (() => null);
     }
 
     /// <summary>Feed every telemetry sample (about every <see cref="SustainedSettings.SampleSec"/> seconds).</summary>
@@ -96,13 +94,28 @@ public sealed class SustainedController
         var prev = _history.Count > 0 ? _history[^1] : null;
         _history.Add(s);
         _history.RemoveAll(x => now - x.Time > HistoryLength);
-        var cfg = _settings().Normalized();
+        var support = _support();
+        var provider = support.Provider;
+        if (_lastProvider != provider)
+        {
+            if (_lastProvider is not null)
+            {
+                Revalidate(now, "Sustained provider changed.");
+                _history.Clear();
+                _history.Add(s);
+            }
+            _lastProvider = provider;
+            _signatureSince = null;
+            _reference = null;
+        }
+        var cfg = _settings().ForProvider(provider?.Id);
+        var preset = _preset();
         // Only samples after the last decision count: the pre-write limit must not re-trigger once the platform recovered.
         var window = _history.Where(x => now - x.Time <= ClassifyWindow && (_lastWrite is not DateTime lw0 || x.Time > lw0)).ToList();
-        LastClassification = ThrottleClassifier.Classify(window, _capMhz(), _fanMode());
+        LastClassification = support.Classify(window, _capMhz(), preset);
 
         TrackTemperature(s, cfg);
-        if (State == ControllerState.Recovering) { StepRecovering(s, cfg); return; }   // a write in flight is always seen through
+        if (State == ControllerState.Recovering) { StepRecovering(s, cfg, provider!); return; }   // a write in flight is always seen through
         if (_stopped) { Set(ControllerState.Disabled, "emergency stop: telemetry only"); return; }
         if (State == ControllerState.Fault) return;
 
@@ -110,44 +123,42 @@ public sealed class SustainedController
         if (prev is not null && now - prev.Time > TimeSpan.FromSeconds(cfg.SampleSec * 3 + 2))
             _revalidateUntil = now + TimeSpan.FromSeconds(Math.Max(30, cfg.SampleSec * 5));
 
-        if (Blocked(s, cfg, now) is string why) { _signatureSince = null; Set(why.StartsWith("thermal") ? ControllerState.ThermalHold : ControllerState.Monitoring, why); return; }
+        if (Blocked(s, cfg, now, support, preset) is string why) { _signatureSince = null; Set(why.StartsWith("thermal") ? ControllerState.ThermalHold : ControllerState.Monitoring, why); return; }
         if (_lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(cfg.MinIntervalSec))
-        { Set(ControllerState.Cooldown, $"next write allowed in {(lw + TimeSpan.FromSeconds(cfg.MinIntervalSec) - now).TotalSeconds:0} s"); TrackSignature(now, window); return; }
+        { Set(ControllerState.Cooldown, $"next write allowed in {(lw + TimeSpan.FromSeconds(cfg.MinIntervalSec) - now).TotalSeconds:0} s"); TrackSignature(now, window, provider!); return; }
 
         Set(ControllerState.Armed, "watching for the power-policy decline");
-        if (!TrackSignature(now, window) || now - _signatureSince!.Value < TimeSpan.FromSeconds(cfg.TriggerHoldSec)) return;
+        if (!TrackSignature(now, window, provider!) || now - _signatureSince!.Value < TimeSpan.FromSeconds(cfg.TriggerHoldSec)) return;
 
         _writes.RemoveAll(w => now - w > TimeSpan.FromHours(1));
         if (_writes.Count >= cfg.MaxWritesPerHour) { Set(ControllerState.Cooldown, $"hourly write limit ({cfg.MaxWritesPerHour}) reached"); return; }
 
         string reason = _dropReason ?? LastClassification!.Explanation;
-        var recent = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(10) && x.Busy).ToList();
-        _preGpuW = recent.Where(x => x.GpuW is not null).Select(x => x.GpuW!.Value).DefaultIfEmpty().Average();
-        _preReliability = recent.Count == 0 ? 0 : recent.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)recent.Count;
+        _before = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(10)).ToArray();
         _lastWrite = now; _writes.Add(now); _signatureSince = null;
 
         if (!cfg.WritesEnabled)
         {
             DryRunDecisions++;
-            Raise(now, "dry-run", $"Would re-send the HP thermal profile now (GPU {_preGpuW:0} W): {reason}");
+            Raise(now, "dry-run", $"Would re-send the {provider!.Id} thermal preset now: {reason}");
             Set(ControllerState.Cooldown, "dry run: decision logged, nothing written");
             return;
         }
         Attempts++;
-        _ticket = _reasserter.Start(reason, now);
+        _ticket = _reasserter.Start(provider!.Id, reason, now);
         if (!_ticket.Accepted) { Fail(now, cfg, $"re-send not started: {_ticket.Message}"); return; }
-        Raise(now, "write", $"Re-sending the HP thermal profile (GPU {_preGpuW:0} W, {_ticket.Message}): {reason}");
+        Raise(now, "write", $"Re-sending the {provider.Id} thermal preset ({_ticket.Message}): {reason}");
         Set(ControllerState.Recovering, "waiting for the tuning helper");
     }
 
-    string? Blocked(SustainedSample s, SustainedSettings cfg, DateTime now)
+    string? Blocked(SustainedSample s, SustainedSettings cfg, DateTime now, SustainedSupport support, ThermalPresetSelection? preset)
     {
         if (cfg.Mode != SustainedMode.Experimental) return $"mode {cfg.Mode}: no automatic writes";
-        var compat = _compat();
-        if (!compat.ControlAllowed) return compat.Reason;
+        if (!support.Available) return support.Compatibility.Reason;
+        if (support.Provider!.Refusal(preset) is string refusal) return refusal;
         if (s.OnAc is null) return "AC status unknown: no writes";
         if (s.OnAc == false) return "on battery: no writes";
-        if (s.SocTempC is null) return "SoC temperature unavailable: no writes";
+        if (s.SocTempC is not double soc || !double.IsFinite(soc) || soc <= 0) return "SoC temperature unavailable: no writes";
         if (State == ControllerState.ThermalHold || s.SocTempC >= cfg.SuspendC)
         {
             if (s.SocTempC >= cfg.SuspendC) _coolBelowSince = null;
@@ -168,37 +179,15 @@ public sealed class SustainedController
         return null;
     }
 
-    bool TrackSignature(DateTime now, IReadOnlyList<SustainedSample> window)
+    bool TrackSignature(DateTime now, IReadOnlyList<SustainedSample> window, ISustainedProvider provider)
     {
-        bool drop = BudgetDrop(now, window);   // always evaluated: it also sets the explanation
-        bool sig = drop || LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.PolicyDecline;
-        if (!sig) { _signatureSince = null; return false; }
+        _dropReason = window.Count == 0 ? null : provider.DetectDecline(window, LastClassification!, _lastWrite, _reference);
+        if (_dropReason is null) { _signatureSince = null; return false; }
         _signatureSince ??= now;
         return true;
     }
 
-    /// <summary>
-    /// The decline starts ~2 min after each write and runs ~0.1 W/s. The slope test needs ~60 s of decline; comparing with
-    /// the power the GPU reached after the last verified recovery catches it after ~5 W. Requires the GPU to stay busy and
-    /// power-capped (0x4, so a lighter workload does not count) and the SoC not to be heating up (not a thermal response).
-    /// </summary>
-    bool BudgetDrop(DateTime now, IReadOnlyList<SustainedSample> window)
-    {
-        _dropReason = null;
-        if (_refGpuW is not double reference || _lastWrite is not DateTime lw || now - lw < TimeSpan.FromSeconds(45)) return false;
-        if (LastClassification?.Kind is Bottleneck.Thermal or Bottleneck.ConfiguredCap or Bottleneck.OemQuietMode or Bottleneck.Idle) return false;
-        var recent = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(20)).ToList();
-        if (recent.Count < 4 || !recent.All(x => x.Busy && x.GpuW is not null)) return false;
-        if (recent.Count(x => x.HasReason(ThrottleClassifier.SwPowerCap)) < recent.Count * 0.7) return false;
-        double avg = recent.Average(x => x.GpuW!.Value);
-        if (avg > reference * (1 - BudgetDropFraction)) return false;
-        var minute = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(60)).ToList();
-        if (ThrottleClassifier.Slope(minute, x => x.SocTempC) is double heat && heat > 0.02) return false;
-        _dropReason = $"GPU {avg:0} W is {1 - avg / reference:P0} below the {reference:0} W reached after the last re-send, still power-capped and not heating: the platform budget is shrinking again.";
-        return true;
-    }
-
-    void StepRecovering(SustainedSample s, SustainedSettings cfg)
+    void StepRecovering(SustainedSample s, SustainedSettings cfg, ISustainedProvider provider)
     {
         var now = s.Time;
         if (_verifyFrom is null)
@@ -225,28 +214,20 @@ public sealed class SustainedController
         if (now - _verifyFrom.Value < TimeSpan.FromSeconds(cfg.VerifySec)) return;
 
         var after = _history.Where(x => x.Time >= _verifyFrom.Value).ToList();
-        var busy = after.Where(x => x.Busy).ToList();
+        var verdict = provider.Verify(_before, after, _reference);
         _verifyFrom = null; _ticket = null;
-        if (busy.Count < Math.Max(3, after.Count / 2))
+        if (verdict.Recovered is null)
         {
-            Raise(now, "inconclusive", "GPU load stopped during verification; recovery not judged.");
-            Set(ControllerState.Cooldown, "verification inconclusive (GPU not busy)");
-            return;
+            Raise(now, "inconclusive", verdict.Message);
+            Set(ControllerState.Cooldown, "verification inconclusive");
         }
-        var tail = busy.Skip(busy.Count / 2).ToList();
-        double post = tail.Where(x => x.GpuW is not null).Select(x => x.GpuW!.Value).DefaultIfEmpty().Average();
-        double rel = busy.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)busy.Count;
-        // Recovered = clearly more power than before (+4 W, above sample noise), or back at the power the last verified
-        // recovery reached (an early trigger starts only ~10 % below it), or the 0x400 limit cleared.
-        bool powerUp = post >= _preGpuW + 4 || (_refGpuW is double reference && post >= reference * 0.95 && post > _preGpuW);
-        bool limitCleared = _preReliability >= 0.6 && rel <= 0.2;
-        if (powerUp || limitCleared)
+        else if (verdict.Recovered.Value)
         {
-            Successes++; ConsecutiveFailures = 0; _refGpuW = post;
-            LastRecovery = Raise(now, "recovered", $"Recovered: GPU {_preGpuW:0} → {post:0} W, 0x400 {_preReliability:P0} → {rel:P0}.");
+            Successes++; ConsecutiveFailures = 0; _reference = verdict.Reference;
+            LastRecovery = Raise(now, "recovered", verdict.Message);
             Set(ControllerState.Cooldown, "recovered; minimum interval before the next write");
         }
-        else Fail(now, cfg, $"no recovery: GPU {_preGpuW:0} → {post:0} W, 0x400 {_preReliability:P0} → {rel:P0}");
+        else Fail(now, cfg, verdict.Message);
     }
 
     void Fail(DateTime now, SustainedSettings cfg, string message)
@@ -254,7 +235,7 @@ public sealed class SustainedController
         _ticket = null; _verifyFrom = null;
         ConsecutiveFailures++; TotalFailures++;
         LastRecovery = Raise(now, "failed", message);
-        _refGpuW = null;
+        _reference = null;
         if (ConsecutiveFailures >= cfg.MaxFailures)
         {
             Raise(now, "fault", $"{ConsecutiveFailures} consecutive failures: automatic writes stopped until acknowledged.");
@@ -291,12 +272,14 @@ public sealed class SustainedController
     public void Acknowledge(DateTime now) => Start(now);
 
     /// <summary>System resumed from sleep: in-flight state is dropped and telemetry is revalidated before any write.</summary>
-    public void OnResume(DateTime now)
+    public void OnResume(DateTime now) => Revalidate(now, "System resumed.");
+
+    void Revalidate(DateTime now, string reason)
     {
-        if (State == ControllerState.Recovering) { _ticket = null; _verifyFrom = null; Raise(now, "inconclusive", "Sleep during verification."); }
-        _signatureSince = null; _refGpuW = null; _revalidateUntil = now + RevalidateAfterResume;
-        if (State is ControllerState.Recovering or ControllerState.Armed or ControllerState.Cooldown) Set(ControllerState.Monitoring, "revalidating after resume");
-        Raise(now, "resume", "System resumed: revalidating for 60 s before any write.");
+        if (State == ControllerState.Recovering) { _ticket = null; _verifyFrom = null; Raise(now, "inconclusive", reason + " Recovery verification interrupted."); }
+        _signatureSince = null; _reference = null; _revalidateUntil = now + RevalidateAfterResume;
+        if (State is ControllerState.Recovering or ControllerState.Armed or ControllerState.Cooldown) Set(ControllerState.Monitoring, "revalidating telemetry");
+        Raise(now, "resume", reason + " Revalidating for 60 s before any write.");
     }
 
     void Set(ControllerState st, string reason)
