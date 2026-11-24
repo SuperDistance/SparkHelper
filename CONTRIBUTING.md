@@ -24,6 +24,8 @@ If you are comparing profiles, include `spark perftest` results and record your 
 
 SparkHelper ships OEM thermal controls as built-in providers. Start with the HP adapter and the hardware-free test provider. The contributor guide walks through probing a machine, describing its presets, registering the adapter and testing its behavior. [Thermal preset providers](docs/THERMAL-PROVIDERS.md)
 
+For sustained performance, add a provider for the validated hardware, sensors and recovery policy. [Sustained provider contract and test example](docs/THERMAL-PROVIDERS.md#add-a-sustained-performance-provider)
+
 ## Development
 
 Use the .NET 10 SDK that matches your machine's Windows architecture (x64 or Arm64). From the repository root, run the same build, unit tests and CLI self-test used in CI. The self-test uses sample parsing and planning data and can run without an RTX Spark device. [Microsoft .NET downloads](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)

@@ -41,7 +41,7 @@ SparkHelper.exe (tray, WinForms)      spark.exe (CLI)            Scheduled task 
 
 ## Thermal preset providers
 
-The tray, CLI and privileged helper share a registry of built-in thermal preset providers. A saved preset identifies its provider and preset. Each process resolves it against the hardware it detects. On an unmatched machine, profile application can still apply Windows settings and report the thermal step as skipped. The HP sustained-performance controller has a separate model and firmware validation path. [Adding a thermal preset provider](THERMAL-PROVIDERS.md)
+The tray, CLI and privileged helper share a registry of built-in thermal preset providers. A saved preset identifies its provider and preset. Each process resolves it against the hardware it detects. On an unmatched machine, profile application can still apply Windows settings and report the thermal step as skipped. Sustained performance resolves a separate provider for firmware validation, sensors, decline detection and recovery. The elevated helper checks the local provider against the request and saved approval before dispatch. [Adding a thermal preset provider](THERMAL-PROVIDERS.md)
 
 ## Config migrations
 

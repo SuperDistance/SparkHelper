@@ -172,11 +172,11 @@ internal sealed class SustainedForm : Form
         _classDetail = Line(readings, tip: "GPU limit inferred from telemetry.", dim: true, space: 8);
         _gpu = Line(readings, tip: "GPU power, clock, utilisation and NVML clock-event reasons. 0x4 is normal power sharing. 0x400 is the platform limit.");
         _soc = Line(readings, tip: "Measured power of the parts with meters, including the CPU, GPU and NPU.");
-        _temps = Line(readings, tip: "SoC temperature from HP TSOC, GPU temperature from NVML, and battery pack temperature from HP WMI.");
+        _temps = Line(readings, tip: "SoC temperature from thermal sensors, GPU temperature from NVML, and battery pack temperature from the tuning helper.");
         _pl = Line(readings, tip: "PL1 is the SoC's sustained power limit. PL2 is the short-term limit.", dim: true);
         _fan = Line(readings, dim: true, space: 10);
         Line(readings, "Hardware", size: 11);
-        _support = Line(readings, tip: "Firmware writes require the HP OmniBook X 14 (board 8F22) and a BIOS and DSDT with a verified STPS handler.");
+        _support = Line(readings, tip: "Firmware writes require a sustained provider validated for this laptop and firmware.");
         _platform = Line(readings, tip: "Model, BIOS, Windows build and NVIDIA driver.", dim: true);
         _nvpcf = Line(readings, tip: "NVIDIA Platform Controllers and Framework (ACPI\\NVDA0820) coordinates the SoC power budget with the firmware.");
         _ac = Line(readings, tip: "Automatic writes require Windows to confirm AC power.");
@@ -185,8 +185,8 @@ internal sealed class SustainedForm : Form
         details.Controls.Add(controller, 1, 0);
         Line(controller, "Performance mode", size: 11);
         _monitor = ActionButton("Monitor only", () => SetMode(SustainedMode.MonitorOnly), "Collects telemetry and shows the GPU bottleneck.");
-        _oem = ActionButton("OEM Performance", () => SetMode(SustainedMode.OemPerformance), "Selects HP’s Performance thermal profile once.");
-        _experimental = ActionButton("Experimental", () => SetMode(SustainedMode.Experimental), "Re-sends the HP profile when the power-policy decline is detected and automatic writes are enabled.");
+        _oem = ActionButton("OEM Performance", () => SetMode(SustainedMode.OemPerformance), "Selects the OEM performance thermal profile once.");
+        _experimental = ActionButton("Experimental", () => SetMode(SustainedMode.Experimental), "Re-sends the active thermal preset when the power-policy decline is detected and automatic writes are enabled.");
         AddButtons(controller, [_monitor, _oem, _experimental], [31, 42, 27]);
         _modeLbl = Line(controller, dim: true);
 
@@ -200,14 +200,14 @@ internal sealed class SustainedForm : Form
         _dryRun = new CheckBox
         {
             Text = "Dry run (log decisions only)", AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10), FlatStyle = FlatStyle.Flat,
-            AccessibleDescription = "Experimental mode records decisions without re-sending the HP profile when dry run is on."
+            AccessibleDescription = "Experimental mode records decisions without re-sending the active thermal preset when dry run is on."
         };
         AddRow(controller, _dryRun);
         _dryRun.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
             bool dry = _dryRun.Checked;
-            var c = SustainedManager.SetApproval(_host.Cfg.Sustained.ExperimentalApproved, dry);
+            var c = SustainedManager.SetApproval(_host.Support, _host.Cfg.Sustained.ApprovedFor(_host.Support.Provider?.Id), dry);
             _host.InvalidateConfig(); _main.Cfg = c;
             Status(dry ? "Dry run on." : "Dry run off.");
             Refresh2();
@@ -215,7 +215,7 @@ internal sealed class SustainedForm : Form
         Line(controller, "Controller", size: 11);
         _writeDetail = Line(controller);
         _counts = Line(controller, tip: "Writes requested, verified recoveries, failures and dry-run decisions since the app started.");
-        _lastRec = Line(controller, tip: "Last recovery attempt and verification using GPU power and NVML reason 0x400 before and after the write.", dim: true);
+        _lastRec = Line(controller, tip: "Last recovery attempt and verification using the provider’s telemetry before and after the write.", dim: true);
         _guards = Line(controller, dim: true, space: 6);
         _start = ActionButton("Re-arm / acknowledge", () =>
         {
@@ -271,7 +271,7 @@ internal sealed class SustainedForm : Form
         _loading = true;
         try
         {
-            var id = _host.Identity; var compat = _host.Compat; var cfg = _host.Cfg; var s = cfg.Sustained.Normalized();
+            var id = _host.Identity; var compat = _host.Compat; var cfg = _host.Cfg; var s = cfg.Sustained.ForProvider(_host.Support.Provider?.Id);
             var ctl = _host.Controller;
             var last = ctl.History.Count > 0 ? ctl.History[^1] : null;
             _support.Text = $"{compat.Level switch { CompatibilityLevel.Validated => "✔ Validated", CompatibilityLevel.UnverifiedFirmware => "◐ Unverified firmware", _ => "✖ Unsupported" }}: {compat.Reason}";
@@ -305,14 +305,15 @@ internal sealed class SustainedForm : Form
             _modeLbl.Text = s.Mode switch
             {
                 SustainedMode.MonitorOnly => "Monitor only collects telemetry and diagnoses GPU limits. The selected profile still controls fan mode.",
-                SustainedMode.OemPerformance => "OEM Performance selects the HP Performance thermal profile once.",
-                _ => "Experimental selects the HP Performance thermal profile when enabled. Automatic re-sends require approval and dry run off.",
+                SustainedMode.OemPerformance => "OEM Performance selects the OEM performance thermal profile once.",
+                _ => "Experimental selects the OEM performance thermal profile when enabled. Automatic re-sends require approval and dry run off.",
             };
             _approval.Text = s.ExperimentalApproved ? "Experimental writes approved" : "Approval required for Experimental writes";
             _approve.Text = s.ExperimentalApproved ? "Withdraw" : "Approve…";
             _approve.Enabled = compat.ControlAllowed || s.ExperimentalApproved;
             _dryRun.Checked = s.DryRun;
             _dryRun.Visible = s.ExperimentalApproved;
+            _dryRun.Enabled = compat.ControlAllowed;
 
             _guards.Text = $"AC only · SoC below {s.SuspendC:0}\u00a0°C · Battery below {s.BatteryMaxC:0}\u00a0°C{Environment.NewLine}" +
                 $"At least {s.MinIntervalSec}\u00a0s between writes · Stops after {s.MaxFailures} consecutive failures";
@@ -333,10 +334,10 @@ internal sealed class SustainedForm : Form
             ControllerState.Recovering => (settings.WritesEnabled && compat.ControlAllowed ? "On · Recovering" : "Off · Checking recovery", ctl.StateReason, Theme.Warn),
             _ when settings.Mode == SustainedMode.MonitorOnly => ("Off · Monitor only", "Monitoring telemetry.", Theme.Fg),
             _ when !compat.ControlAllowed => ("Off · Platform unsupported", compat.Reason, Theme.Warn),
-            _ when settings.Mode == SustainedMode.OemPerformance => ("Off · OEM Performance", "This mode selects the HP Performance profile once.", Theme.Fg),
+            _ when settings.Mode == SustainedMode.OemPerformance => ("Off · OEM Performance", "This mode selects the OEM performance profile once.", Theme.Fg),
             ControllerState.ThermalHold => (settings.WritesEnabled ? "Paused · Thermal hold" : "Off · Thermal hold", ctl.StateReason, Theme.Warn),
             ControllerState.Fault => (settings.WritesEnabled ? "Paused · Controller fault" : "Off · Controller fault", ctl.StateReason, Theme.Warn),
-            _ when !settings.WritesEnabled => ("Off · Dry run", "The controller logs when it would re-send the HP profile.", Theme.Fg),
+            _ when !settings.WritesEnabled => ("Off · Dry run", "The controller logs when it would re-send the active thermal preset.", Theme.Fg),
             ControllerState.Armed => ("On · Armed", ctl.StateReason, Theme.Warn),
             ControllerState.Cooldown => ("On · Cooling down", ctl.StateReason, Theme.Warn),
             _ => ("Paused · Checking conditions", ctl.StateReason, Theme.Fg),
@@ -349,20 +350,21 @@ internal sealed class SustainedForm : Form
         Bottleneck.Unconstrained => "No limit reported",
         Bottleneck.PowerShare => "Normal SoC power sharing",
         Bottleneck.PolicyDecline => "Platform power-policy decline",
+        Bottleneck.UnconfirmedPlatformLimit => "Platform limit signal unconfirmed",
         Bottleneck.PlatformLimit => "Platform power-policy limit",
         Bottleneck.Thermal => "Thermal limit",
         Bottleneck.ConfiguredCap => "Profile GPU clock cap",
-        Bottleneck.OemQuietMode => "HP Cool/Quiet power limit",
+        Bottleneck.OemQuietMode => "OEM preset power limit",
         _ => b.ToString(),
     };
 
     void SetMode(SustainedMode m)
     {
-        if (m == SustainedMode.Experimental && !_host.Cfg.Sustained.ExperimentalApproved)
+        if (m == SustainedMode.Experimental && !_host.Cfg.Sustained.ApprovedFor(_host.Support.Provider?.Id))
             Status("Experimental mode starts in dry run. Approve to allow real writes.");
-        var (cfg, msg) = SustainedManager.SetMode(m, _host.Compat);
+        var (cfg, msg, success) = SustainedManager.SetMode(m, _host.Support);
         _host.InvalidateConfig(); _main.Cfg = cfg;
-        if (m != SustainedMode.MonitorOnly && cfg.Sustained.Mode == m && _host.Compat.ControlAllowed) _host.Controller.Start(DateTime.Now);
+        if (m != SustainedMode.MonitorOnly && success) _host.Controller.Start(DateTime.Now);
         Status(msg);
         Refresh2();
     }
@@ -370,17 +372,25 @@ internal sealed class SustainedForm : Form
     void Approve()
     {
         var cfg = _host.Cfg;
-        if (cfg.Sustained.ExperimentalApproved)
+        var support = _host.Support;
+        if (cfg.Sustained.ApprovedFor(support.Provider?.Id))
         {
-            _main.Cfg = SustainedManager.SetApproval(false, true);
+            _main.Cfg = SustainedManager.SetApproval(null, false, true);
             _host.InvalidateConfig();
             Status("Approval withdrawn: dry run.");
             Refresh2();
             return;
         }
-        if (MessageBox.Show(this, SustainedManager.ApprovalText + "\n\nApprove re-sending the HP thermal profile on this laptop?\n(It starts in dry run; turn dry run off to write.)",
+        if (!support.Available) { Status(support.Compatibility.Reason); return; }
+        if (MessageBox.Show(this, support.Provider!.ApprovalText + "\n\nApprove re-sending the active thermal preset on this laptop?\n(It starts in dry run; turn dry run off to write.)",
                 "Approve experimental sustained performance", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        _main.Cfg = SustainedManager.SetApproval(true, dryRun: true);
+        if (!_host.Support.Available || _host.Support.Provider?.Id != support.Provider.Id)
+        {
+            Status("Sustained provider changed. Review support before approving.");
+            Refresh2();
+            return;
+        }
+        _main.Cfg = SustainedManager.SetApproval(support, true, dryRun: true);
         _host.InvalidateConfig();
         Status("Approved (dry run on). Turn dry run off to let the controller write.");
         Refresh2();
@@ -391,7 +401,7 @@ internal sealed class SustainedForm : Form
         _main.Cfg = SustainedManager.EmergencyStop();
         _host.InvalidateConfig();
         _host.Controller.EmergencyStop(DateTime.Now);
-        Status("Emergency stop: monitor only, approval withdrawn, dry run on. HP firmware keeps its own thermal control.");
+        Status("Emergency stop: monitor only, approval withdrawn, dry run on. System firmware keeps its own thermal control.");
         Refresh2();
     }
 

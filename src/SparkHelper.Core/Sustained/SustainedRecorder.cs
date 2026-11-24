@@ -11,7 +11,7 @@ namespace SparkHelper.Core.Sustained;
 public sealed class SustainedRecorder : IDisposable
 {
     public static string Folder => Path.Combine(AppConfig.Folder, "sustained");
-    public const string CsvHeader = "time,ac,gpu_w,gpu_mhz,gpu_util,gpu_c,pstate,reasons,cpu_w,npu_w,measured_soc_w,soc_c,pl1_w,pl2_w,fan_rpm,class,state,battery_c,gpu_mv";
+    public const string CsvHeader = "time,ac,gpu_w,gpu_mhz,gpu_util,gpu_c,pstate,reasons,cpu_w,npu_w,measured_soc_w,soc_c,pl1_w,pl2_w,fan_rpm,class,state,battery_c,gpu_mv,sustained_provider";
 
     readonly StreamWriter _csv;
     readonly StreamWriter _events;
@@ -54,7 +54,7 @@ public sealed class SustainedRecorder : IDisposable
             s.Time.ToString("o", CultureInfo.InvariantCulture), s.OnAc is bool a ? (a ? "1" : "0") : "",
             F(s.GpuW), U(s.GpuMhz), U(s.GpuUtil), U(s.GpuTempC), s.PState?.ToString(CultureInfo.InvariantCulture) ?? "",
             s.Reasons is ulong r ? $"0x{r:X}" : "", F(s.CpuW), F(s.NpuW), F(s.MeasuredSocW), F(s.SocTempC, "0.0"),
-            F(s.Pl1W), F(s.Pl2W), F(s.FanRpm), kind?.ToString() ?? "", state?.ToString() ?? "", F(s.BatteryTempC, "0"), F(s.GpuCoreMv, "0"));
+            F(s.Pl1W), F(s.Pl2W), F(s.FanRpm), kind?.ToString() ?? "", state?.ToString() ?? "", F(s.BatteryTempC, "0"), F(s.GpuCoreMv, "0"), s.ProviderId ?? "");
     }
 
     public void Write(ControllerEvent e) =>

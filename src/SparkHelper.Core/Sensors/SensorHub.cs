@@ -53,10 +53,7 @@ public sealed class SensorHub : IDisposable
             string p = $@"\Processor Information({cpu.Group},{cpu.Index})\% Processor Utility";
             if (_pdh.Add(p)) _cores.Add((p, cpu));
         }
-        // High Precision Temperature is in tenths of a Kelvin; fall back to whole Kelvin.
-        var hp = PdhQuery.Expand(@"\Thermal Zone Information(*)\High Precision Temperature");
-        if (hp.Count > 0) foreach (var p in hp) { if (_pdh.AddLocalized(p)) _zones.Add((p, PdhQuery.InstanceOf(p), true)); }
-        else foreach (var p in PdhQuery.Expand(@"\Thermal Zone Information(*)\Temperature")) { if (_pdh.AddLocalized(p)) _zones.Add((p, PdhQuery.InstanceOf(p), false)); }
+        AddThermalCounters(_pdh, _zones);
         _pdh.Collect();   // rate counters need a first sample
     }
 
@@ -77,15 +74,36 @@ public sealed class SensorHub : IDisposable
             Power = rail ?? _frameView.Reading ?? NvidiaFallback()?.Reading,
         };
 
+        double? meter = _pdh.Get(PowerMeter) is double mw && mw > 0 ? mw / 1000.0 : null;
+        return new SensorSnapshot(DateTime.Now, cpu, Nvml.Read(), ReadBattery(), meter, ReadZones(_pdh, _zones));
+    }
+
+    static void AddThermalCounters(PdhQuery query, List<(string Path, string Name, bool Tenths)> zones)
+    {
+        // High Precision Temperature is in tenths of a Kelvin; fall back to whole Kelvin.
+        var hp = PdhQuery.Expand(@"\Thermal Zone Information(*)\High Precision Temperature");
+        if (hp.Count > 0) foreach (var p in hp) { if (query.AddLocalized(p)) zones.Add((p, PdhQuery.InstanceOf(p), true)); }
+        else foreach (var p in PdhQuery.Expand(@"\Thermal Zone Information(*)\Temperature")) { if (query.AddLocalized(p)) zones.Add((p, PdhQuery.InstanceOf(p), false)); }
+    }
+
+    static Dictionary<string, double> ReadZones(PdhQuery query, List<(string Path, string Name, bool Tenths)> counters)
+    {
         var zones = new Dictionary<string, double>();
-        foreach (var z in _zones)
+        foreach (var z in counters)
         {
-            if (_pdh.Get(z.Path) is double k && k > 0)
+            if (query.Get(z.Path) is double k && k > 0)
                 zones[z.Name] = Math.Round((z.Tenths ? k / 10.0 : k) - 273.15, 1);
         }
+        return zones;
+    }
 
-        double? meter = _pdh.Get(PowerMeter) is double mw && mw > 0 ? mw / 1000.0 : null;
-        return new SensorSnapshot(DateTime.Now, cpu, Nvml.Read(), ReadBattery(), meter, zones);
+    internal static IReadOnlyDictionary<string, double> ReadThermalZones()
+    {
+        using var query = new PdhQuery();
+        var counters = new List<(string Path, string Name, bool Tenths)>();
+        AddThermalCounters(query, counters);
+        query.Collect();
+        return ReadZones(query, counters);
     }
 
     static double? Avg(IEnumerable<double?> values)

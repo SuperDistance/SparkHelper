@@ -1,5 +1,3 @@
-using SparkHelper.Core.Platform;
-
 namespace SparkHelper.Core.Sustained;
 
 public enum Bottleneck
@@ -29,6 +27,8 @@ public enum Bottleneck
     ConfiguredCap,
     /// <summary>HP Cool/Quiet fan mode: power-limited tables (P8 ~800 MHz).</summary>
     OemQuietMode,
+    /// <summary>A reported limit lacks the OEM-specific evidence needed for recovery.</summary>
+    UnconfirmedPlatformLimit,
 }
 
 public sealed record Classification(Bottleneck Kind, string Explanation, double? GpuSlopeWPerS = null, double? Reliability = null);
@@ -42,7 +42,7 @@ public static class ThrottleClassifier
     public const ulong SwPowerCap = 0x4, HwSlowdown = 0x8, SwThermal = 0x20, HwThermal = 0x40, Reliability = 0x400;
     public const double ThermalC = 95;
 
-    public static Classification Classify(IReadOnlyList<SustainedSample> window, uint? capMhz = null, FirmwareThermal? fanMode = null)
+    public static Classification Classify(IReadOnlyList<SustainedSample> window, uint? capMhz = null, string? powerLimitedPreset = null)
     {
         var busy = window.Where(s => s.Busy).ToList();
         if (busy.Count < 3 || busy.Count < window.Count / 2)
@@ -56,8 +56,8 @@ public static class ThrottleClassifier
         double gpuW = busy.Where(s => s.GpuW is not null).Select(s => s.GpuW!.Value).DefaultIfEmpty().Average();
         double mhz = busy.Where(s => s.GpuMhz is not null).Select(s => (double)s.GpuMhz!.Value).DefaultIfEmpty().Average();
 
-        if (HpThermalProfile.LimitsPower(fanMode) && busy.Count(s => s.PState == 8) > busy.Count / 2)
-            return new(Bottleneck.OemQuietMode, $"HP fan mode {fanMode} is a power-limited table (GPU P8, {mhz:0} MHz).", slope, rel);
+        if (powerLimitedPreset is not null && busy.Count(s => s.PState == 8) > busy.Count / 2)
+            return new(Bottleneck.OemQuietMode, $"{powerLimitedPreset} is a power-limited table (GPU P8, {mhz:0} MHz).", slope, rel);
         if (temp >= ThermalC || therm >= 0.3)
             return new(Bottleneck.Thermal, $"Thermal: SoC {temp:0} °C{(therm >= 0.3 ? ", NVML thermal slowdown" : "")}. Let the firmware cool it.", slope, rel);
         if (capMhz is uint cap and > 0 && mhz > 0 && Math.Abs(mhz - cap) <= 60)
@@ -68,8 +68,7 @@ public static class ThrottleClassifier
                         last30.Count(x => x.HasReason(Reliability)) >= last30.Count * 0.8;
         if (rel >= 0.6 || floorNow)
             return new(Bottleneck.PlatformLimit,
-                $"Platform power-policy limit: NVML reason 0x400 in {rel:P0} of busy samples, GPU {gpuW:0} W at {mhz:0} MHz, SoC {temp:0} °C (not thermal). " +
-                "On the HP N1X this is the PL1 floor after the decline (inferred; PL1 is not readable on Windows).", slope, rel);
+                $"Platform power-policy limit: NVML reason 0x400 in {rel:P0} of busy samples, GPU {gpuW:0} W at {mhz:0} MHz, SoC {temp:0} °C. The platform limit is inferred from telemetry.", slope, rel);
         // ≥60 s of busy samples falling ≥0.03 W/s while the SoC is not heating up: the budget, not heat, is shrinking.
         // Power-capped (0x4) too: a GPU whose workload got lighter also draws less, but is then not at its power limit.
         var tail = busy.Where(x => busy[^1].Time - x.Time <= TimeSpan.FromSeconds(20)).ToList();

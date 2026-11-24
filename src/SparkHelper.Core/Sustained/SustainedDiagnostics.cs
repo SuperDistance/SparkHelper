@@ -22,19 +22,20 @@ public static class SustainedDiagnostics
     public static object Build(PlatformIdentity id, NvpcfHealth nvpcf, AppConfig cfg, IReadOnlyList<SustainedSample> samples,
                                SustainedController? controller, HelperState? helper)
     {
-        var compat = HpN1xCompatibility.Evaluate(id);
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(id);
         var last = samples.Count > 0 ? samples[^1] : null;
         var window = samples.Where(s => last is not null && last.Time - s.Time <= SustainedController.ClassifyWindow).ToList();
         var mode = cfg.Find(cfg.CurrentMode);
-        var cls = controller?.LastClassification ?? ThrottleClassifier.Classify(window, mode?.GpuMaxClockMHz, mode?.FanMode);
+        var cls = controller?.LastClassification ?? support.Classify(window, mode?.GpuMaxClockMHz, mode?.ThermalPreset);
         return new
         {
             schemaVersion = 1,
             generated = DateTime.Now,
             platform = id,
-            compatibility = compat,
+            sustainedProvider = support.Provider?.Id,
+            compatibility = support.Compatibility,
             nvpcf,
-            settings = cfg.Sustained.Normalized(),
+            settings = cfg.Sustained.ForProvider(support.Provider?.Id),
             activeProfile = cfg.Suspended ? "Windows defaults" : cfg.CurrentMode,
             profileFanMode = ConfiguredThermalPreset(mode),
             thermalPreset = mode?.ThermalPreset,

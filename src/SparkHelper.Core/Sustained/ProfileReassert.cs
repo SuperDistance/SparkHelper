@@ -5,61 +5,61 @@ using SparkHelper.Core.Platform;
 namespace SparkHelper.Core.Sustained;
 
 /// <summary>A pending "re-send the thermal profile" request from the (unelevated) app to the elevated tuning helper.</summary>
-public sealed record ReassertRequest(string Id, DateTime RequestedAt, string Reason);
+public sealed record ReassertRequest(string Id, DateTime RequestedAt, string Reason, string ProviderId);
 
 /// <summary>What the helper did with a request (stored in helper-state.json, written only by the helper).</summary>
 public sealed record ReassertResult(string Id, DateTime At, bool Ok, string Message);
 
 /// <summary>
 /// The narrow privileged API: the only firmware write the sustained feature can cause is "re-send the active profile's
-/// HP thermal-profile value" (WMI 0x4C, the same call a profile switch makes). The elevated side re-checks every guard
+/// thermal preset through its locally validated OEM provider". The elevated side re-checks every guard
 /// itself, so a forged or stale request file cannot bypass them.
 /// </summary>
 public static class ReassertGate
 {
     public static readonly TimeSpan RequestMaxAge = TimeSpan.FromSeconds(90);
 
-    public static string RequestPath => Path.Combine(AppConfig.Folder, "sustained-request.json");
+    public static string RequestPath => Path.Combine(AppConfig.Folder, "sustained-provider-request.json");
 
     /// <summary>Null when the elevated side may write now; otherwise why not.</summary>
-    public static string? Check(AppConfig cfg, bool onAc, Compatibility compat, DateTime? lastWrite, DateTime now, ReassertRequest? req,
-                                double? batteryC = null, bool batteryRequired = true)
+    public static string? Check(AppConfig cfg, bool onAc, SustainedSupport support, DateTime? lastWrite, DateTime now, ReassertRequest? req,
+                                double? batteryC, double? socC)
     {
         var s = (cfg.Sustained ?? new()).Normalized();
         if (req is null) return "no request";
         if (now - req.RequestedAt > RequestMaxAge || req.RequestedAt > now + TimeSpan.FromSeconds(5)) return "request expired";
-        if (!s.WritesEnabled) return "experimental writes not enabled (mode, approval or dry run)";
-        if (!compat.ControlAllowed) return compat.Reason;
+        if (!support.Available) return support.Compatibility.Reason;
+        var provider = support.Provider!;
+        if (!string.Equals(req.ProviderId, provider.Id, StringComparison.Ordinal)) return "request is for another sustained provider";
+        if (!s.WritesEnabled || !s.ApprovedFor(provider.Id)) return "experimental writes not enabled (mode, approval or dry run)";
         if (!onAc) return "not on AC";
         if (cfg.Suspended) return "Windows defaults are active (Restore/exit)";
-        var target = TargetMode(cfg);
-        if (target is null) return "the active profile has no compatible HP thermal preset";
-        if (HpThermalProfile.LimitsPower(target)) return "profile uses a power-limited fan mode (Cool/Quiet)";
-        if (batteryC is null && batteryRequired) return "battery temperature unavailable";
+        if (cfg.Find(cfg.CurrentMode) is not { } profile) return "no active profile";
+        if (provider.Refusal(profile.ThermalPreset) is string why) return why;
+        if (socC is not double soc || !double.IsFinite(soc) || soc <= 0) return "SoC temperature unavailable";
+        if (soc >= s.SuspendC) return $"SoC {soc:0} °C ≥ {s.SuspendC:0} °C";
+        if (batteryC is not double temperature || !double.IsFinite(temperature) || temperature <= 0)
+            return "battery temperature unavailable";
         if (batteryC >= s.BatteryMaxC) return $"battery {batteryC:0} °C ≥ {s.BatteryMaxC:0} °C";
         if (lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(s.MinIntervalSec - 5)) return $"rate limit: last write {(now - lw).TotalSeconds:0} s ago";
         return null;
     }
 
-    /// <summary>Elevated: reads the battery temperature (HP WMI 0x07) and records it in helper-state.json.</summary>
-    public static double? RecordBattery()
+    // Ordinary helper runs also refresh the HP battery display on machines without sustained write support.
+    public static double? RecordBattery() => RecordBattery(SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read()).Provider);
+
+    static double? RecordBattery(ISustainedProvider? provider)
     {
-        if (!HpThermalProfile.IsPresent) return null;
-        double? c = HpBattery.ReadTemperatureC();
+        double? c;
+        try { c = provider is not null ? provider.ReadBatteryC() : HpThermalProfile.IsPresent ? HpBattery.ReadTemperatureC() : null; }
+        catch (Exception) { c = null; }
         HelperState.Update(st => st.Battery = new BatteryTempState(DateTime.Now, c));
         return c;
     }
 
-    /// <summary>The value that is re-sent: the active profile's fan mode (firmware default Adaptive when unset).</summary>
-    public static FirmwareThermal? TargetMode(AppConfig cfg)
-    {
-        if (cfg.Find(cfg.CurrentMode) is not { } profile) return null;
-        return profile.ThermalPreset is null ? FirmwareThermal.Adaptive : profile.FanMode;
-    }
-
     public static void WriteRequest(ReassertRequest r)
     {
-        Directory.CreateDirectory(AppConfig.Folder);
+        using var held = AppConfig.ConfigLock.Acquire();
         string tmp = RequestPath + $".{Environment.ProcessId}.tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(r));
         File.Move(tmp, RequestPath, overwrite: true);
@@ -68,6 +68,7 @@ public static class ReassertGate
     /// <summary>Reads and deletes the request (each request is acted on at most once).</summary>
     public static ReassertRequest? TakeRequest()
     {
+        using var held = AppConfig.ConfigLock.Acquire();
         try
         {
             if (!File.Exists(RequestPath)) return null;
@@ -86,32 +87,45 @@ public static class ReassertGate
     {
         var req = TakeRequest();
         if (req is null) return null;
-        var cfg = AppConfig.Load();
-        var state = HelperState.Load();
-        var now = DateTime.Now;
-        var compat = HpN1xCompatibility.Evaluate(PlatformIdentity.Read());
-        double? battery = RecordBattery();
-        string? why = Check(cfg, onAc, compat, state.LastReassert?.At, now, req, battery);
-        ReassertResult result;
-        if (why is not null) result = new(req.Id, now, false, $"refused: {why}");
-        else
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read());
+        var battery = RecordBattery(support.Provider);
+        double? soc = null;
+        if (support.Available)
         {
-            var step = HpThermalProfile.Reassert(TargetMode(cfg)!.Value);
-            result = new(req.Id, DateTime.Now, step.Status == Power.ProfileStepStatus.Applied, step.Message);
+            try { soc = support.Provider!.SocTemperature(Sensors.SensorHub.ReadThermalZones()).C; }
+            catch (Exception) { /* A missing reading refuses the request below. */ }
         }
+        // Serialize the final profile/consent/rate check, write, and attempt record across elevated callers.
+        using var held = AppConfig.ConfigLock.Acquire();
+        bool stillOnAc = onAc && Sensors.SensorHub.ReadBattery()?.AcOnline == true;
+        var (result, attempted) = Execute(AppConfig.Load(), stillOnAc, support, HelperState.Load().LastReassert?.At,
+            DateTime.Now, req, battery, soc);
         // LastReassert = last attempted write (rate limit counts failed writes too); LastReassertResult = last answer.
-        HelperState.Update(st => { if (why is null) st.LastReassert = result; st.LastReassertResult = result; });
+        HelperState.Update(st => { if (attempted) st.LastReassert = result; st.LastReassertResult = result; });
         return $"sustained: {result.Message} ({req.Reason})";
+    }
+
+    internal static (ReassertResult Result, bool Attempted) Execute(AppConfig cfg, bool onAc, SustainedSupport support,
+        DateTime? lastWrite, DateTime now, ReassertRequest request, double? battery, double? soc)
+    {
+        var why = Check(cfg, onAc, support, lastWrite, now, request, battery, soc);
+        if (why is not null) return (new(request.Id, now, false, $"refused: {why}"), false);
+        try
+        {
+            var step = support.Provider!.Reassert(cfg.Find(cfg.CurrentMode)!.ThermalPreset);
+            return (new(request.Id, DateTime.Now, step.Status == Power.ProfileStepStatus.Applied, step.Message), true);
+        }
+        catch (Exception ex) { return (new(request.Id, DateTime.Now, false, $"Recovery failed: {ex.Message}"), true); }
     }
 }
 
 /// <summary>App side: hands the write to the installed tuning helper (no UAC) and polls helper-state.json.</summary>
 public sealed class HelperReasserter : IProfileReasserter
 {
-    public ReassertTicket Start(string reason, DateTime now)
+    public ReassertTicket Start(string providerId, string reason, DateTime now)
     {
         if (!Service.TuningHelper.IsInstalled) return new(false, "tuning helper not installed", now);
-        var req = new ReassertRequest(Guid.NewGuid().ToString("N"), DateTime.Now, Shorten(reason));
+        var req = new ReassertRequest(Guid.NewGuid().ToString("N"), DateTime.Now, Shorten(reason), providerId);
         ReassertGate.WriteRequest(req);
         return Service.TuningHelper.TriggerApply()
             ? new(true, "requested via tuning helper", now, req.Id)
@@ -129,10 +143,10 @@ public sealed class DirectReasserter : IProfileReasserter
 {
     ReassertOutcome? _last;
 
-    public ReassertTicket Start(string reason, DateTime now)
+    public ReassertTicket Start(string providerId, string reason, DateTime now)
     {
         if (!Elevation.IsElevated) return new(false, "not elevated", now);
-        var req = new ReassertRequest(Guid.NewGuid().ToString("N"), DateTime.Now, reason);
+        var req = new ReassertRequest(Guid.NewGuid().ToString("N"), DateTime.Now, reason, providerId);
         ReassertGate.WriteRequest(req);
         string? log = ReassertGate.HandlePending(Power.ModeManager.OnAc());
         var r = HelperState.Load().LastReassertResult;
@@ -146,6 +160,6 @@ public sealed class DirectReasserter : IProfileReasserter
 /// <summary>Never writes: used in tests and whenever no write path exists.</summary>
 public sealed class NoReasserter : IProfileReasserter
 {
-    public ReassertTicket Start(string reason, DateTime now) => new(false, "no write path available", now);
+    public ReassertTicket Start(string providerId, string reason, DateTime now) => new(false, "no write path available", now);
     public ReassertOutcome? Poll(ReassertTicket ticket, DateTime now) => null;
 }

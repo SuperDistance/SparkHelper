@@ -15,6 +15,8 @@ public sealed record SustainedSample(
     /// <summary>GPU core voltage, mV (NVAPI ClientVoltRailsGetStatus, read-only).</summary>
     public double? GpuCoreMv { get; init; }
 
+    public string? ProviderId { get; init; }
+
     /// <summary>Battery pack temperature (HP WMI via the elevated helper; may be up to a few minutes old).</summary>
     public double? BatteryTempC { get; init; }
     public DateTime? BatteryTempAt { get; init; }
@@ -28,28 +30,21 @@ public sealed record SustainedSample(
     public bool HasReason(ulong bit) => Reasons is ulong r && (r & bit) != 0;
 
     public const string Pl1Unavailable =
-        "Not exposed to Windows: the HP firmware keeps PL1/PL2 in an SoC memory block read only by its own ACPI method.";
+        "No Windows power-limit sensor is available to SparkHelper.";
     public const string FanUnavailable =
-        "Not exposed to Windows on this model (no fan tachometer interface for applications).";
+        "No fan tachometer reading is available to SparkHelper.";
 
-    public static SustainedSample From(SensorSnapshot s)
+    public static SustainedSample From(SensorSnapshot s, ISustainedProvider? provider = null)
     {
         var g = s.Gpu;
-        var (temp, src) = SocTemp(s.ThermalZonesC);
+        var (temp, src) = provider is null ? HottestZone(s.ThermalZonesC) : provider.SocTemperature(s.ThermalZonesC);
         return new(s.Time, s.Battery?.AcOnline, g?.PowerW, g?.ClockMHz, g?.UtilPct, g?.TempC, g?.PState, g?.ClockEventReasons,
-            s.Cpu.Power?.Watts, s.Npu?.PowerW, temp, src);
+            s.Cpu.Power?.Watts, s.Npu?.PowerW, temp, src) { ProviderId = provider?.Id };
     }
 
-    /// <summary>
-    /// SoC temperature: the HP DSDT thermal zone TSOC (fed by the firmware's PTJK SoC junction temperature) when present,
-    /// otherwise the hottest ACPI thermal zone.
-    /// </summary>
-    public static (double? C, string? Source) SocTemp(IReadOnlyDictionary<string, double> zones)
-    {
-        foreach (var (k, v) in zones) if (k.Contains("TSOC", StringComparison.OrdinalIgnoreCase)) return Plausible(v, k);
-        return zones.Count == 0 ? (null, null) : Plausible(zones.Values.Max(), "max ACPI thermal zone");
-    }
+    internal static (double? C, string? Source) HottestZone(IReadOnlyDictionary<string, double> zones) =>
+        zones.Count == 0 ? (null, null) : Plausible(zones.Values.Max(), "max ACPI thermal zone");
 
     /// <summary>Implausible readings (sensor faults, unit errors) are treated as missing, never as a real value.</summary>
-    static (double?, string?) Plausible(double c, string src) => c is > 5 and < 125 ? (c, src) : (null, null);
+    internal static (double?, string?) Plausible(double c, string src) => c is > 5 and < 125 ? (c, src) : (null, null);
 }

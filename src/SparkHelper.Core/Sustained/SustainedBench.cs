@@ -38,13 +38,13 @@ public sealed record BenchSummary(
     }
 
     /// <summary>Share of the run spent in each classification (120 s sliding window, like the controller).</summary>
-    public static IReadOnlyDictionary<string, double> ClassShares(IReadOnlyList<SustainedSample> s)
+    public static IReadOnlyDictionary<string, double> ClassShares(IReadOnlyList<SustainedSample> s, SustainedSupport? support = null)
     {
         var counts = new Dictionary<string, int>();
         for (int i = 0; i < s.Count; i++)
         {
             var w = s.Where(x => x.Time <= s[i].Time && s[i].Time - x.Time <= SustainedController.ClassifyWindow).ToList();
-            string k = ThrottleClassifier.Classify(w).Kind.ToString();
+            string k = (support?.Classify(w, null, null) ?? ThrottleClassifier.Classify(w)).Kind.ToString();
             counts[k] = counts.GetValueOrDefault(k) + 1;
         }
         return counts.ToDictionary(kv => kv.Key, kv => Math.Round(kv.Value / (double)Math.Max(1, s.Count), 3));
@@ -80,6 +80,7 @@ public static class SustainedBenchRunner
         string stem = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Sanitize(label)}";
         var cfg = Config.AppConfig.Load();
         var mode = cfg.Find(cfg.CurrentMode);
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read());
         uint? eppE = null, eppP = null;
         if (epp is uint e) { eppE = Power.PowerControl.GetEpp(true); eppP = Power.PowerControl.GetEpp(true, true); Power.PowerControl.SetEpp(true, e, false); Power.PowerControl.SetEpp(true, e, true); }
         Process? work = null, py = null;
@@ -107,7 +108,7 @@ public static class SustainedBenchRunner
             while (DateTime.Now - start < TimeSpan.FromMinutes(minutes) && !ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, CancellationToken.None);
-                var s = SustainedSample.From(hub.Sample()) with { GpuCoreMv = Tuning.UndervoltProbe.ReadCoreMv() };
+                var s = SustainedSample.From(hub.Sample(), support.Provider) with { GpuCoreMv = Tuning.UndervoltProbe.ReadCoreMv() };
                 samples.Add(s);
                 rec.Write(s);
                 if (samples.Count % 30 == 0) progress($"{(DateTime.Now - start).TotalMinutes:0.0} min: GPU {s.GpuW:0.0} W {s.GpuMhz} MHz, SoC {s.SocTempC:0} °C, reasons {ClockEvents.Describe(s.Reasons)}");
@@ -115,7 +116,7 @@ public static class SustainedBenchRunner
             }
             var summary = new BenchSummary(label, start, Math.Round((DateTime.Now - start).TotalMinutes, 2), command, gemm ? "fp16 GEMM 8192³ (WSL)" : null, epp,
                 cfg.Suspended ? "Windows defaults" : cfg.CurrentMode, SustainedDiagnostics.ConfiguredThermalPreset(mode),
-                BenchSummary.ComputeCheckpoints(samples, start, tflops), BenchSummary.ClassShares(samples), rec.CsvPath);
+                BenchSummary.ComputeCheckpoints(samples, start, tflops), BenchSummary.ClassShares(samples, support), rec.CsvPath);
             File.WriteAllText(Path.Combine(outDir, $"summary-{stem}.json"), summary.ToJson());
             return summary;
         }
