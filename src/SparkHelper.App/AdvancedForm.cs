@@ -22,7 +22,7 @@ internal sealed class AdvancedForm : Form
     ComboBox _boost = null!, _coolAc = null!, _coolDc = null!, _thermalPreset = null!;
     Label _thermalPresetStatus = null!;
     NumericUpDown _freq = null!, _gpuMax = null!;
-    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!;
+    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!, _noSleep = null!;
 
     public AdvancedForm(MainForm main)
     {
@@ -226,8 +226,11 @@ internal sealed class AdvancedForm : Form
             }
             catch (Exception ex) { Status(ex.Message, warning: true); }
         };
-        _keepDisplay = Add(new PillToggle { Text = "Keep screen on while the GPU is busy", AccessibleDescription = "Can prevent a driver crash on wake." }, R, 593, CW, 28);
+        int half = (CW - 8) / 2;
+        _keepDisplay = Add(new PillToggle { Text = "Screen on: GPU busy", AccessibleDescription = "Keep the screen on while the GPU is busy. Can prevent a driver crash on wake (bug check 0x19C)." }, R, 593, half, 28);
         _keepDisplay.CheckedChanged += (_, _) => SavePreference(_keepDisplay, (c, on) => c.KeepDisplayOnGpuBusy = on);
+        _noSleep = Add(new PillToggle { Text = "No sleep: GPU busy", AccessibleDescription = "On AC while the GPU is busy, the power button and lid do nothing, so the laptop does not sleep mid-job (a standby under CUDA load hung Windows, bug check 0x14F). Restored when the GPU is idle." }, R + half + 8, 593, half, 28);
+        _noSleep.CheckedChanged += (_, _) => SavePreference(_noSleep, (c, on) => c.NoSleepOnGpuBusy = on);
         Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 627, CW, 18, dim: true);
 
         _status = Add(new Label { ForeColor = Theme.Fg, BackColor = Theme.Bg, Font = new Font("Segoe UI", 8.5f),
@@ -329,6 +332,7 @@ internal sealed class AdvancedForm : Form
             _stall.SetQuiet(Cfg.StallAlerts);
             _osd.SetQuiet(Cfg.ShowOsd);
             _keepDisplay.SetQuiet(Cfg.KeepDisplayOnGpuBusy);
+            _noSleep.SetQuiet(Cfg.NoSleepOnGpuBusy);
             _csv.SetQuiet(_main.Csv is not null);
             var bh = BatteryInfo.Read();
             _batLbl.Text = bh is null ? "No battery information." :

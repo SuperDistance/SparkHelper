@@ -75,6 +75,8 @@ internal sealed class MainForm : Form
         BuildTray();
         SyncHoverBall();
         StartSustained();
+        // A previous run that crashed (or a reset) while the sleep guard was engaged: put the power button / lid back.
+        try { if (SleepGuard.RestoreSaved()) Status("Restored the power button and lid actions left by an interrupted run."); } catch { }
 
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _timer.Interval = Math.Max(500, Cfg.RefreshMs);
@@ -470,6 +472,7 @@ internal sealed class MainForm : Form
         _tray.Dispose();
         _hub.Dispose();
         _displayGuard.Dispose();
+        try { SleepGuard.RestoreSaved(); } catch { }
         _sustained?.Dispose();
         base.OnFormClosing(e);
     }
@@ -767,6 +770,7 @@ internal sealed class MainForm : Form
 
     readonly GpuClampCheck _clamp = new();
     readonly DisplayGuard _displayGuard = new();
+    readonly SleepGuard _sleepGuard = new();
 
     void Tick()
     {
@@ -782,6 +786,8 @@ internal sealed class MainForm : Form
         WriteCsv(s);
         CheckStalls();
         if (_displayGuard.Observe(g, DateTime.Now, Cfg.KeepDisplayOnGpuBusy) is string held) Status(held);
+        try { if (_sleepGuard.Observe(g, s.Battery?.AcOnline, DateTime.Now, Cfg.NoSleepOnGpuBusy) is string sg) Status(sg); }
+        catch (Exception e) { Status($"Sleep guard: {e.Message}"); }
         try { _sustained?.Observe(s); } catch (Exception e) { Status($"Sustained: {e.Message}"); }
         KeepBackgroundEfficient();
         if (_clamp.Observe(g, Cfg.Suspended ? null : Cfg.Find(Cfg.CurrentMode), DateTime.Now) is string clamp)

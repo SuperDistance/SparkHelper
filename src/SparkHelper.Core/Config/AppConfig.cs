@@ -216,6 +216,15 @@ public sealed class AppConfig
     public bool KeepDisplayOnGpuBusy { get; set; } = true;
 
     /// <summary>
+    /// While the GPU is busy on AC, the power button and lid do nothing (AC only), so the laptop does not sleep mid-job:
+    /// a power-button standby under CUDA load hung Windows (bug check 0x14F). See <see cref="Power.SleepGuard"/>.
+    /// </summary>
+    public bool NoSleepOnGpuBusy { get; set; }
+
+    /// <summary>Values the sleep guard replaced; non-null only while it is engaged (or after a crash, until restored).</summary>
+    public Power.SleepGuardRestore? SleepGuardRestore { get; set; }
+
+    /// <summary>
     /// Background apps kept in Windows Efficiency mode (EcoQoS: efficiency cores, lower clocks), re-applied by the tray app
     /// every 30 s. Process names without ".exe"; a trailing '*' matches a prefix. Empty = off.
     /// </summary>

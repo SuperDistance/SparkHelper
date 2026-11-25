@@ -38,6 +38,8 @@ public static class PowerControl
     static readonly Guid PerfEpp1 = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
     static readonly Guid SubButtons = new("4f971e89-eebd-4455-a8de-9e59040e7347");
     static readonly Guid LidActionSetting = new("5ca83367-6e45-459f-a27b-476b1d01c936");
+    /// <summary>Power button action: 0 do nothing, 1 sleep, 2 hibernate, 3 shut down, 4 turn off the display.</summary>
+    static readonly Guid PowerButtonSetting = new("7648efa3-dd9c-4e3e-b566-50f929386280");
 
     public static Guid ActiveScheme()
     {
@@ -191,4 +193,7 @@ public static class PowerControl
 
     public static LidAction? GetLid(bool ac) => Read(SubButtons, LidActionSetting, ac) is uint v ? (LidAction)v : null;
     public static uint SetLid(bool ac, LidAction action) => Write(SubButtons, LidActionSetting, ac, (uint)action);
+
+    public static uint? GetPowerButton(bool ac) => Read(SubButtons, PowerButtonSetting, ac);
+    public static uint SetPowerButton(bool ac, uint action) => Write(SubButtons, PowerButtonSetting, ac, Math.Min(action, 4u));
 }

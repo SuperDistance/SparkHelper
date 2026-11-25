@@ -35,6 +35,17 @@ Check the selected profile and whether Windows Energy Saver is pinning the power
 
 Click **Restore Windows defaults** in the main window to reapply captured Windows power settings and pause profile changes until you select a profile. The installed helper handles undoing GPU caps and returning supported HP firmware to Adaptive. Check `spark service status` for the result. **Exit** in the tray also restores your Windows settings and remembers the selected profile for the next launch. [Restore and removal](../README.md#restore-update-or-remove)
 
+### The laptop froze and rebooted (0x14F) after pressing the power button during a GPU job
+
+Bug check **0x14F PDC_WATCHDOG_TIMEOUT** means a component did not answer in time while Windows was entering Modern
+Standby. On the HP OmniBook X N1X (2026-11-24) the power button was pressed while CUDA kept the GPU 94 % busy, and the
+hung client was Windows' process-lifetime manager (PLM, `ModernExecServer.dll`) while it was pausing apps. It is a
+standby transition under GPU load, like 0x19C, not overheating: the SoC was at 80-92 °C and the battery at 36 °C.
+
+Turn on **Tuning & settings › No sleep: GPU busy** (`noSleepOnGpuBusy` in `spark settings`). While on AC and the GPU is
+busy, the power button and lid then do nothing; they are restored a minute after the GPU goes idle, on exit, and on the
+next start after a crash. Battery behaviour is not changed. Otherwise, let GPU jobs finish before sleeping the laptop.
+
 ### The laptop crashed (blue screen 0x19C) after waking the screen during a long GPU job
 
 Bug check **0x19C WIN32K_POWER_WATCHDOG_TIMEOUT with parameter 1 = 0x50** means Windows called the display driver to power
