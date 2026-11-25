@@ -80,6 +80,9 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark settings schema|get            JSON settings contract or saved profiles and live Windows values
   spark settings set [--profile NAME]  save a JSON settings patch from stdin
   spark settings apply NAME            apply a saved profile and report outcomes as JSON
+  spark settings new NAME [--from PROFILE]
+                                       copy a profile (the current one by default) under a new name
+  spark settings delete NAME           delete a custom profile; built-ins and the profile in effect stay
   spark monitor [--interval ms] [--csv file] [--duration s]
   spark mode [performance|efficient|"battery saver"|<custom>]   list profiles or apply one
   spark cpu [--max N] [--dc N] [--boost <mode>] [--freq-max MHz] [--freq-max-dc MHz] [--epp 0-100] [--epp-dc 0-100]
@@ -231,7 +234,7 @@ async Task Mode()
         }
         Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? "installed" : "not installed (GPU caps need it: spark service install)")}");
         static string Mhz(uint? v) => v is null ? "-" : v == 0 ? "none" : $"{v} MHz";
-        Console.WriteLine($"Edit modes in {AppConfig.FilePath}");
+        Console.WriteLine("Add a profile with spark settings new NAME, then tune it with spark settings set --profile NAME.");
         return;
     }
     var mode = cfg.Find(a[1]) ?? throw new ArgumentException($"No mode named '{a[1]}'.");

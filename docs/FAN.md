@@ -8,8 +8,8 @@ Windows on Arm has no generic way to set a fan curve. Laptops run their own fan 
 
 | Fan mode | HP code | EC register 0x95 | Used by |
 |---|---|---|---|
-| Adaptive (firmware default) | 5 | 8 | Efficient, Battery Saver, custom profiles |
-| Performance | 1 | 0 | Performance |
+| Adaptive (firmware default) | 5 | 8 | Efficient, Battery Saver, and custom profiles copied from them |
+| Performance | 1 | 0 | Performance, and custom profiles copied from it |
 | Balanced | 0 | 1 | — |
 | Cool | 2 | 2 | — (**limits power**, see below) |
 | Quiet | 3 | 3 | — (**limits power**, see below) |

@@ -118,6 +118,7 @@ internal sealed class MainForm : Form
         ClearProfileResult();
         SyncHoverBall();
         LoadControls();
+        RefreshTrayProfiles();
         UpdateTrayIcon();
         if (_advanced is { IsDisposed: false }) _advanced.Reload();
     }
@@ -234,7 +235,6 @@ internal sealed class MainForm : Form
     void BuildTray()
     {
         var menu = new ContextMenuStrip();
-        foreach (var m in Cfg.Modes) menu.Items.Add(m.Name, null, async (_, _) => await ApplyModeAsync(m));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Hover ball", null, (_, _) => ShowBall(_ball is null));
         menu.Items.Add("Tuning && settings…", null, (_, _) => { ShowWindow(); OpenAdvanced(); });
@@ -242,10 +242,28 @@ internal sealed class MainForm : Form
         menu.Items.Add("Open SparkHelper", null, (_, _) => ShowWindow());
         menu.Items.Add("Exit", null, (_, _) => ExitWithCleanup());
         _tray.ContextMenuStrip = menu;
+        RefreshTrayProfiles();
         _tray.Text = "SparkHelper";
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
         _tray.Visible = true;
         UpdateTrayIcon();
+    }
+
+    /// <summary>Profile entries above the tray menu's first separator, rebuilt when settings change so added and deleted profiles show.</summary>
+    void RefreshTrayProfiles()
+    {
+        var items = _tray.ContextMenuStrip!.Items;
+        while (items.Count > 0 && items[0] is not ToolStripSeparator)
+        {
+            var old = items[0];
+            items.RemoveAt(0);
+            old.Dispose();
+        }
+        for (int i = 0; i < Cfg.Modes.Count; i++)
+        {
+            var m = Cfg.Modes[i];
+            items.Insert(i, new ToolStripMenuItem(m.Name, null, async (_, _) => await ApplyModeAsync(m)));
+        }
     }
 
     internal void UpdateTrayIcon()

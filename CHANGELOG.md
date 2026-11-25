@@ -4,6 +4,8 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+- `spark settings new NAME [--from PROFILE]` copies a profile under a new name, and `spark settings delete NAME` removes a custom profile. Built-in profiles and the profile in effect can't be deleted, and AC or battery assignments that named a deleted profile move back to Efficient and Battery Saver. The tray menu picks up added and deleted profiles without a restart.
+
 ## [0.3.0-preview.1]
 
 - A left click on the tray icon brings the dashboard forward and restores its saved position. Close it with **×** to return it to the tray. **Always on top** in the header keeps the dashboard above other windows and remembers the choice across launches.
