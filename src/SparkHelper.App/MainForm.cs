@@ -783,6 +783,7 @@ internal sealed class MainForm : Form
         CheckStalls();
         if (_displayGuard.Observe(g, DateTime.Now, Cfg.KeepDisplayOnGpuBusy) is string held) Status(held);
         try { _sustained?.Observe(s); } catch (Exception e) { Status($"Sustained: {e.Message}"); }
+        KeepBackgroundEfficient();
         if (_clamp.Observe(g, Cfg.Suspended ? null : Cfg.Find(Cfg.CurrentMode), DateTime.Now) is string clamp)
         {
             Status(clamp);
@@ -823,6 +824,19 @@ internal sealed class MainForm : Form
                 fw.RestartPending ? Theme.Warn : null);
             UpdateSubtitle();
         }
+    }
+
+    DateTime _efficiencyApplied = DateTime.MinValue;
+
+    /// <summary>Re-applies Efficiency mode to the configured background apps every 30 s (Windows drops it on app restart).</summary>
+    void KeepBackgroundEfficient()
+    {
+        if (DateTime.Now - _efficiencyApplied < TimeSpan.FromSeconds(30)) return;
+        _efficiencyApplied = DateTime.Now;
+        var apps = Cfg.EfficiencyApps;
+        if (apps is not { Count: > 0 }) return;
+        var list = apps.ToList();
+        _ = Task.Run(() => { try { Core.Power.BackgroundEfficiency.Apply(list); } catch { } });
     }
 
     /// <summary>Alert when Windows records a display-driver stall, so it is not mistaken for SparkHelper misbehaving.</summary>

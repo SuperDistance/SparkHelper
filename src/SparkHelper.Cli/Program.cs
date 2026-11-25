@@ -21,6 +21,7 @@ if (a.Contains("-h", StringComparer.OrdinalIgnoreCase) || a.Contains("--help", S
     if (cmd == "settings") return await SettingsCommand.RunAsync(["schema"]);
     if (cmd == "sustained") Console.WriteLine(SustainedCommand.Help);
     else if (cmd == "undervolt") Console.WriteLine(UndervoltCommand.Help);
+    else if (cmd == "efficiency") Console.WriteLine(EfficiencyCommand.Help);
     else Help();
     return 0;
 }
@@ -32,6 +33,7 @@ if (a.Contains("--version", StringComparer.OrdinalIgnoreCase))
 if (cmd == "settings") return await SettingsCommand.RunAsync(args.Skip(1).ToArray());
 if (cmd == "sustained") return await SustainedCommand.RunAsync(args.Skip(1).ToArray());
 if (cmd == "undervolt") return UndervoltCommand.Run(args.Skip(1).ToArray());
+if (cmd == "efficiency") return EfficiencyCommand.Run(args.Skip(1).ToArray());
 string? Opt(string name) { int i = a.IndexOf(name); return i >= 0 && i + 1 < a.Count ? a[i + 1] : null; }
 bool Flag(string name) => a.Contains(name);
 
@@ -119,7 +121,7 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        on battery: idle drain and estimated runtime per profile
   spark events [--hours 24]            display-driver stalls (live kernel dumps) and what preceded them
   spark restore                        restore the Windows settings captured on first run
-""" + Environment.NewLine + SustainedCommand.Help + Environment.NewLine + UndervoltCommand.Help);
+""" + Environment.NewLine + SustainedCommand.Help + Environment.NewLine + UndervoltCommand.Help + Environment.NewLine + EfficiencyCommand.Help);
 
 static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt) : "-";
 

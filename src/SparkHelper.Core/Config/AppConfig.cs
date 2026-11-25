@@ -215,6 +215,12 @@ public sealed class AppConfig
     /// </summary>
     public bool KeepDisplayOnGpuBusy { get; set; } = true;
 
+    /// <summary>
+    /// Background apps kept in Windows Efficiency mode (EcoQoS: efficiency cores, lower clocks), re-applied by the tray app
+    /// every 30 s. Process names without ".exe"; a trailing '*' matches a prefix. Empty = off.
+    /// </summary>
+    public List<string> EfficiencyApps { get; set; } = new();
+
     /// <summary>HP sustained-performance feature (monitor only by default; see docs/SUSTAINED.md).</summary>
     public Sustained.SustainedSettings Sustained { get; set; } = new();
 
