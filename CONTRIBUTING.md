@@ -38,7 +38,7 @@ dotnet run --project src/SparkHelper.Cli -c Release --no-build -- selftest
 
 On a Windows Arm64 RTX Spark machine, use `dotnet run --project src/SparkHelper.App` for the tray app and `dotnet run --project src/SparkHelper.Cli -- status` for live diagnostics. Use `./build/release.ps1` on Arm64 to build the portable ZIPs. The tuning helper installs from the packaged single-file `spark.exe`.
 
-If long paths are disabled, set `$env:SPARKHELPER_ARTIFACTS = 'C:\shb'` to use a short build output directory. Native calls live in `src/SparkHelper.Core/Native`. Keep the Arm64 ABI in mind when editing interop, especially the `ref Guid` parameter to `PowerSetActiveOverlayScheme`. [Architecture](docs/ARCHITECTURE.md)
+Build outputs go to `./artifacts`, or to `%LOCALAPPDATA%\SparkHelper-dev\artifacts` when the checkout is inside OneDrive (so builds are not uploaded); releases likewise go to `dist/` or `%LOCALAPPDATA%\SparkHelper-dev\dist`. If long paths are disabled, set `$env:SPARKHELPER_ARTIFACTS = 'C:\shb'` to use a short build output directory. Native calls live in `src/SparkHelper.Core/Native`. Keep the Arm64 ABI in mind when editing interop, especially the `ref Guid` parameter to `PowerSetActiveOverlayScheme`. [Architecture](docs/ARCHITECTURE.md)
 
 ## Pull requests
 

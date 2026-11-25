@@ -19,7 +19,8 @@ param(
     [string]$Version,
     [switch]$SkipFramework,
     [string]$Dotnet = 'dotnet',
-    [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist')
+    # Inside OneDrive the release zips (~1 GB per build) would be uploaded on every build: default to a local folder.
+    [string]$OutputDirectory = $(if ((Split-Path $PSScriptRoot -Parent) -like '*\OneDrive*' -and $env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'SparkHelper-dev\dist' } else { Join-Path (Split-Path $PSScriptRoot -Parent) 'dist' })
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent

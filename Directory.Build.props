@@ -16,5 +16,8 @@
     <!-- All build output under one folder: ./artifacts by default; set SPARKHELPER_ARTIFACTS to a short path if long paths are disabled. -->
     <UseArtifactsOutput>true</UseArtifactsOutput>
     <ArtifactsPath Condition="'$(SPARKHELPER_ARTIFACTS)' != ''">$(SPARKHELPER_ARTIFACTS)</ArtifactsPath>
+    <!-- A checkout inside OneDrive would upload every build output again on each build (CPU, power, bandwidth):
+         default to a local folder outside it instead. -->
+    <ArtifactsPath Condition="'$(SPARKHELPER_ARTIFACTS)' == '' and $(MSBuildThisFileDirectory.Contains('\OneDrive')) and '$(LOCALAPPDATA)' != ''">$(LOCALAPPDATA)\SparkHelper-dev\artifacts</ArtifactsPath>
   </PropertyGroup>
 </Project>
