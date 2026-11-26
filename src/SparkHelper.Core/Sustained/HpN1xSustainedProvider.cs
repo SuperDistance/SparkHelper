@@ -63,6 +63,7 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
 
     public string? DetectDecline(IReadOnlyList<SustainedSample> window, Classification classification, DateTime? lastWrite, double? reference) =>
         BudgetDrop(window[^1].Time, window, classification, lastWrite, reference) ??
+        PlateauDrop(window[^1].Time, window, classification, lastWrite) ??
         (classification.Kind is Bottleneck.PlatformLimit or Bottleneck.PolicyDecline ? classification.Explanation : null);
 
     /// <summary>
@@ -82,6 +83,59 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         var minute = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(60)).ToList();
         if (ThrottleClassifier.Slope(minute, x => x.SocTempC) is double heat && heat > 0.02) return null;
         return $"GPU {avg:0} W is {1 - avg / reference:P0} below the {reference:0} W reached after the last re-send, still power-capped and not heating: the platform budget is shrinking again.";
+    }
+
+    const double PlateauDropW = 0.08, PlateauDropMhz = 0.03;
+    static readonly TimeSpan Segment = TimeSpan.FromSeconds(20), BoostSkip = TimeSpan.FromSeconds(40), RunGap = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// The decline in workloads that never show the 0x4 power-cap reason (LLM decode reports 0x1). Measured on 2026-11-26
+    /// (four-chat greedy decode, Basalt): ~51 W / 2,370 MHz for 2–4.5 min, then power and SM clock fall together while the
+    /// SoC cools, and 0x400 shows up only near 42 W, ~1.5 min in. The reference is the best 20-s median since the last write
+    /// (or across the window), leaving out the first 40 s of a load, whose turbo boost (~64 W) is not the sustained budget.
+    /// It triggers when the last 20 s are ≥ 8 % below in power and ≥ 3 % below in clock: a lighter workload lowers power
+    /// but not the clock, which is why the clock has to fall too. Requires a busy GPU and a SoC that is not heating.
+    /// </summary>
+    internal static string? PlateauDrop(DateTime now, IReadOnlyList<SustainedSample> window, Classification classification, DateTime? lastWrite)
+    {
+        if (lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(45)) return null;
+        if (classification.Kind is Bottleneck.Thermal or Bottleneck.ConfiguredCap or Bottleneck.OemQuietMode or Bottleneck.Idle or Bottleneck.UnconfirmedPlatformLimit) return null;
+        static bool Usable(SustainedSample x) => x.Busy && x.GpuW is not null && x.GpuMhz is > 0;
+        var busy = window.Where(Usable).ToList();
+        if (busy.Count < 15 || busy[^1].Time - busy[0].Time < TimeSpan.FromSeconds(45)) return null;
+        var recentAll = window.Where(x => now - x.Time <= Segment).ToList();
+        var recent = recentAll.Where(Usable).ToList();
+        if (recent.Count < 5 || recent.Count < recentAll.Count * 0.8) return null;
+
+        // The load started inside the window: after ≥ 15 s without a busy sample (or idle from the window start).
+        DateTime? runStart = busy[0].Time - window[0].Time > RunGap ? busy[0].Time : null;
+        for (int i = 1; i < busy.Count; i++) if (busy[i].Time - busy[i - 1].Time > RunGap) runStart = busy[i].Time;
+        // Without a visible load start, the window may begin inside the turbo: skip its first 40 s as well, except when it
+        // begins at a re-send, whose recovered power is exactly the reference wanted.
+        bool startsAtWrite = lastWrite is DateTime w0 && window[0].Time - w0 <= RunGap;
+        DateTime? from = runStart is DateTime rs ? rs + BoostSkip : startsAtWrite ? null : window[0].Time + BoostSkip;
+        var steady = from is DateTime f ? busy.Where(x => x.Time >= f).ToList() : busy;
+
+        double peakW = 0, peakMhz = 0;
+        foreach (var b in steady)
+        {
+            var seg = steady.Where(x => x.Time <= b.Time && b.Time - x.Time < Segment).ToList();
+            if (seg.Count < 5) continue;
+            double w = Median(seg.Select(x => x.GpuW!.Value));
+            if (w > peakW) { peakW = w; peakMhz = Median(seg.Select(x => (double)x.GpuMhz!.Value)); }
+        }
+        if (peakW <= 0) return null;
+        double recentW = Median(recent.Select(x => x.GpuW!.Value)), recentMhz = Median(recent.Select(x => (double)x.GpuMhz!.Value));
+        if (recentW > peakW * (1 - PlateauDropW) || recentMhz > peakMhz * (1 - PlateauDropMhz)) return null;
+        var minute = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(60)).ToList();
+        if (ThrottleClassifier.Slope(minute, x => x.SocTempC) is double heat && heat > 0.02) return null;
+        return $"GPU {recentW:0} W at {recentMhz:0} MHz is {1 - recentW / peakW:P0} below the {peakW:0} W / {peakMhz:0} MHz plateau, busy and not heating: the platform budget is shrinking.";
+    }
+
+    static double Median(IEnumerable<double> values)
+    {
+        var v = values.Order().ToArray();
+        return v.Length % 2 == 1 ? v[v.Length / 2] : (v[v.Length / 2 - 1] + v[v.Length / 2]) / 2;
     }
 
     public RecoveryVerdict Verify(IReadOnlyList<SustainedSample> before, IReadOnlyList<SustainedSample> after, double? previous)

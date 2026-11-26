@@ -458,6 +458,37 @@ public class ControllerTests
         Assert.Equal(0, c.TotalFailures);
     }
 
+    /// <summary>Shape of the 2026-11-26 decode run: turbo, noisy ~52 W plateau, then power and clock fall together (reason 0x1).</summary>
+    static SustainedSample Decode(double t, double declineFrom = double.MaxValue)
+    {
+        double noise = (t % 6 == 0 ? 1.5 : t % 6 == 2 ? -1.5 : 0), d = Math.Max(0, t - declineFrom);
+        if (t < 20) return Fake.S(t, 64, 0x1, soc: 78, util: 95, mhz: 2470, pstate: 0);
+        return Fake.S(t, 52 + noise - 0.09 * d, 0x1, soc: 82 - 0.05 * Math.Min(d, 100), util: 95, mhz: (uint)(2380 + noise * 10 - 4.2 * d), pstate: 0);
+    }
+
+    [Fact]
+    public void DecodeDeclineWithoutPowerCapReasonTriggersEarly()
+    {
+        var s = Live; s.TriggerHoldSec = 10;     // the default
+        var (c, w) = Make(s);
+        Feed(c, 0, 240, t => Decode(t, 240));
+        Assert.Equal(0, w.Starts);                        // turbo and noisy plateau: nothing to do
+        double? first = null;
+        for (double t = 240; t < 400 && first is null; t += 2) { c.Observe(Decode(t, 240)); if (w.Starts > 0) first = t; }
+        Assert.NotNull(first);
+        // ~6 W into the decline (measured: 0x400 alone fired only at ~40 W, ~1.5 min later); this shape never shows 0x400.
+        Assert.True(52 - 0.09 * (first!.Value - 240) >= 45, $"triggered at {first} s");
+        Assert.Contains(c.Events, e => e.Kind == "write" && e.Message.Contains("plateau"));
+    }
+
+    [Fact]
+    public void SteadyNoisyDecodePlateauNeverTriggers()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 1200, t => Decode(t));
+        Assert.Equal(0, w.Starts);
+    }
+
     [Fact]
     public void LighterWorkloadAfterRecoveryIsNotABudgetDrop()
     {

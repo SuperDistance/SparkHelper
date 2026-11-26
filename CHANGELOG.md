@@ -6,6 +6,10 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Sustained performance: the decline is detected in workloads that never show the 0x4 power-cap reason, such as LLM
+  decode: power and SM clock both ≥ 8 % / 3 % below the plateau since the last write, GPU busy, SoC not heating, turbo
+  at load start excluded. On a recorded four-chat decode run this re-sends ~1 min earlier, at ~46 W instead of ~40 W.
+
 - Sustained performance: a fault from re-sends that did not recover power now re-arms after the GPU has been idle for
   5 minutes (`AutoRearmIdleMin`). Before, one bad stretch left the controller faulted until someone acknowledged it,
   and later declines went uncorrected. Faults from write errors or an unresponsive helper still wait for the user.

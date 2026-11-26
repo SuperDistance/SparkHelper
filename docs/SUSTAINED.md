@@ -121,6 +121,13 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
 - **Fixes found live:**
   - Detection was late. The controller now also fires when the GPU is still power-capped, not heating, and ≥ 10 %
     below the power reached after the last verified re-send. The trigger hold is now 10 s.
+  - LLM decode never shows the 0x4 power-cap reason (it reports 0x1), so that trigger never fired there, and on
+    2026-11-26 (four-chat greedy decode) the re-sends came only when 0x400 appeared, at ~40 W, ~1.5 min into each
+    decline. A second early trigger needs no reason bits. It fires when the last 20 s are ≥ 8 % below in power
+    **and** ≥ 3 % below in SM clock, compared with the best 20-s median since the last write, with the GPU busy and the
+    SoC not heating. A lighter workload lowers power but not the clock. The first 40 s of a load are left out of the
+    reference, since the ~64 W turbo there is not the sustained budget. Replayed on that run: re-sends at ~46 W, about
+    a minute earlier. On the previous day's uncorrected telemetry, all 10 of its decisions fell in real declines.
   - Two good recoveries (50 → 57 W) were judged failures by a +15 % rule. Recovered now means +4 W, or ≥ 95 % of the
     reference.
   - The 88 °C warning repeated while the temperature hovered around it. It now has 3 °C hysteresis.
