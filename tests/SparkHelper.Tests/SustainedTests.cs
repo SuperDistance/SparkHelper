@@ -299,6 +299,51 @@ public class ControllerTests
         Assert.Equal(4, w.Starts);
     }
 
+    static SustainedSample Idle(double t) => Fake.S(t, 3, 0x400, soc: 50, util: 0, mhz: 400, pstate: 8);
+
+    [Fact]
+    public void NoRecoveryFaultReArmsAfterTheGpuIsIdle()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 500, Floor);                 // the deeper floor: re-sends cannot lift it
+        Assert.Equal(ControllerState.Fault, c.State);
+        Feed(c, 500, 700, Idle);
+        Feed(c, 700, 720, Floor);               // load came back before 5 idle minutes: the idle clock restarts
+        Feed(c, 720, 1010, Idle);               // 290 s idle
+        Assert.Equal(ControllerState.Fault, c.State);
+        Feed(c, 1010, 1030, Idle);
+        Assert.Equal(ControllerState.Monitoring, c.State);
+        Assert.Equal(1, c.AutoRearms);
+        Assert.Equal(0, c.ConsecutiveFailures);
+        Assert.Equal(3, w.Starts);
+        Feed(c, 1030, 1120, Floor);             // the decline again after the idle period: it acts again
+        Assert.Equal(4, w.Starts);
+    }
+
+    [Fact]
+    public void WriteErrorFaultWaitsForTheUser()
+    {
+        var (c, w) = Make();
+        w.Ok = false;
+        Feed(c, 0, 400, Floor);
+        Assert.Equal(ControllerState.Fault, c.State);
+        Feed(c, 400, 2000, Idle);
+        Assert.Equal(ControllerState.Fault, c.State);
+        Assert.Equal(0, c.AutoRearms);
+    }
+
+    [Fact]
+    public void AutoRearmCanBeTurnedOff()
+    {
+        var s = Live; s.AutoRearmIdleMin = 0;
+        var (c, _) = Make(s);
+        Feed(c, 0, 500, Floor);
+        Feed(c, 500, 2000, Idle);
+        Assert.Equal(ControllerState.Fault, c.State);
+        Assert.Equal(0, new SustainedSettings { AutoRearmIdleMin = -3 }.Normalized().AutoRearmIdleMin);
+        Assert.Equal(2, new SustainedSettings { AutoRearmIdleMin = 1 }.Normalized().AutoRearmIdleMin);
+    }
+
     [Fact]
     public void FirmwareErrorCountsAsFailure()
     {

@@ -235,10 +235,17 @@ It writes only when all of these hold:
 - Decline or platform-limit signature held for 20 s, judged only on samples after the previous write.
 - ≥ 60 s since the last write (configurable 30–900 s) and ≤ 30 writes per hour.
 
-Each write is **verified** in telemetry over 20 s. It counts as a success when GPU power rises by at least
-max(5 W, 15 %), or when 0x400 drops from ≥ 60 % to ≤ 20 %. If the GPU went idle during verification, the result is
-inconclusive and isn't counted. Three consecutive failures put the controller in **FAULT**, and it waits for
-acknowledgement. After sleep or resume, any in-flight verification is dropped and the controller revalidates for 60 s.
+Each write is **verified** in telemetry over 20 s. It counts as a success when GPU power rises by at least 4 W, gets back
+to ≥ 95 % of the power the last verified recovery reached, or when 0x400 drops from ≥ 60 % to ≤ 20 %. If the GPU went
+idle during verification, the result is inconclusive and isn't counted. Three consecutive failures put the controller
+in **FAULT**. After sleep or resume, any in-flight verification is dropped and the controller revalidates for 60 s.
+
+A fault from re-sends that did not bring power back **re-arms by itself after the GPU has been idle for 5 minutes**
+(`AutoRearmIdleMin`, 2–120, 0 = wait for the user). On 2026-11-24, after a crash and two charger dropouts, the GPU sat
+at a deeper ~17 W floor that re-sends and even a Balanced → Performance switch did not lift; it cleared on its own
+after the GPU had idled. The controller faulted, as designed, but then stayed faulted for two days, so every ordinary
+decline after it (to 22–33 W) went uncorrected. A fault from a failed firmware write or an unresponsive tuning helper
+still waits for acknowledgement.
 
 All thresholds are clamped to validated ranges when loaded, so editing config.json cannot remove a guard. These are
 application safeguards, not HP specifications. The firmware's own thermal protection (including `_HOT`/`_CRT`) stays

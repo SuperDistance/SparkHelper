@@ -4,6 +4,12 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- Sustained performance: a fault from re-sends that did not recover power now re-arms after the GPU has been idle for
+  5 minutes (`AutoRearmIdleMin`). Before, one bad stretch left the controller faulted until someone acknowledged it,
+  and later declines went uncorrected. Faults from write errors or an unresponsive helper still wait for the user.
+
 ## [0.3.0-preview.1]
 
 - A left click on the tray icon brings the dashboard forward and restores its saved position. Close it with **×** to return it to the tray. **Always on top** in the header keeps the dashboard above other windows and remembers the choice across launches.

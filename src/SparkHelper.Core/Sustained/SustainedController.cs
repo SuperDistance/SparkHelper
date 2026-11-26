@@ -72,7 +72,12 @@ public sealed class SustainedController
     public event Action<ControllerEvent>? EventRaised;
 
     bool _stopped, _batteryHot;
-    DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom;
+    /// <summary>Every failure of the current run was a verified non-recovery (not a write error or a helper timeout).</summary>
+    bool _onlyNoRecovery = true;
+    DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom, _idleSince;
+    public int AutoRearms { get; private set; }
+    /// <summary>The GPU counts as idle for auto re-arm below this utilisation.</summary>
+    const uint IdleUtilPct = 20;
     ReassertTicket? _ticket;
     IReadOnlyList<SustainedSample> _before = [];
     ISustainedProvider? _lastProvider;
@@ -117,7 +122,7 @@ public sealed class SustainedController
         TrackTemperature(s, cfg);
         if (State == ControllerState.Recovering) { StepRecovering(s, cfg, provider!); return; }   // a write in flight is always seen through
         if (_stopped) { Set(ControllerState.Disabled, "emergency stop: telemetry only"); return; }
-        if (State == ControllerState.Fault) return;
+        if (State == ControllerState.Fault) { TryAutoRearm(s, cfg); return; }
 
         // A gap in telemetry (sleep, hung sensor) means everything has to be revalidated.
         if (prev is not null && now - prev.Time > TimeSpan.FromSeconds(cfg.SampleSec * 3 + 2))
@@ -223,17 +228,40 @@ public sealed class SustainedController
         }
         else if (verdict.Recovered.Value)
         {
-            Successes++; ConsecutiveFailures = 0; _reference = verdict.Reference;
+            Successes++; ResetFailures(); _reference = verdict.Reference;
             LastRecovery = Raise(now, "recovered", verdict.Message);
             Set(ControllerState.Cooldown, "recovered; minimum interval before the next write");
         }
-        else Fail(now, cfg, verdict.Message);
+        else Fail(now, cfg, verdict.Message, noRecovery: true);
     }
 
-    void Fail(DateTime now, SustainedSettings cfg, string message)
+    /// <summary>
+    /// In a fault caused only by re-sends that did not recover power, re-arm once the GPU has been idle for
+    /// <see cref="SustainedSettings.AutoRearmIdleMin"/>. On the N1X the deeper ~17 W floor seen after a crash and charger
+    /// dropouts ignored re-sends and cleared only after the GPU sat idle; without this the controller stayed faulted for
+    /// days and every later decline went uncorrected. A write error or an unresponsive helper still waits for the user.
+    /// </summary>
+    void TryAutoRearm(SustainedSample s, SustainedSettings cfg)
+    {
+        if (cfg.AutoRearmIdleMin <= 0 || !_onlyNoRecovery) return;
+        if (s.GpuUtil is not uint util || util >= IdleUtilPct) { _idleSince = null; return; }
+        _idleSince ??= s.Time;
+        if (s.Time - _idleSince.Value < TimeSpan.FromMinutes(cfg.AutoRearmIdleMin)) return;
+        AutoRearms++;
+        Raise(s.Time, "rearm", $"GPU idle for {cfg.AutoRearmIdleMin} min after the fault: re-armed automatically.");
+        ResetFailures();
+        _reference = null; _signatureSince = null;
+        _revalidateUntil = s.Time + TimeSpan.FromSeconds(30);
+        Set(ControllerState.Monitoring, "re-armed after the GPU was idle");
+    }
+
+    void ResetFailures() { ConsecutiveFailures = 0; _onlyNoRecovery = true; _idleSince = null; }
+
+    void Fail(DateTime now, SustainedSettings cfg, string message, bool noRecovery = false)
     {
         _ticket = null; _verifyFrom = null;
         ConsecutiveFailures++; TotalFailures++;
+        _onlyNoRecovery &= noRecovery;
         LastRecovery = Raise(now, "failed", message);
         _reference = null;
         if (ConsecutiveFailures >= cfg.MaxFailures)
@@ -264,7 +292,7 @@ public sealed class SustainedController
     {
         bool was = _stopped || State == ControllerState.Fault;
         _stopped = false;
-        if (State == ControllerState.Fault) { ConsecutiveFailures = 0; Set(ControllerState.Monitoring, "fault acknowledged"); }
+        if (State == ControllerState.Fault) { ResetFailures(); Set(ControllerState.Monitoring, "fault acknowledged"); }
         else if (State == ControllerState.Disabled) Set(ControllerState.Monitoring, "started");
         if (was) { _revalidateUntil = now + TimeSpan.FromSeconds(30); Raise(now, "start", "Controller started; revalidating telemetry."); }
     }

@@ -64,6 +64,12 @@ public sealed class SustainedSettings
     public int MaxFailures { get; set; } = 3;
     /// <summary>Hard cap on writes per hour (1..60).</summary>
     public int MaxWritesPerHour { get; set; } = 30;
+    /// <summary>
+    /// After a fault from re-sends that did not recover power, re-arm by itself once the GPU has been idle this long,
+    /// minutes (0 = wait for the user; otherwise 2..120). An idle GPU is what clears the deeper platform floor that a
+    /// re-send cannot lift. Faults from a failed write or an unresponsive helper always wait for the user.
+    /// </summary>
+    public int AutoRearmIdleMin { get; set; } = 5;
 
     public SustainedSettings Normalized()
     {
@@ -79,6 +85,7 @@ public sealed class SustainedSettings
         s.MaxFailures = Math.Clamp(MaxFailures, 1, 5);
         s.BatteryMaxC = Math.Clamp(BatteryMaxC, 40, 50);
         s.MaxWritesPerHour = Math.Clamp(MaxWritesPerHour, 1, 60);
+        s.AutoRearmIdleMin = AutoRearmIdleMin <= 0 ? 0 : Math.Clamp(AutoRearmIdleMin, 2, 120);
         // Writes need both the explicit approval and dry-run off; without approval dry-run is forced on.
         if (!s.ExperimentalApproved) s.DryRun = true;
         return s;
