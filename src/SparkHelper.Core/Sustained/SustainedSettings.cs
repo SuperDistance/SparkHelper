@@ -91,6 +91,13 @@ public sealed class SustainedSettings
         return s;
     }
 
+    /// <summary>
+    /// Spacing actually used between writes: the minimum interval, or the hourly cap spread evenly (3600 / cap s), whichever
+    /// is longer. On a long load the N1X budget declines again ~85 s after each re-send; at that cadence a 30/h cap would be
+    /// used up in ~40 min and the floor would then sink back to ~40 W. Even spacing keeps every hour's floor the same.
+    /// </summary>
+    public int PacedIntervalSec => Math.Max(MinIntervalSec, (int)Math.Ceiling(3600.0 / Math.Max(1, MaxWritesPerHour)));
+
     /// <summary>The controller may really write (not just log) right now.</summary>
     public bool WritesEnabled => Mode == SustainedMode.Experimental && ExperimentalApproved && !DryRun;
 }

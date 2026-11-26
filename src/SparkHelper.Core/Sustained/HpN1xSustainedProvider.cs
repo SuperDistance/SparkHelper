@@ -85,16 +85,18 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         return $"GPU {avg:0} W is {1 - avg / reference:P0} below the {reference:0} W reached after the last re-send, still power-capped and not heating: the platform budget is shrinking again.";
     }
 
-    const double PlateauDropW = 0.08, PlateauDropMhz = 0.03;
+    // Measured 2026-11-26: an 8 % power drop came with only ~2 % less SM clock (2,366 → 2,307 MHz).
+    const double PlateauDropW = 0.08, PlateauDropMhz = 0.02;
     static readonly TimeSpan Segment = TimeSpan.FromSeconds(20), BoostSkip = TimeSpan.FromSeconds(40), RunGap = TimeSpan.FromSeconds(15);
 
     /// <summary>
     /// The decline in workloads that never show the 0x4 power-cap reason (LLM decode reports 0x1). Measured on 2026-11-26
     /// (four-chat greedy decode, Basalt): ~51 W / 2,370 MHz for 2–4.5 min, then power and SM clock fall together while the
-    /// SoC cools, and 0x400 shows up only near 42 W, ~1.5 min in. The reference is the best 20-s median since the last write
-    /// (or across the window), leaving out the first 40 s of a load, whose turbo boost (~64 W) is not the sustained budget.
-    /// It triggers when the last 20 s are ≥ 8 % below in power and ≥ 3 % below in clock: a lighter workload lowers power
-    /// but not the clock, which is why the clock has to fall too. Requires a busy GPU and a SoC that is not heating.
+    /// SoC cools, and 0x400 shows up only near 42 W, ~1.5 min in. The references are the best 20-s medians of power and of
+    /// clock in the window (the controller passes up to 5 min since the last write), leaving out the first 40 s of a load,
+    /// whose turbo boost (~64 W) is not the sustained budget. It triggers when the last 20 s are ≥ 8 % below in power and
+    /// ≥ 2 % below in clock: a lighter workload lowers power but not the clock, which is why the clock has to fall too.
+    /// Requires a busy GPU and a SoC that is not heating.
     /// </summary>
     internal static string? PlateauDrop(DateTime now, IReadOnlyList<SustainedSample> window, Classification classification, DateTime? lastWrite)
     {
@@ -121,8 +123,8 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         {
             var seg = steady.Where(x => x.Time <= b.Time && b.Time - x.Time < Segment).ToList();
             if (seg.Count < 5) continue;
-            double w = Median(seg.Select(x => x.GpuW!.Value));
-            if (w > peakW) { peakW = w; peakMhz = Median(seg.Select(x => (double)x.GpuMhz!.Value)); }
+            peakW = Math.Max(peakW, Median(seg.Select(x => x.GpuW!.Value)));
+            peakMhz = Math.Max(peakMhz, Median(seg.Select(x => (double)x.GpuMhz!.Value)));
         }
         if (peakW <= 0) return null;
         double recentW = Median(recent.Select(x => x.GpuW!.Value)), recentMhz = Median(recent.Select(x => (double)x.GpuMhz!.Value));

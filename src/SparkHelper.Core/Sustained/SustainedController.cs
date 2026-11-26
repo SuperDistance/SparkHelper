@@ -54,6 +54,8 @@ public sealed class SustainedController
 
     public static readonly TimeSpan HistoryLength = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan ClassifyWindow = TimeSpan.FromSeconds(120);
+    /// <summary>Samples since the last write (at most this far back) that decline detection compares against.</summary>
+    public static readonly TimeSpan DeclineWindow = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan RevalidateAfterResume = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan HelperTimeout = TimeSpan.FromSeconds(60);
 
@@ -129,8 +131,8 @@ public sealed class SustainedController
             _revalidateUntil = now + TimeSpan.FromSeconds(Math.Max(30, cfg.SampleSec * 5));
 
         if (Blocked(s, cfg, now, support, preset) is string why) { _signatureSince = null; Set(why.StartsWith("thermal") ? ControllerState.ThermalHold : ControllerState.Monitoring, why); return; }
-        if (_lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(cfg.MinIntervalSec))
-        { Set(ControllerState.Cooldown, $"next write allowed in {(lw + TimeSpan.FromSeconds(cfg.MinIntervalSec) - now).TotalSeconds:0} s"); TrackSignature(now, window, provider!); return; }
+        if (_lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(cfg.PacedIntervalSec))
+        { Set(ControllerState.Cooldown, $"next write allowed in {(lw + TimeSpan.FromSeconds(cfg.PacedIntervalSec) - now).TotalSeconds:0} s"); TrackSignature(now, window, provider!); return; }
 
         Set(ControllerState.Armed, "watching for the power-policy decline");
         if (!TrackSignature(now, window, provider!) || now - _signatureSince!.Value < TimeSpan.FromSeconds(cfg.TriggerHoldSec)) return;
@@ -186,7 +188,10 @@ public sealed class SustainedController
 
     bool TrackSignature(DateTime now, IReadOnlyList<SustainedSample> window, ISustainedProvider provider)
     {
-        _dropReason = window.Count == 0 ? null : provider.DetectDecline(window, LastClassification!, _lastWrite, _reference);
+        // Decline detection looks further back than classification: with only 2 min, a slow decline drags its own
+        // plateau reference down with it (measured 52.6 → 50.4 W before the trigger fired).
+        var since = _history.Where(x => now - x.Time <= DeclineWindow && (_lastWrite is not DateTime lw || x.Time > lw)).ToList();
+        _dropReason = window.Count == 0 || since.Count == 0 ? null : provider.DetectDecline(since, LastClassification!, _lastWrite, _reference);
         if (_dropReason is null) { _signatureSince = null; return false; }
         _signatureSince ??= now;
         return true;

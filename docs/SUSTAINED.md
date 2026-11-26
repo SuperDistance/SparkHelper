@@ -128,6 +128,13 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
     SoC not heating. A lighter workload lowers power but not the clock. The first 40 s of a load are left out of the
     reference, since the ~64 W turbo there is not the sustained budget. Replayed on that run: re-sends at ~46 W, about
     a minute earlier. On the previous day's uncorrected telemetry, all 10 of its decisions fell in real declines.
+  - The live re-test (12:17–12:29) raised the 10th-percentile power from 40.2 to 43.7 W, with time under 44 W down from
+    29 % to 11 %. It exposed two more issues. The first trigger was late, because its reference slid down with the
+    decline inside the 2-min window and the clock fell only ~2 % per 8 % of power. It now looks back up to 5 min since
+    the last write and needs 2 % less clock (replay: 12:22:09 at 48 W instead of 12:22:55 at 44 W). Also, the budget
+    declined again ~85 s after each re-send, which is ~42 writes an hour, over the 30/h cap. Writes are now spaced
+    evenly at 3600 / `MaxWritesPerHour` s (120 s by default), so the floor stays the same hour after hour instead of
+    collapsing once the cap is used up. Raise the cap (up to 60) for a faster cadence.
   - Two good recoveries (50 → 57 W) were judged failures by a +15 % rule. Recovered now means +4 W, or ≥ 95 % of the
     reference.
   - The 88 °C warning repeated while the temperature hovered around it. It now has 3 °C hysteresis.

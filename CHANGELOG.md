@@ -9,6 +9,9 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 - Sustained performance: the decline is detected in workloads that never show the 0x4 power-cap reason, such as LLM
   decode: power and SM clock both ≥ 8 % / 3 % below the plateau since the last write, GPU busy, SoC not heating, turbo
   at load start excluded. On a recorded four-chat decode run this re-sends ~1 min earlier, at ~46 W instead of ~40 W.
+  The reference covers up to 5 min since the last write, so a slow decline no longer drags it down.
+- Sustained performance: writes are spread evenly under the hourly cap (one per 3600 / `MaxWritesPerHour` s, 120 s at
+  the default 30/h), instead of re-sending every ~85 s until the cap is used up and the floor sinks back to ~40 W.
 
 - Sustained performance: a fault from re-sends that did not recover power now re-arms after the GPU has been idle for
   5 minutes (`AutoRearmIdleMin`). Before, one bad stretch left the controller faulted until someone acknowledged it,

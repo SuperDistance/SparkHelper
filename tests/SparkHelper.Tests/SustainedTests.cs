@@ -208,7 +208,8 @@ public class ClassifierTests
 
 public class ControllerTests
 {
-    static SustainedSettings Live => new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false, MinIntervalSec = 60, TriggerHoldSec = 20, VerifySec = 20 };
+    // 60 writes/h: pacing (3600 / cap) then equals the 60 s minimum interval most tests are written for.
+    static SustainedSettings Live => new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false, MinIntervalSec = 60, TriggerHoldSec = 20, VerifySec = 20, MaxWritesPerHour = 60 };
     static readonly SustainedSupport Ok = new(new HpN1xSustainedProvider(), new(CompatibilityLevel.Validated, "test"));
 
     static (SustainedController C, FakeReasserter W) Make(SustainedSettings? s = null, Compatibility? compat = null)
@@ -482,6 +483,39 @@ public class ControllerTests
     }
 
     [Fact]
+    public void WritesAreSpreadEvenlyUnderTheHourlyCap()
+    {
+        Assert.Equal(120, new SustainedSettings { MaxWritesPerHour = 30, MinIntervalSec = 60 }.PacedIntervalSec);
+        Assert.Equal(90, new SustainedSettings { MaxWritesPerHour = 60, MinIntervalSec = 90 }.PacedIntervalSec);
+        var s = Live; s.MaxWritesPerHour = 30;
+        var (c, w) = Make(s);
+        Feed(c, 0, 3600, Floor);              // a floor that keeps coming back
+        var writes = c.Events.Where(e => e.Kind == "write").Select(e => e.Time).ToList();
+        Assert.All(writes.Zip(writes.Skip(1)), p => Assert.True(p.Second - p.First >= TimeSpan.FromSeconds(120)));
+        Assert.DoesNotContain(c.Events, e => e.Message.Contains("hourly write limit"));
+    }
+
+    [Fact]
+    public void SlowDeclineIsMeasuredAgainstThePlateauBeforeTheWindow()
+    {
+        // 4 min plateau, then a decline of 0.05 W/s with the clock falling ~2 % per 8 % power: the 2-min classification
+        // window alone would slide its reference down with the decline.
+        var s = Live; s.TriggerHoldSec = 10;
+        var (c, w) = Make(s);
+        SustainedSample Slow(double t)
+        {
+            double d = Math.Max(0, t - 240), noise = (t % 6 == 0 ? 1 : t % 6 == 2 ? -1 : 0);
+            if (t < 20) return Fake.S(t, 64, 0x1, soc: 78, util: 95, mhz: 2470, pstate: 0);
+            return Fake.S(t, 52 + noise - 0.05 * d, 0x1, soc: 82 - 0.03 * Math.Min(d, 100), util: 95, mhz: (uint)(2370 + noise * 8 - 1.2 * d), pstate: 0);
+        }
+        double? first = null;
+        for (double t = 0; t < 600 && first is null; t += 2) { c.Observe(Slow(t)); if (w.Starts > 0) first = t; }
+        Assert.NotNull(first);
+        Assert.True(first > 240);
+        Assert.True(52 - 0.05 * (first!.Value - 240) >= 46, $"triggered at {first} s");
+    }
+
+    [Fact]
     public void SteadyNoisyDecodePlateauNeverTriggers()
     {
         var (c, w) = Make();
@@ -547,7 +581,9 @@ public class ControllerTests
         var (c, w) = Make(s);
         // Each write "recovers" briefly then floors again.
         for (int k = 0; k < 6; k++) { Feed(c, k * 120, k * 120 + 60, Floor); Feed(c, k * 120 + 60, k * 120 + 120, Full); }
-        Assert.Equal(2, w.Starts);
+        Assert.Equal(1, w.Starts);   // 2/h is paced to one write per 30 min, so the cap itself is never reached
+        Feed(c, 720, 3700, Floor);
+        Assert.True(w.Starts <= 3);
     }
 }
 
