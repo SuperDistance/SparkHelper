@@ -209,7 +209,7 @@ public class ClassifierTests
 public class ControllerTests
 {
     // 60 writes/h: pacing (3600 / cap) then equals the 60 s minimum interval most tests are written for.
-    static SustainedSettings Live => new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false, MinIntervalSec = 60, TriggerHoldSec = 20, VerifySec = 20, MaxWritesPerHour = 60 };
+    static SustainedSettings Live => new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false, MinIntervalSec = 60, TriggerHoldSec = 20, VerifySec = 20, MaxWritesPerHour = 60, KeepAlive = false };
     static readonly SustainedSupport Ok = new(new HpN1xSustainedProvider(), new(CompatibilityLevel.Validated, "test"));
 
     static (SustainedController C, FakeReasserter W) Make(SustainedSettings? s = null, Compatibility? compat = null)
@@ -480,6 +480,50 @@ public class ControllerTests
         // ~6 W into the decline (measured: 0x400 alone fired only at ~40 W, ~1.5 min later); this shape never shows 0x400.
         Assert.True(52 - 0.09 * (first!.Value - 240) >= 45, $"triggered at {first} s");
         Assert.Contains(c.Events, e => e.Kind == "write" && e.Message.Contains("plateau"));
+    }
+
+    static SustainedSettings KeepAliveOn { get { var s = Live; s.KeepAlive = true; return s; } }
+
+    [Fact]
+    public void KeepAliveResendsOnThePacedIntervalWhileLoaded()
+    {
+        var (c, w) = Make(KeepAliveOn);
+        Feed(c, 0, 26, Floor);                 // reactive write, then a verified recovery
+        Feed(c, 26, 400, Full);                // still loaded, no decline visible yet
+        var writes = c.Events.Where(e => e.Kind == "write").Select(e => e.Time).ToList();
+        Assert.True(writes.Count >= 5, $"{writes.Count} writes");
+        Assert.All(writes.Zip(writes.Skip(1)), p => Assert.True(p.Second - p.First >= TimeSpan.FromSeconds(60)));
+        Assert.Contains(c.Events, e => e.Kind == "write" && e.Message.Contains("keep-alive"));
+        Assert.Contains(c.Events, e => e.Kind == "held");   // no change at full power is not a failure
+        Assert.Equal(0, c.TotalFailures);
+        Assert.NotEqual(ControllerState.Fault, c.State);
+    }
+
+    [Fact]
+    public void KeepAliveStopsWhenTheLoadEndsAndNeedsANewRecovery()
+    {
+        var (c, w) = Make(KeepAliveOn);
+        Feed(c, 0, 26, Floor);
+        Feed(c, 26, 60, Full);
+        int afterRecovery = w.Starts;
+        Feed(c, 60, 120, Idle);                // load ended
+        Feed(c, 120, 400, Full);               // a new load at full power: nothing to keep alive yet
+        Assert.Equal(afterRecovery, w.Starts);
+    }
+
+    [Fact]
+    public void KeepAliveNeverStartsWithoutARecovery()
+    {
+        var (c, w) = Make(KeepAliveOn);
+        Feed(c, 0, 900, Full);
+        Assert.Equal(0, w.Starts);
+    }
+
+    [Fact]
+    public void KeepAliveIsOnByDefaultAndRateIsClamped()
+    {
+        Assert.True(new SustainedSettings().KeepAlive);
+        Assert.Equal(60, new SustainedSettings { MaxWritesPerHour = 500 }.Normalized().MaxWritesPerHour);
     }
 
     [Fact]

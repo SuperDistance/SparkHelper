@@ -135,6 +135,23 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
     declined again ~85 s after each re-send, which is ~42 writes an hour, over the 30/h cap. Writes are now spaced
     evenly at 3600 / `MaxWritesPerHour` s (120 s by default), so the floor stays the same hour after hour instead of
     collapsing once the cap is used up. Raise the cap (up to 60) for a faster cadence.
+  - **Plateau re-send experiment (2026-11-26, fp16 GEMM in WSL, tray controller paused, re-sends by hand):**
+
+    | Time after load start | Writes | GPU power (10-s medians) |
+    | --- | --- | --- |
+    | 0–140 s | none | 55–56 W |
+    | 140–300 s | none | 56 → 41 W, reason 0x4, SoC cooling 82 → 75 °C |
+    | 300 s | one re-send | 56 W within 10 s |
+    | 320–480 s | none | decline again after ~20 s, 56 → 41 W |
+    | 480–630 s | every 30 s | **53–55 W held** |
+    | 650–850 s | none | 54 → 38 W |
+
+    Every write restarts the full budget, and under load the window lasts only ~20 s. So waiting for a decline
+    always gives up watts, and the cadence decides the floor. Since then the controller **keeps the budget alive**:
+    after the first verified recovery of a load it re-sends on the paced interval for as long as the GPU stays loaded
+    (≥ 60 % busy samples, so prompt reads with short gaps count). It stops after 30 s without load, and on thermal,
+    configured-cap or Cool/Quiet limits. At 60 writes/h (60 s), the model from this run (full for ~20 s, then −0.09 W/s)
+    gives a 56 → 52 W sawtooth, about 54–55 W on average, against ~51 W at 30/h.
   - Two good recoveries (50 → 57 W) were judged failures by a +15 % rule. Recovered now means +4 W, or ≥ 95 % of the
     reference.
   - The 88 °C warning repeated while the temperature hovered around it. It now has 3 °C hysteresis.

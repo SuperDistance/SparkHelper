@@ -70,6 +70,13 @@ public sealed class SustainedSettings
     /// re-send cannot lift. Faults from a failed write or an unresponsive helper always wait for the user.
     /// </summary>
     public int AutoRearmIdleMin { get; set; } = 5;
+    /// <summary>
+    /// After a verified recovery, keep re-sending on the paced interval while the GPU stays loaded, instead of waiting for
+    /// the next decline. Measured on the N1X (2026-11-26, GEMM): each re-send restores the full budget, but under load the
+    /// decline restarts ~20 s later (56 → 41 W in 3 min); re-sends every 30 s held 53–55 W. A keep-alive write that changes
+    /// nothing is logged as "held", never as a failure.
+    /// </summary>
+    public bool KeepAlive { get; set; } = true;
 
     public SustainedSettings Normalized()
     {

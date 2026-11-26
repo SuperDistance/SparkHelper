@@ -76,7 +76,10 @@ public sealed class SustainedController
     bool _stopped, _batteryHot;
     /// <summary>Every failure of the current run was a verified non-recovery (not a write error or a helper timeout).</summary>
     bool _onlyNoRecovery = true;
-    DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom, _idleSince;
+    /// <summary>A re-send verifiably recovered power during the current load; <see cref="_keepAliveWrite"/>: the write in flight is one.</summary>
+    bool _keepAliveArmed, _keepAliveWrite;
+    static readonly TimeSpan KeepAliveIdle = TimeSpan.FromSeconds(30);
+    DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom, _idleSince, _lastBusy;
     public int AutoRearms { get; private set; }
     /// <summary>The GPU counts as idle for auto re-arm below this utilisation.</summary>
     const uint IdleUtilPct = 20;
@@ -114,6 +117,7 @@ public sealed class SustainedController
             _lastProvider = provider;
             _signatureSince = null;
             _reference = null;
+            _keepAliveArmed = false;
         }
         var cfg = _settings().ForProvider(provider?.Id);
         var preset = _preset();
@@ -122,6 +126,7 @@ public sealed class SustainedController
         LastClassification = support.Classify(window, _capMhz(), preset);
 
         TrackTemperature(s, cfg);
+        TrackLoad(s);
         if (State == ControllerState.Recovering) { StepRecovering(s, cfg, provider!); return; }   // a write in flight is always seen through
         if (_stopped) { Set(ControllerState.Disabled, "emergency stop: telemetry only"); return; }
         if (State == ControllerState.Fault) { TryAutoRearm(s, cfg); return; }
@@ -134,13 +139,18 @@ public sealed class SustainedController
         if (_lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(cfg.PacedIntervalSec))
         { Set(ControllerState.Cooldown, $"next write allowed in {(lw + TimeSpan.FromSeconds(cfg.PacedIntervalSec) - now).TotalSeconds:0} s"); TrackSignature(now, window, provider!); return; }
 
-        Set(ControllerState.Armed, "watching for the power-policy decline");
-        if (!TrackSignature(now, window, provider!) || now - _signatureSince!.Value < TimeSpan.FromSeconds(cfg.TriggerHoldSec)) return;
+        Set(ControllerState.Armed, _keepAliveArmed && cfg.KeepAlive ? "keeping the budget up while the GPU is loaded" : "watching for the power-policy decline");
+        bool declining = TrackSignature(now, window, provider!) && now - _signatureSince!.Value >= TimeSpan.FromSeconds(cfg.TriggerHoldSec);
+        bool keepAlive = !declining && KeepAliveDue(now, cfg);
+        if (!declining && !keepAlive) return;
 
         _writes.RemoveAll(w => now - w > TimeSpan.FromHours(1));
         if (_writes.Count >= cfg.MaxWritesPerHour) { Set(ControllerState.Cooldown, $"hourly write limit ({cfg.MaxWritesPerHour}) reached"); return; }
 
-        string reason = _dropReason ?? LastClassification!.Explanation;
+        string reason = keepAlive
+            ? $"keep-alive: GPU loaded for the {(now - _lastWrite!.Value).TotalSeconds:0} s since the last re-send (the budget declines again ~20 s after each one)"
+            : _dropReason ?? LastClassification!.Explanation;
+        _keepAliveWrite = keepAlive;
         _before = window.Where(x => now - x.Time <= TimeSpan.FromSeconds(10)).ToArray();
         _lastWrite = now; _writes.Add(now); _signatureSince = null;
 
@@ -233,11 +243,40 @@ public sealed class SustainedController
         }
         else if (verdict.Recovered.Value)
         {
-            Successes++; ResetFailures(); _reference = verdict.Reference;
+            Successes++; ResetFailures(); _reference = verdict.Reference; _keepAliveArmed = true;
             LastRecovery = Raise(now, "recovered", verdict.Message);
             Set(ControllerState.Cooldown, "recovered; minimum interval before the next write");
         }
+        else if (_keepAliveWrite)
+        {
+            // Sent before any decline: nothing to recover, so no change is not a failure.
+            Raise(now, "held", verdict.Message.Replace("no recovery", "held"));
+            Set(ControllerState.Cooldown, "keep-alive re-send; minimum interval before the next write");
+        }
         else Fail(now, cfg, verdict.Message, noRecovery: true);
+        _keepAliveWrite = false;
+    }
+
+    /// <summary>
+    /// Keep-alive is due once a re-send verifiably recovered power in this load, the paced interval has passed (checked by
+    /// the caller), and the GPU stayed loaded since the last write (≥ 60 % busy samples at real power, busy now: prompt
+    /// reads with ~3 s gaps count as loaded). Thermal, configured-cap and Cool/Quiet limits stop it.
+    /// </summary>
+    bool KeepAliveDue(DateTime now, SustainedSettings cfg)
+    {
+        if (!cfg.KeepAlive || !_keepAliveArmed || _lastWrite is not DateTime lw) return false;
+        if (LastClassification?.Kind is Bottleneck.Thermal or Bottleneck.ConfiguredCap or Bottleneck.OemQuietMode) return false;
+        var since = _history.Where(x => x.Time > lw).ToList();
+        if (since.Count < 5 || !since[^1].Busy) return false;
+        var busy = since.Where(x => x.Busy && x.GpuW is not null).ToList();
+        return busy.Count >= since.Count * 0.6 && busy.Average(x => x.GpuW!.Value) >= 20;
+    }
+
+    /// <summary>The load ended (30 s without a busy sample): the next keep-alive needs a new verified recovery.</summary>
+    void TrackLoad(SustainedSample s)
+    {
+        if (s.Busy) _lastBusy = s.Time;
+        else if (_lastBusy is not DateTime b || s.Time - b > KeepAliveIdle) _keepAliveArmed = false;
     }
 
     /// <summary>
@@ -264,7 +303,7 @@ public sealed class SustainedController
 
     void Fail(DateTime now, SustainedSettings cfg, string message, bool noRecovery = false)
     {
-        _ticket = null; _verifyFrom = null;
+        _ticket = null; _verifyFrom = null; _keepAliveArmed = false; _keepAliveWrite = false;
         ConsecutiveFailures++; TotalFailures++;
         _onlyNoRecovery &= noRecovery;
         LastRecovery = Raise(now, "failed", message);
@@ -287,7 +326,7 @@ public sealed class SustainedController
     /// <summary>Stops all automatic writes immediately (a write already sent is still verified and logged).</summary>
     public void EmergencyStop(DateTime now)
     {
-        _stopped = true; _signatureSince = null;
+        _stopped = true; _signatureSince = null; _keepAliveArmed = false;
         Raise(now, "stop", "Emergency stop: automatic writes disabled.");
         if (State != ControllerState.Recovering) Set(ControllerState.Disabled, "emergency stop: telemetry only");
     }
@@ -310,7 +349,7 @@ public sealed class SustainedController
     void Revalidate(DateTime now, string reason)
     {
         if (State == ControllerState.Recovering) { _ticket = null; _verifyFrom = null; Raise(now, "inconclusive", reason + " Recovery verification interrupted."); }
-        _signatureSince = null; _reference = null; _revalidateUntil = now + RevalidateAfterResume;
+        _signatureSince = null; _reference = null; _keepAliveArmed = false; _revalidateUntil = now + RevalidateAfterResume;
         if (State is ControllerState.Recovering or ControllerState.Armed or ControllerState.Cooldown) Set(ControllerState.Monitoring, "revalidating telemetry");
         Raise(now, "resume", reason + " Revalidating for 60 s before any write.");
     }

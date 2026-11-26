@@ -14,10 +14,11 @@ internal static class SustainedCommand
       spark sustained mode monitor|oem|experimental
       spark sustained approve --i-understand [--live]   allow experimental writes (dry run unless --live)
       spark sustained revoke | stop        withdraw approval / emergency stop (monitor only, dry run)
-      spark sustained guard [--warn C] [--suspend C] [--resume C] [--battery C] [--interval s]   thermal guards, write interval
+      spark sustained guard [--warn C] [--suspend C] [--resume C] [--battery C] [--interval s] [--rate N/h] [--keepalive on|off]   thermal guards, write pacing
       spark sustained watch [--minutes N]  run the controller in this console (records telemetry + events)
       spark sustained bench --label NAME [--minutes 30] [--gemm] [--cmd "..."] [--epp 0-100] [--out dir]
       spark sustained compare summary1.json summary2.json ...
+      spark sustained resend [--reason text]  re-send the thermal preset once now (same guards as the controller)
       spark sustained replay telemetry.csv  re-run the classifier and controller (dry run) on recorded telemetry
     """;
 
@@ -44,7 +45,8 @@ internal static class SustainedCommand
                     return 0;
                 case "revoke": SustainedManager.SetApproval(null, false, true); Console.WriteLine("Approval withdrawn; dry run on."); return 0;
                 case "stop": SustainedManager.EmergencyStop(); Console.WriteLine("Emergency stop: monitor only, approval withdrawn, dry run on. The tray app stops writing at its next sample."); return 0;
-                case "guard": return Guard(Opt("--warn"), Opt("--suspend"), Opt("--resume"), Opt("--interval"), Opt("--battery"));
+                case "guard": return Guard(Opt("--warn"), Opt("--suspend"), Opt("--resume"), Opt("--interval"), Opt("--battery"), Opt("--rate"), Opt("--keepalive"));
+                case "resend": return await Resend(Opt("--reason") ?? "manual re-send");
                 case "watch": await Watch(double.TryParse(Opt("--minutes"), out var m) ? m : 0); return 0;
                 case "bench": return await Bench(Opt("--label") ?? "run", double.TryParse(Opt("--minutes"), out var bm) ? bm : 30, Opt("--cmd"),
                                                  Flag("--gemm"), uint.TryParse(Opt("--epp"), out var e) ? Math.Min(e, 100) : null, Opt("--out"));
@@ -109,7 +111,7 @@ internal static class SustainedCommand
     }
 
     /// <summary>Sets the controller's thermal guard / write interval; values are clamped to the validated ranges.</summary>
-    static int Guard(string? warn, string? suspend, string? resume, string? interval, string? battery = null)
+    static int Guard(string? warn, string? suspend, string? resume, string? interval, string? battery = null, string? rate = null, string? keepAlive = null)
     {
         static double? D(string? v) => double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
         var cfg = AppConfig.Update(c =>
@@ -119,12 +121,15 @@ internal static class SustainedCommand
             if (D(warn) is double wa) c.Sustained.WarnC = wa;
             if (D(interval) is double iv) c.Sustained.MinIntervalSec = (int)iv;
             if (D(battery) is double ba) c.Sustained.BatteryMaxC = ba;
+            if (D(rate) is double ra) c.Sustained.MaxWritesPerHour = (int)ra;
+            if (keepAlive?.ToLowerInvariant() is "on" or "true") c.Sustained.KeepAlive = true;
+            else if (keepAlive?.ToLowerInvariant() is "off" or "false") c.Sustained.KeepAlive = false;
             var n = c.Sustained.Normalized();   // store the clamped values, so what is saved is what runs
             c.Sustained.SuspendC = n.SuspendC; c.Sustained.ResumeC = n.ResumeC; c.Sustained.WarnC = n.WarnC; c.Sustained.MinIntervalSec = n.MinIntervalSec;
-            c.Sustained.BatteryMaxC = n.BatteryMaxC;
+            c.Sustained.BatteryMaxC = n.BatteryMaxC; c.Sustained.MaxWritesPerHour = n.MaxWritesPerHour;
         });
         var s = cfg.Sustained;
-        Console.WriteLine($"Guard: warning {s.WarnC:0} °C, no writes at ≥{s.SuspendC:0} °C, resume after {s.ResumeHoldSec} s below {s.ResumeC:0} °C; battery limit {s.BatteryMaxC:0} °C; ≥{s.MinIntervalSec} s between writes.");
+        Console.WriteLine($"Guard: warning {s.WarnC:0} °C, no writes at ≥{s.SuspendC:0} °C, resume after {s.ResumeHoldSec} s below {s.ResumeC:0} °C; battery limit {s.BatteryMaxC:0} °C; ≥{s.MinIntervalSec} s between writes; ≤{s.MaxWritesPerHour}/h (paced every {s.PacedIntervalSec} s); keep-alive {(s.KeepAlive ? "on" : "off")}.");
         Console.WriteLine("Ranges: suspend 85–95 °C, resume 75–90 °C (≤ suspend − 3), warning 80 °C–suspend, battery 40–50 °C, interval 30–900 s.");
         return 0;
     }
@@ -142,6 +147,23 @@ internal static class SustainedCommand
         var (_, msg, success) = SustainedManager.SetMode(m.Value, SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read()));
         Console.WriteLine(msg);
         return success ? 0 : 2;
+    }
+
+    /// <summary>
+    /// One re-send now, through the tuning helper (or directly when elevated). The elevated side applies every guard of the
+    /// automatic controller (Experimental + approval + dry run off, AC, SoC and battery limits, minimum interval).
+    /// </summary>
+    static async Task<int> Resend(string reason)
+    {
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read());
+        if (!support.Available) { Console.WriteLine($"not available: {support.Compatibility.Reason}"); return 2; }
+        IProfileReasserter writer = Elevation.IsElevated ? new DirectReasserter() : new HelperReasserter();
+        var ticket = writer.Start(support.Provider!.Id, reason, DateTime.Now);
+        if (!ticket.Accepted) { Console.WriteLine($"not started: {ticket.Message}"); return 1; }
+        for (var until = DateTime.Now + SustainedController.HelperTimeout; DateTime.Now < until; await Task.Delay(250))
+            if (writer.Poll(ticket, DateTime.Now) is { } r) { Console.WriteLine($"{r.At:HH:mm:ss.fff} {(r.Ok ? "OK" : "FAILED")}: {r.Message}"); return r.Ok ? 0 : 1; }
+        Console.WriteLine("no result from the tuning helper within 60 s");
+        return 1;
     }
 
     /// <summary>The same controller as the tray app, in the console. Writes go through the tuning helper (or directly when elevated).</summary>

@@ -4,6 +4,14 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Sustained performance keep-alive (`KeepAlive`, on by default): after a verified recovery, the controller re-sends on
+  the paced interval while the GPU stays loaded, instead of waiting for the next decline. Measured on the N1X: each
+  re-send restores the full budget, but under load the decline restarts ~20 s later; re-sends every 30 s held 53–55 W
+  where a single one fell to 41 W within 3 min. A keep-alive write that changes nothing is logged as held, not failed.
+- `spark sustained resend` (one re-send now, same guards) and `spark sustained guard --rate N --keepalive on|off`.
+
 ### Fixed
 
 - Sustained performance: the decline is detected in workloads that never show the 0x4 power-cap reason, such as LLM
