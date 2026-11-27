@@ -567,6 +567,47 @@ public class ControllerTests
         Assert.Equal(0, w.Starts);
     }
 
+    /// <summary>
+    /// Shape of Basalt ab24 (16K prefill, 2026-11-26): ~7.2 s per prompt, ~3 s idle, a 10.4-s cycle that drifts against the
+    /// 2-s sampling. The first busy sample is a ~70 W spike, the last a ~50 W ramp-down; the prompt itself runs a flat 60 W.
+    /// </summary>
+    static SustainedSample Prefill(double t, double steadyW = 60)
+    {
+        double phase = t % 10.4;
+        if (phase >= 7.2) return Fake.S(t, 2, 0x400, soc: 77, util: 0, mhz: 669, pstate: 8);
+        if (phase < 1.2) return Fake.S(t, 70, 0x4, soc: 77, util: 96, mhz: 1910, pstate: 0);
+        if (phase >= 6.0) return Fake.S(t, 50, 0x400, soc: 77, util: 72, mhz: 2080, pstate: 0);
+        return Fake.S(t, steadyW + (t % 4 == 0 ? 1 : -1), 0x1, soc: 77, util: 96, mhz: 1970, pstate: 0);
+    }
+
+    [Fact]
+    public void BurstyPrefillAtFlatPowerNeverTriggers()
+    {
+        var s = Live; s.TriggerHoldSec = 10;
+        var (c, w) = Make(s);
+        Feed(c, 0, 1800, t => Prefill(t));
+        Assert.Equal(0, w.Starts);
+        Assert.Equal(0, c.TotalFailures);
+    }
+
+    [Fact]
+    public void BurstyLoadIsNotJudgedAFailedRecovery()
+    {
+        var p = new HpN1xSustainedProvider();
+        // Before: spikes at the prompt starts; after: ramps. The steady prompt power is 60 W on both sides.
+        var before = Enumerable.Range(0, 10).Select(i => Prefill(100 + 2 * i)).ToList();
+        var after = Enumerable.Range(0, 10).Select(i => Prefill(124 + 2 * i)).ToList();
+        var v = p.Verify(before, after, null);
+        Assert.NotEqual(false, v.Recovered);
+    }
+
+    [Fact]
+    public void InteriorDropsTheEdgesOfEachBusyStretch()
+    {
+        var xs = new[] { Fake.S(0, 2, util: 0), Fake.S(2, 70), Fake.S(4, 60), Fake.S(6, 60), Fake.S(8, 50), Fake.S(10, 2, util: 0), Fake.S(12, 70), Fake.S(14, 60) };
+        Assert.Equal(new[] { false, false, true, true, false, false, false, true }, HpN1xSustainedProvider.Interior(xs));
+    }
+
     [Fact]
     public void LighterWorkloadAfterRecoveryIsNotABudgetDrop()
     {

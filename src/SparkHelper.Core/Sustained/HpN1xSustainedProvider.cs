@@ -102,11 +102,13 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
     {
         if (lastWrite is DateTime lw && now - lw < TimeSpan.FromSeconds(45)) return null;
         if (classification.Kind is Bottleneck.Thermal or Bottleneck.ConfiguredCap or Bottleneck.OemQuietMode or Bottleneck.Idle or Bottleneck.UnconfirmedPlatformLimit) return null;
-        static bool Usable(SustainedSample x) => x.Busy && x.GpuW is not null && x.GpuMhz is > 0;
-        var busy = window.Where(Usable).ToList();
+        var interior = Interior(window);
+        bool Usable(int i) => interior[i] && window[i].GpuW is not null && window[i].GpuMhz is > 0;
+        var busy = Enumerable.Range(0, window.Count).Where(Usable).Select(i => window[i]).ToList();
         if (busy.Count < 15 || busy[^1].Time - busy[0].Time < TimeSpan.FromSeconds(45)) return null;
-        var recentAll = window.Where(x => now - x.Time <= Segment).ToList();
-        var recent = recentAll.Where(Usable).ToList();
+        var recentIdx = Enumerable.Range(0, window.Count).Where(i => now - window[i].Time <= Segment).ToList();
+        var recentAll = recentIdx.Select(i => window[i]).ToList();
+        var recent = recentIdx.Where(Usable).Select(i => window[i]).ToList();
         if (recent.Count < 5 || recent.Count < recentAll.Count * 0.8) return null;
 
         // The load started inside the window: after ≥ 15 s without a busy sample (or idle from the window start).
@@ -134,6 +136,27 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         return $"GPU {recentW:0} W at {recentMhz:0} MHz is {1 - recentW / peakW:P0} below the {peakW:0} W / {peakMhz:0} MHz plateau, busy and not heating: the platform budget is shrinking.";
     }
 
+    /// <summary>
+    /// Busy samples whose neighbours are busy too. A bursty load (16K prefill, Basalt ab24, 2026-11-26: ~7 s per prompt,
+    /// ~3 s idle between prompts) gives a 65–72 W turbo spike as the first busy sample of each prompt and a ramp-down as
+    /// the last. At 2-s sampling these edges are a third of the busy samples, so medians and averages over all busy
+    /// samples alias with the prompt cycle: a "67 W plateau" appeared while every prompt really ran at a flat ~60 W.
+    /// For a continuous load this drops only the first sample after an idle stretch.
+    /// </summary>
+    internal static bool[] Interior(IReadOnlyList<SustainedSample> xs)
+    {
+        var r = new bool[xs.Count];
+        for (int i = 0; i < xs.Count; i++)
+            r[i] = xs[i].Busy && i > 0 && xs[i - 1].Busy && (i == xs.Count - 1 || xs[i + 1].Busy);
+        return r;
+    }
+
+    static List<SustainedSample> InteriorOf(IReadOnlyList<SustainedSample> xs)
+    {
+        var m = Interior(xs);
+        return Enumerable.Range(0, xs.Count).Where(i => m[i]).Select(i => xs[i]).ToList();
+    }
+
     static double Median(IEnumerable<double> values)
     {
         var v = values.Order().ToArray();
@@ -145,12 +168,17 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         var busy = after.Where(x => x.Busy).ToList();
         if (busy.Count < Math.Max(3, after.Count / 2))
             return new(null, "GPU load stopped during verification; recovery not judged.");
-        before = before.Where(x => x.Busy).ToArray();
+        // Compare steady samples only: prompt-start spikes and ramp-downs are not the budget (see Interior).
+        var steadyAfter = InteriorOf(after);
+        var steadyBefore = InteriorOf(before);
+        if (steadyAfter.Count < 3 || steadyBefore.Count < 3)
+            return new(null, "GPU load too bursty to judge (too few steady samples); recovery not judged.");
+        before = steadyBefore;
         double preGpuW = before.Where(x => x.GpuW is not null).Select(x => x.GpuW!.Value).DefaultIfEmpty().Average();
         double preReliability = before.Count == 0 ? 0 : before.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)before.Count;
-        var tail = busy.Skip(busy.Count / 2).ToList();
+        var tail = steadyAfter.Skip(steadyAfter.Count / 2).ToList();
         double post = tail.Where(x => x.GpuW is not null).Select(x => x.GpuW!.Value).DefaultIfEmpty().Average();
-        double rel = busy.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)busy.Count;
+        double rel = steadyAfter.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)steadyAfter.Count;
         // Recovered = clearly more power than before (+4 W, above sample noise), or back at the power the last verified
         // recovery reached (an early trigger starts only ~10 % below it), or the 0x400 limit cleared.
         bool powerUp = post >= preGpuW + 4 || (previous is double reference && post >= reference * 0.95 && post > preGpuW);

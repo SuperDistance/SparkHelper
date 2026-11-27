@@ -14,6 +14,11 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Sustained performance: bursty loads (16K prefill, ~7 s per prompt with ~3 s idle gaps) no longer trigger false
+  re-sends or count as failed recoveries. The plateau and verification medians now use only samples inside a busy
+  stretch, leaving out the prompt-start spike (65–72 W) and the ramp-down. On the recorded ab24 run the old rule saw
+  a "67 W plateau" while every prompt ran a flat ~60 W; a replay now makes no write there, and the ab23 decode
+  decline is still caught at 46 W.
 - Sustained performance: the decline is detected in workloads that never show the 0x4 power-cap reason, such as LLM
   decode: power and SM clock both ≥ 8 % / 3 % below the plateau since the last write, GPU busy, SoC not heating, turbo
   at load start excluded. On a recorded four-chat decode run this re-sends ~1 min earlier, at ~46 W instead of ~40 W.
