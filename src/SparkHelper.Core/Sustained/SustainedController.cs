@@ -57,10 +57,14 @@ public sealed class SustainedController
     /// <summary>Samples since the last write (at most this far back) that decline detection compares against.</summary>
     public static readonly TimeSpan DeclineWindow = TimeSpan.FromMinutes(5);
     /// <summary>
-    /// Battery charge rate at or above which the 0x400 floor is the charger's budget, not the HP decline: no writes
-    /// (measured 2026-11-27: 35 W into the pack, GPU 9–20 W, three re-sends without effect; see BatteryCharge).
+    /// Re-sends need headroom on the charger. A re-send raises the GPU budget by 30–40 W within seconds, and the
+    /// charge current does not back off that fast: on 2026-11-27 the charger was feeding the pack at 15–35 W when a
+    /// re-send took the GPU from 25 to 60 W, and it cut out within 20 s. So no writes while the pack charges at
+    /// ≥ <see cref="ChargerBusyW"/>, or while it loses charge on AC (the charger is already maxed out); the hold lasts
+    /// <see cref="ChargerBusyHold"/> after the last such sample. Writes resume once charging tapers (battery nearly full).
     /// </summary>
-    public const double ChargingHoldW = 20;
+    public const double ChargerBusyW = 10;
+    public static readonly TimeSpan ChargerBusyHold = TimeSpan.FromMinutes(3);
     /// <summary>
     /// The charger cutting out under load means the total draw is past what it can deliver; a re-send raises the GPU
     /// budget and makes it worse. Measured 2026-11-27 (game, 60 % battery): after a recovered re-send took the GPU to
@@ -90,7 +94,8 @@ public sealed class SustainedController
     bool _stopped, _batteryHot;
     readonly List<DateTime> _acDrops = [];
     bool? _lastAc;
-    DateTime? _chargerHoldUntil;
+    DateTime? _chargerHoldUntil, _chargerBusyUntil;
+    string? _chargerBusyWhy;
     public int ChargerDrops { get; private set; }
     /// <summary>Every failure of the current run was a verified non-recovery (not a write error or a helper timeout).</summary>
     bool _onlyNoRecovery = true;
@@ -213,9 +218,9 @@ public sealed class SustainedController
         if (_chargerHoldUntil is DateTime hold && now < hold)
             return $"charger unstable: it cut out under load, so no re-sends until {hold:HH:mm} (a re-send raises the draw further). " +
                    "Use the original charger and cable directly on the laptop.";
-        if (s.BatteryChargeW is double chg && chg >= ChargingHoldW && LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.UnconfirmedPlatformLimit)
-            return $"charging: the battery is taking {chg:0} W of the charger's output, so the GPU gets what is left. " +
-                   "A re-send cannot lift this; power returns as charging tapers (or with a stronger charger).";
+        if (_chargerBusyUntil is DateTime busy && now < busy)
+            return $"charger busy: {_chargerBusyWhy}. A re-send would raise the draw past what the charger delivers " +
+                   "(it cut out under that before); writes resume once charging tapers.";
         if (_revalidateUntil is DateTime until && now < until) return $"revalidating telemetry ({(until - now).TotalSeconds:0} s)";
         _revalidateUntil = null;
         return null;
@@ -224,6 +229,18 @@ public sealed class SustainedController
     void TrackCharger(SustainedSample s)
     {
         var now = s.Time;
+        if (s.OnAc == true)
+        {
+            string? why = null;
+            if (s.BatteryChargeW is double chg && chg >= ChargerBusyW)
+                why = $"the battery is taking {chg:0} W of the charger's output";
+            else if (s.BatteryDischargeW is double dis && dis >= 1)
+                why = $"the battery is supplying {dis:0} W on AC: the charger is maxed out";
+            else if (s.BatteryMwh is double mwh && _history.FirstOrDefault(x => now - x.Time <= TimeSpan.FromSeconds(90) && x.BatteryMwh is not null) is { BatteryMwh: double then } first
+                     && then - mwh >= 150 && now - first.Time >= TimeSpan.FromSeconds(30))
+                why = $"the battery lost {then - mwh:0} mWh in {(now - first.Time).TotalSeconds:0} s on AC: the charger is maxed out";
+            if (why is not null) { _chargerBusyUntil = now + ChargerBusyHold; _chargerBusyWhy = why; _keepAliveArmed = false; }
+        }
         if (_lastAc == true && s.OnAc == false)
         {
             ChargerDrops++;

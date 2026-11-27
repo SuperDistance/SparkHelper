@@ -23,6 +23,10 @@ public sealed record SustainedSample(
 
     /// <summary>Power flowing into the battery, W (Windows battery status); 0 when not charging.</summary>
     public double? BatteryChargeW { get; init; }
+    /// <summary>Power drawn from the battery, W (Windows battery status); on AC this means the charger is maxed out.</summary>
+    public double? BatteryDischargeW { get; init; }
+    /// <summary>Remaining battery capacity, mWh (Windows battery status).</summary>
+    public double? BatteryMwh { get; init; }
 
     /// <summary>Measured CPU + GPU + NPU power (the parts with meters), not the SoC power limit.</summary>
     public double? MeasuredSocW => CpuW is double c && GpuW is double g ? c + g + (NpuW ?? 0) : null;

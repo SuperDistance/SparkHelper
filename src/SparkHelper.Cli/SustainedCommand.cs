@@ -94,10 +94,13 @@ internal static class SustainedCommand
         var bat = HelperState.Load().Battery;
         Console.WriteLine(bat is { TempC: double bt } ? $"Battery     {bt:0} °C (read by the tuning helper {(DateTime.Now - bat.At).TotalMinutes:0.#} min ago; limit for writes {s.BatteryMaxC:0} °C)"
                         : $"Battery     temperature not read yet (the tuning helper reads it on each run)");
-        if (last.OnAc == true && Core.Platform.BatteryCharge.ReadW() is double chg)
-            Console.WriteLine(chg >= SustainedController.ChargingHoldW
-                ? $"Charging    {chg:0.0} W into the battery: the charger's output is shared, so the GPU gets what is left (no re-sends while ≥ {SustainedController.ChargingHoldW:0} W and GPU at the 0x400 floor)"
-                : $"Charging    {chg:0.0} W into the battery");
+        var flow = Core.Platform.BatteryCharge.Read();
+        if (last.OnAc == true && flow.ChargeW is double chg)
+            Console.WriteLine(flow.DischargeW is >= 1
+                ? $"Charger     maxed out: the battery supplies {flow.DischargeW:0.0} W on AC (no re-sends)"
+                : chg >= SustainedController.ChargerBusyW
+                ? $"Charger     {chg:0.0} W into the battery: no re-sends until charging drops below {SustainedController.ChargerBusyW:0} W (a re-send would push the draw past the charger)"
+                : $"Charger     {chg:0.0} W into the battery: headroom for re-sends");
         var cls = support.Classify(samples, mode?.GpuMaxClockMHz, mode?.ThermalPreset);
         Console.WriteLine($"Bottleneck  {cls.Kind}: {cls.Explanation}  (3 samples; `spark sustained watch` classifies over 2 min)");
         Console.WriteLine($"Controller  mode {s.Mode} | approved {s.ExperimentalApproved} | dry run {s.DryRun} | interval ≥{s.MinIntervalSec} s | warn {s.WarnC:0} °C, hold {s.SuspendC:0} °C, resume <{s.ResumeC:0} °C, battery <{s.BatteryMaxC:0} °C");
@@ -246,7 +249,7 @@ internal static class SustainedCommand
             ulong? reasons = G(f, "reasons") is string r ? Convert.ToUInt64(r.Replace("0x", ""), 16) : null;
             list.Add(new(t.Kind == DateTimeKind.Utc ? t.ToLocalTime() : t, G(f, "ac") is string ac ? ac == "1" : null,
                 D(f, "gpu_w"), (uint?)D(f, "gpu_mhz"), (uint?)D(f, "gpu_util"), (uint?)D(f, "gpu_c"), (int?)D(f, "pstate"), reasons,
-                D(f, "cpu_w"), D(f, "npu_w"), D(f, "soc_c"), D(f, "soc_c") is null ? null : "recorded") { BatteryTempC = D(f, "battery_c"), BatteryChargeW = head.ContainsKey("charge_w") ? D(f, "charge_w") : null,
+                D(f, "cpu_w"), D(f, "npu_w"), D(f, "soc_c"), D(f, "soc_c") is null ? null : "recorded") { BatteryTempC = D(f, "battery_c"), BatteryChargeW = head.ContainsKey("charge_w") ? D(f, "charge_w") : null, BatteryDischargeW = head.ContainsKey("discharge_w") ? D(f, "discharge_w") : null, BatteryMwh = head.ContainsKey("battery_mwh") ? D(f, "battery_mwh") : null,
                     ProviderId = head.ContainsKey("sustained_provider") ? G(f, "sustained_provider") : HpN1xSustainedProvider.ProviderId });
         }
         return list;

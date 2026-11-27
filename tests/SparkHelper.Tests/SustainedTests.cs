@@ -616,9 +616,42 @@ public class ControllerTests
         Feed(c, 0, 300, t => Floor(t) with { BatteryChargeW = 35 });
         Assert.Equal(0, w.Starts);
         Assert.Equal(0, c.TotalFailures);
-        Assert.Contains("charging", c.StateReason);
-        // Once charging tapers, the ordinary floor handling resumes.
-        Feed(c, 300, 340, t => Floor(t) with { BatteryChargeW = 8 });
+        Assert.Contains("charger busy", c.StateReason);
+        // Once charging tapers (and the 3-min hold after the last busy sample ends), the floor handling resumes.
+        Feed(c, 300, 600, t => Floor(t) with { BatteryChargeW = 4 });
+        Assert.True(w.Starts >= 1);
+    }
+
+    [Fact]
+    public void KeepAliveStopsWhileTheChargerFeedsTheBattery()
+    {
+        var (c, w) = Make(KeepAliveOn);
+        Feed(c, 0, 26, Floor);
+        Feed(c, 26, 120, Full);                                            // recovered, keep-alive armed
+        int writes = w.Starts;
+        Feed(c, 120, 600, t => Full(t) with { BatteryChargeW = 15 });      // the charger has no room for more draw
+        Assert.Equal(writes, w.Starts);
+    }
+
+    [Fact]
+    public void BatteryLosingChargeOnAcMeansTheChargerIsMaxedOut()
+    {
+        var (c, w) = Make();
+        // 2026-11-27 between the cut-outs: "charging" 0–25 W, yet the pack lost ~450 mWh in 90 s.
+        Feed(c, 0, 60, t => Idle(t) with { BatteryChargeW = 2, BatteryMwh = 45400 - 5 * t });
+        Feed(c, 60, 200, t => Floor(t) with { BatteryChargeW = 2, BatteryMwh = 45400 - 5 * t });
+        Assert.Equal(0, w.Starts);
+        Assert.Contains("maxed out", c.StateReason);
+        var (c2, w2) = Make();
+        Feed(c2, 0, 60, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
+        Assert.Equal(0, w2.Starts);
+    }
+
+    [Fact]
+    public void FullBatteryLeavesRoomForReSends()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, t => Floor(t) with { BatteryChargeW = 0.5, BatteryDischargeW = 0, BatteryMwh = 76000 });
         Assert.Equal(1, w.Starts);
     }
 
@@ -865,7 +898,7 @@ public class RecorderTests
             }
             var lines = File.ReadAllLines(Path.Combine(dir, "telemetry-day-2.csv"));
             Assert.Equal(SustainedRecorder.CsvHeader, lines[0]);
-            Assert.EndsWith(",38,805,test-oem,35.4", lines[1]);
+            Assert.EndsWith(",38,805,test-oem,35.4,,", lines[1]);
             using (var again = new SustainedRecorder(dir, "day")) Assert.EndsWith("telemetry-day-2.csv", again.CsvPath);   // same header: append
         }
         finally { Directory.Delete(dir, true); }
