@@ -14,6 +14,14 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Sustained performance: no re-sends while the charger is cutting out. On 2026-11-27 (a game, 60 % battery) a
+  recovered re-send took the GPU to 60 W and the charger then dropped out eight times in 100 s; every AC/battery
+  switch flashed the screen and stalled the game. Two drops within 5 min, or one within 90 s of a re-send, now stop
+  writes for 30 min, with a warning saying why.
+- Sustained performance: no re-sends while the battery charges at ≥ 20 W and the GPU sits at the 0x400 floor: the
+  charger output is shared and a re-send cannot lift it (35 W into the pack, GPU 9–20 W, three re-sends without
+  effect). The charge rate (Windows battery status, no admin needed) is in `spark sustained status` and in the
+  telemetry CSV (`charge_w`).
 - Sustained performance: bursty loads (16K prefill, ~7 s per prompt with ~3 s idle gaps) no longer trigger false
   re-sends or count as failed recoveries. The plateau and verification medians now use only samples inside a busy
   stretch, leaving out the prompt-start spike (65–72 W) and the ramp-down. On the recorded ab24 run the old rule saw

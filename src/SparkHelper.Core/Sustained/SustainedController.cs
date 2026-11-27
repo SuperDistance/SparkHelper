@@ -56,6 +56,20 @@ public sealed class SustainedController
     public static readonly TimeSpan ClassifyWindow = TimeSpan.FromSeconds(120);
     /// <summary>Samples since the last write (at most this far back) that decline detection compares against.</summary>
     public static readonly TimeSpan DeclineWindow = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// Battery charge rate at or above which the 0x400 floor is the charger's budget, not the HP decline: no writes
+    /// (measured 2026-11-27: 35 W into the pack, GPU 9–20 W, three re-sends without effect; see BatteryCharge).
+    /// </summary>
+    public const double ChargingHoldW = 20;
+    /// <summary>
+    /// The charger cutting out under load means the total draw is past what it can deliver; a re-send raises the GPU
+    /// budget and makes it worse. Measured 2026-11-27 (game, 60 % battery): after a recovered re-send took the GPU to
+    /// 60 W, Windows logged eight AC/battery switches in 100 s (2–8 s each, the screen flashing at every one); with
+    /// re-sends paused the GPU settled at 33–37 W and the charger held. Two drops within <see cref="ChargerDropWindow"/>,
+    /// or one within <see cref="ChargerDropAfterWrite"/> of a write, stop writes for <see cref="ChargerHold"/>.
+    /// </summary>
+    public static readonly TimeSpan ChargerDropWindow = TimeSpan.FromMinutes(5), ChargerDropAfterWrite = TimeSpan.FromSeconds(90),
+        ChargerHold = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan RevalidateAfterResume = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan HelperTimeout = TimeSpan.FromSeconds(60);
 
@@ -74,6 +88,10 @@ public sealed class SustainedController
     public event Action<ControllerEvent>? EventRaised;
 
     bool _stopped, _batteryHot;
+    readonly List<DateTime> _acDrops = [];
+    bool? _lastAc;
+    DateTime? _chargerHoldUntil;
+    public int ChargerDrops { get; private set; }
     /// <summary>Every failure of the current run was a verified non-recovery (not a write error or a helper timeout).</summary>
     bool _onlyNoRecovery = true;
     /// <summary>A re-send verifiably recovered power during the current load; <see cref="_keepAliveWrite"/>: the write in flight is one.</summary>
@@ -127,6 +145,7 @@ public sealed class SustainedController
 
         TrackTemperature(s, cfg);
         TrackLoad(s);
+        TrackCharger(s);
         if (State == ControllerState.Recovering) { StepRecovering(s, cfg, provider!); return; }   // a write in flight is always seen through
         if (_stopped) { Set(ControllerState.Disabled, "emergency stop: telemetry only"); return; }
         if (State == ControllerState.Fault) { TryAutoRearm(s, cfg); return; }
@@ -191,9 +210,37 @@ public sealed class SustainedController
             else if (bat < cfg.BatteryMaxC - 3) _batteryHot = false;
             if (_batteryHot) return $"thermal hold (battery): {bat:0} °C (writes resume below {cfg.BatteryMaxC - 3:0} °C)";
         }
+        if (_chargerHoldUntil is DateTime hold && now < hold)
+            return $"charger unstable: it cut out under load, so no re-sends until {hold:HH:mm} (a re-send raises the draw further). " +
+                   "Use the original charger and cable directly on the laptop.";
+        if (s.BatteryChargeW is double chg && chg >= ChargingHoldW && LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.UnconfirmedPlatformLimit)
+            return $"charging: the battery is taking {chg:0} W of the charger's output, so the GPU gets what is left. " +
+                   "A re-send cannot lift this; power returns as charging tapers (or with a stronger charger).";
         if (_revalidateUntil is DateTime until && now < until) return $"revalidating telemetry ({(until - now).TotalSeconds:0} s)";
         _revalidateUntil = null;
         return null;
+    }
+
+    void TrackCharger(SustainedSample s)
+    {
+        var now = s.Time;
+        if (_lastAc == true && s.OnAc == false)
+        {
+            ChargerDrops++;
+            _acDrops.Add(now);
+            _acDrops.RemoveAll(t => now - t > ChargerDropWindow);
+            bool afterWrite = _lastWrite is DateTime lw && now - lw <= ChargerDropAfterWrite;
+            if ((_acDrops.Count >= 2 || afterWrite) && (_chargerHoldUntil is not DateTime h || now >= h))
+            {
+                _chargerHoldUntil = now + ChargerHold;
+                _keepAliveArmed = false;
+                Raise(now, "warning", $"Charger cut out {_acDrops.Count}× in {ChargerDropWindow.TotalMinutes:0} min" +
+                    (afterWrite ? $", {(now - _lastWrite!.Value).TotalSeconds:0} s after a re-send" : "") +
+                    $": the load is more than it can deliver. No re-sends until {_chargerHoldUntil:HH:mm}.");
+            }
+            else if (_chargerHoldUntil is DateTime h2 && now < h2) _chargerHoldUntil = now + ChargerHold;   // still dropping: extend
+        }
+        if (s.OnAc is bool ac) _lastAc = ac;
     }
 
     bool TrackSignature(DateTime now, IReadOnlyList<SustainedSample> window, ISustainedProvider provider)

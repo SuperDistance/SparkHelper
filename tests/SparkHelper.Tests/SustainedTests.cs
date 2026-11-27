@@ -609,6 +609,54 @@ public class ControllerTests
     }
 
     [Fact]
+    public void FloorWhileTheBatteryChargesHardIsNotReSent()
+    {
+        // 2026-11-27: back on AC after two hours on battery, 35 W into the pack, game GPU at 9–20 W with 0x400.
+        var (c, w) = Make();
+        Feed(c, 0, 300, t => Floor(t) with { BatteryChargeW = 35 });
+        Assert.Equal(0, w.Starts);
+        Assert.Equal(0, c.TotalFailures);
+        Assert.Contains("charging", c.StateReason);
+        // Once charging tapers, the ordinary floor handling resumes.
+        Feed(c, 300, 340, t => Floor(t) with { BatteryChargeW = 8 });
+        Assert.Equal(1, w.Starts);
+    }
+
+    [Fact]
+    public void ChargerCuttingOutAfterAReSendStopsWrites()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, Floor);                                   // re-send, then recovered
+        Feed(c, 26, 60, Full);
+        int writes = w.Starts;
+        Feed(c, 60, 66, t => Full(t) with { OnAc = false });      // charger cuts out 34 s after the recovery
+        Feed(c, 66, 900, Floor);                                  // back on AC, at the floor
+        Assert.Equal(writes, w.Starts);
+        Assert.Contains("charger unstable", c.StateReason);
+        Assert.Contains(c.Events, e => e.Kind == "warning" && e.Message.Contains("Charger cut out"));
+        Feed(c, 900, 1900, Floor);                                // 30 min later the hold ends
+        Assert.True(w.Starts > writes);
+    }
+
+    [Fact]
+    public void OneUnplugLongAfterAWriteDoesNotHold()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 300, Full);
+        Feed(c, 300, 310, t => Full(t) with { OnAc = false });
+        Feed(c, 310, 360, Floor);
+        Assert.Equal(1, w.Starts);
+    }
+
+    [Fact]
+    public void ChargingDoesNotBlockAnOrdinaryDecline()
+    {
+        var (c, w) = Make();
+        Feed(c, 0, 26, t => Floor(t) with { BatteryChargeW = 5 });
+        Assert.Equal(1, w.Starts);
+    }
+
+    [Fact]
     public void LighterWorkloadAfterRecoveryIsNotABudgetDrop()
     {
         var (c, w) = Make();
@@ -813,11 +861,11 @@ public class RecorderTests
             using (var r = new SustainedRecorder(dir, "day"))
             {
                 Assert.EndsWith("telemetry-day-2.csv", r.CsvPath);
-                r.Write(Fake.S(0, 50) with { BatteryTempC = 38, GpuCoreMv = 805, ProviderId = "test-oem" });
+                r.Write(Fake.S(0, 50) with { BatteryTempC = 38, GpuCoreMv = 805, ProviderId = "test-oem", BatteryChargeW = 35.4 });
             }
             var lines = File.ReadAllLines(Path.Combine(dir, "telemetry-day-2.csv"));
             Assert.Equal(SustainedRecorder.CsvHeader, lines[0]);
-            Assert.EndsWith(",38,805,test-oem", lines[1]);
+            Assert.EndsWith(",38,805,test-oem,35.4", lines[1]);
             using (var again = new SustainedRecorder(dir, "day")) Assert.EndsWith("telemetry-day-2.csv", again.CsvPath);   // same header: append
         }
         finally { Directory.Delete(dir, true); }
