@@ -246,4 +246,13 @@ public class ConfigTests
         var cfg = AppConfig.FromJson("""{ "CurrentMode": "Performance", "GpuCapApplied": { "Mhz": 1500, "At": "2026-01-02T00:00:00" } }""");
         Assert.Equal("Performance", cfg.CurrentMode);
     }
+
+    [Theory]
+    [InlineData(LidAction.DoNothing, LidAction.Sleep)]   // a first-run capture of "Do nothing" must not stick forever
+    [InlineData(null, LidAction.Sleep)]
+    [InlineData(LidAction.Sleep, LidAction.Sleep)]
+    [InlineData(LidAction.Hibernate, LidAction.Hibernate)]
+    [InlineData(LidAction.ShutDown, LidAction.ShutDown)]
+    public void LidKeepOnOff_NeverLeavesTheLidDoingNothing(LidAction? original, LidAction expected) =>
+        Assert.Equal(expected, OriginalSettings.LidWhenNotKeptOn(original));
 }

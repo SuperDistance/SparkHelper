@@ -98,6 +98,14 @@ public sealed class OriginalSettings
     public BoostMode BoostDc { get; set; } = BoostMode.Aggressive;
     public LidAction LidAc { get; set; } = LidAction.Sleep;
     public LidAction LidDc { get; set; } = LidAction.Sleep;
+
+    /// <summary>
+    /// The lid action for "Lid: keep on" turned off. A captured "Do nothing" becomes Sleep: the first run on this laptop
+    /// (2026-11-21) captured Do nothing because the lid had been set that way by hand, so turning the toggle off, or
+    /// exiting, wrote Do nothing back and the lid never slept again.
+    /// </summary>
+    public static LidAction LidWhenNotKeptOn(LidAction? original) =>
+        original is null or LidAction.DoNothing ? LidAction.Sleep : original.Value;
     /// <summary>Windows defaults: Active on AC, Passive on battery.</summary>
     public CoolingPolicy? CoolingAc { get; set; }
     public CoolingPolicy? CoolingDc { get; set; }

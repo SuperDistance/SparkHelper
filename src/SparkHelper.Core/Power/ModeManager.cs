@@ -251,6 +251,10 @@ public static class ModeManager
     public static List<string> RestoreWindowsDefaults(AppConfig cfg, bool forExit = false)
     {
         var o = cfg.Originals ?? throw new InvalidOperationException("No captured originals.");
+        // SparkHelper changes the lid only through "Lid: keep on" (the sleep guard restores its own change). With the
+        // toggle off the lid is the user's setting: leave it alone rather than write back a stale first-run capture.
+        bool lidWasKeptOn = cfg.LidKeepOn;
+        LidAction lidAc = OriginalSettings.LidWhenNotKeptOn(o.LidAc), lidDc = OriginalSettings.LidWhenNotKeptOn(o.LidDc);
         // Suspended stops the tuning helper (and the app) from auto-switching straight back to a profile: the helper run
         // triggered below would otherwise see "no profile" on AC and re-apply the AC profile within seconds.
         var saved = AppConfig.Update(c =>
@@ -279,7 +283,7 @@ public static class ModeManager
             Step($"Power mode -> {o.Overlay}", PowerControl.SetOverlay(PowerControl.ParseOverlay(o.Overlay))),
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),
             Step($"CPU boost -> {o.BoostAc}/{o.BoostDc}", PowerControl.SetBoost(true, o.BoostAc) | PowerControl.SetBoost(false, o.BoostDc)),
-            Step($"Lid action -> {o.LidAc}/{o.LidDc}", PowerControl.SetLid(true, o.LidAc) | PowerControl.SetLid(false, o.LidDc)),
+            lidWasKeptOn ? Step($"Lid action -> {lidAc}/{lidDc}", PowerControl.SetLid(true, lidAc) | PowerControl.SetLid(false, lidDc)) : null,
             Step($"Cooling policy -> {ResolveCooling(true, null, o)}/{ResolveCooling(false, null, o)}",
                 PowerControl.SetCooling(true, ResolveCooling(true, null, o)) | PowerControl.SetCooling(false, ResolveCooling(false, null, o))),
             Step($"EPP -> E {o.EppEAc}/{o.EppEDc}, P {o.EppPAc}/{o.EppPDc}",

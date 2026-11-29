@@ -14,6 +14,9 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Lid: turning "Lid: keep on" off, Exit and Restore Windows defaults no longer leave the lid set to Do nothing. They
+  wrote back the first-run capture, which was Do nothing on this laptop, so closing the lid never slept. Turning the
+  toggle off now sets Sleep when the capture was Do nothing, and Exit/Restore only touch the lid when the toggle was on.
 - Sustained performance: no re-sends while the charger is cutting out. On 2026-11-27 (a game, 60 % battery) a
   recovered re-send took the GPU to 60 W and the charger then dropped out eight times in 100 s; every AC/battery
   switch flashed the screen and stalled the game. Two drops within 5 min, or one within 90 s of a re-send, now stop

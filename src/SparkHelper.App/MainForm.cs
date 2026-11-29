@@ -306,7 +306,8 @@ internal sealed class MainForm : Form
     string ApplyLid(bool keepOn)
     {
         var o = Cfg.Originals;
-        LidAction ac = keepOn ? LidAction.DoNothing : o?.LidAc ?? LidAction.Sleep, dc = keepOn ? LidAction.DoNothing : o?.LidDc ?? LidAction.Sleep;
+        LidAction ac = keepOn ? LidAction.DoNothing : OriginalSettings.LidWhenNotKeptOn(o?.LidAc),
+                  dc = keepOn ? LidAction.DoNothing : OriginalSettings.LidWhenNotKeptOn(o?.LidDc);
         return PowerControl.SetLid(true, ac) == 0 && PowerControl.SetLid(false, dc) == 0 ? $"Lid action -> {ac}/{dc}" : "Lid change failed";
     }
 
