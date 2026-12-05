@@ -812,13 +812,16 @@ internal sealed class MainForm : Form
         if (b?.SystemDrawW is double sys)
         {
             _power.Caption = "System draw";
+            // The card is narrow: the short split here, the full breakdown in its tooltip.
             var r = BallReadings.From(s);
-            _power.Set(F(sys, "0.0"), "W", $"Battery {b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left" +
-                (r.UnmeteredW is double rest ? $" · CPU+GPU+NPU {BallReadings.Format(r.MeteredW)} W, rest {BallReadings.Format(rest)} W (memory, screen…)" : ""));
+            _power.Set(F(sys, "0.0"), "W", $"{b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left" +
+                (r.UnmeteredW is double rest ? $" · {BallReadings.Format(rest)} W unmetered" : ""));
+            PowerTip(r.Describe());
         }
         else
         {
             _power.Caption = "Battery";
+            PowerTip(null);
             if (b is null) _power.Set("–", "", "No battery reported");
             else _power.Set(F(b.Percent), "%", b.Charging ? $"Charging {b.RateW:0.0} W" : b.AcOnline ? "On AC" : "On battery");
         }
@@ -833,6 +836,16 @@ internal sealed class MainForm : Form
                 fw.RestartPending ? Theme.Warn : null);
             UpdateSubtitle();
         }
+    }
+
+    string? _powerTip;
+
+    /// <summary>Sets the System draw card's tooltip only when its text changes, so an open tooltip doesn't flicker every tick.</summary>
+    void PowerTip(string? text)
+    {
+        if (text == _powerTip) return;
+        _powerTip = text;
+        _tips.SetToolTip(_power, text);
     }
 
     DateTime _efficiencyApplied = DateTime.MinValue;
