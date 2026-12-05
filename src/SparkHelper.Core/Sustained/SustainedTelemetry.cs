@@ -28,7 +28,8 @@ public sealed record SustainedSample(
     /// <summary>Remaining battery capacity, mWh (Windows battery status).</summary>
     public double? BatteryMwh { get; init; }
 
-    /// <summary>Measured CPU + GPU + NPU power (the parts with meters), not the SoC power limit.</summary>
+    /// <summary>Measured CPU cores + GPU + NPU power (the parts with meters), not the SoC power limit. It leaves out the
+    /// memory, fabric, screen and the rest of the laptop; the name is kept for the CSV/JSON field.</summary>
     public double? MeasuredSocW => CpuW is double c && GpuW is double g ? c + g + (NpuW ?? 0) : null;
     public double? Pl1W => null;
     public double? Pl2W => null;

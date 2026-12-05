@@ -56,7 +56,7 @@ public sealed record BenchSummary(
     public static string CompareTable(IReadOnlyList<BenchSummary> runs)
     {
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("run                  point       GPU W   MHz   SoC W(meas)  SoC C  0x400  TFLOPS");
+        sb.AppendLine("run                  point       GPU W   MHz   CPU+GPU+NPU  SoC C  0x400  TFLOPS");
         foreach (var r in runs)
             foreach (var c in r.Checkpoints)
                 sb.AppendLine($"{Trim(r.Label, 20),-20} {c.At,-11} {F(c.GpuW),6} {F(c.GpuMhz, "0"),5} {F(c.MeasuredSocW),11} {F(c.SocC),6} {c.Reliability,5:P0} {F(c.Tflops),7}");

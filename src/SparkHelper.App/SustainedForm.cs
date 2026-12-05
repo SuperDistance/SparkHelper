@@ -228,10 +228,10 @@ internal sealed class SustainedForm : Form
         AddRow(controller, _start);
 
         Line(body, "History · last 30 minutes", size: 11);
-        const string legend = "Green shows GPU power. Purple shows measured SoC power. The red strip shows the NVML 0x400 platform limit. Vertical marks show writes (white), dry-run decisions (grey), recoveries (green), or failures (red).";
+        const string legend = "Green shows GPU power. Purple shows CPU+GPU+NPU power (memory and the rest of the laptop have no meter). The red strip shows the NVML 0x400 platform limit. Vertical marks show writes (white), dry-run decisions (grey), recoveries (green), or failures (red).";
         _chart = new HistoryChart(_host.Controller)
         {
-            AccessibleName = "GPU and measured SoC power history", AccessibleDescription = legend,
+            AccessibleName = "GPU and CPU+GPU+NPU power history", AccessibleDescription = legend,
             Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10), TabStop = false
         };
         _tips.SetToolTip(_chart, legend);
@@ -281,7 +281,7 @@ internal sealed class SustainedForm : Form
             _nvpcf.ForeColor = _host.Nvpcf.State == NvpcfState.Healthy ? Theme.Fg : Theme.Warn;
             _ac.Text = last?.OnAc switch { true => "AC adapter: connected", false => "AC adapter: on battery (no automatic writes)", _ => "AC adapter: unknown (no automatic writes)" };
             _pl.Text = "SoC power limits (PL1 / PL2) · unavailable on Windows";
-            _soc.Text = $"Measured SoC power (CPU+GPU+NPU): {F(last?.MeasuredSocW)} W   ·   CPU {F(last?.CpuW)} W";
+            _soc.Text = $"Metered CPU+GPU+NPU: {F(last?.MeasuredSocW)} W (memory, screen and the rest unmetered)   ·   CPU cores {F(last?.CpuW)} W";
             _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {F(last.GpuCoreMv, "0")} mV · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {ClockEvents.Describe(last.Reasons)}";
             string battery = last?.BatteryTempC is double bt
                 ? $"battery {bt:0} °C ({(DateTime.Now - last.BatteryTempAt!.Value).TotalSeconds:0} s ago)"
@@ -488,7 +488,7 @@ internal sealed class SustainedForm : Form
     }
 }
 
-/// <summary>30-minute history: GPU W, measured SoC W, 0x400 strip and controller decision marks.</summary>
+/// <summary>30-minute history: GPU W, CPU+GPU+NPU W, 0x400 strip and controller decision marks.</summary>
 internal sealed class HistoryChart : Control
 {
     readonly SustainedController _ctl;
@@ -533,7 +533,7 @@ internal sealed class HistoryChart : Control
         Series(g, data, s => s.GpuW, Color.FromArgb(118, 185, 0), X, Y);
         // Legend, right-aligned, measured so the entries never overlap at any DPI.
         float lx = right;
-        foreach (var (text, color) in new[] { ("0x400 limit", Color.FromArgb(220, 60, 60)), ("measured SoC W", Color.FromArgb(200, 120, 255)), ("GPU W", Color.FromArgb(118, 185, 0)) })
+        foreach (var (text, color) in new[] { ("0x400 limit", Color.FromArgb(220, 60, 60)), ("CPU+GPU+NPU W", Color.FromArgb(200, 120, 255)), ("GPU W", Color.FromArgb(118, 185, 0)) })
         {
             lx -= g.MeasureString(text, small).Width + 8 * scale;
             using var b = new SolidBrush(color);

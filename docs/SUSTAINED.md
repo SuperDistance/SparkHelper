@@ -72,7 +72,7 @@ Fan mode Adaptive was written at 22:46:48 by Restore. The QFN BetterBench run us
 
 These were 60 s CPU+GPU loads with 2 min cooldowns. The fan mode was really applied each time (helper log).
 
-| Fan mode | GPU W | TFLOPS | Measured SoC W | Max SoC °C |
+| Fan mode | GPU W | TFLOPS | CPU+GPU+NPU W | Max SoC °C |
 |---|---|---|---|---|
 | Performance (2 runs) | 46–48 | 69–73 | 59–63 | 86–94 |
 | Adaptive (Windows default, 2 runs) | 39–40 | 59–61 | 57 | 98, short P8 drops |
@@ -221,7 +221,9 @@ platform power-mode selection interface through NVPCF.
 | Battery °C | HP WMI 0x07, read by the elevated helper on every run and before every re-send. With the feature active, it is refreshed every 2 min under load. Shown with its age |
 | PL1, PL2, fan RPM | **Unavailable**, with the reason |
 
-"Measured SoC power" is CPU + GPU + NPU from their meters: **consumption, not the limit**.
+"CPU+GPU+NPU" (field `measuredSocW`) is CPU cores + GPU + NPU from their meters: **consumption, not the limit**, and
+not the whole SoC either. The memory, the SoC fabric, the screen, the SSD and conversion losses have no meter. On
+battery the gauge shows the gap: 45 W against 12 W for CPU+GPU+NPU while Basalt decoded (2026-12-05), ~9 W at idle.
 
 ### Classification (`ThrottleClassifier`)
 
@@ -372,7 +374,7 @@ spark sustained compare <summary-a.json> <summary-b.json>
 ```
 
 The harness records telemetry every 2 s and reports these checkpoints: start, 2, 5, 10, 15, 20 and 30 min, plus end.
-Each has GPU W, MHz, measured SoC W, SoC/GPU °C, 0x400 share and TFLOPS (GEMM), along with the time spent in each
+Each has GPU W, MHz, CPU+GPU+NPU W, SoC/GPU °C, 0x400 share and TFLOPS (GEMM), along with the time spent in each
 class. Tokens/s come from the benchmark tool itself. Use accepted output tokens (the BetterBench/vLLM counters), not
 MTP draft tokens.
 

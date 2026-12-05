@@ -88,7 +88,8 @@ internal static class SustainedCommand
         Console.WriteLine($"NVPCF       {nv.State}: {nv.Summary}");
         Console.WriteLine($"Power       {(last.OnAc is bool ac ? ac ? "AC" : "battery" : "unknown")} | profile {(cfg.Suspended ? "Windows defaults" : cfg.CurrentMode)} | thermal preset {SustainedDiagnostics.ConfiguredThermalPreset(mode)} (configured; live read needs admin)");
         Console.WriteLine($"PL1 / PL2   unavailable: {SustainedSample.Pl1Unavailable}");
-        Console.WriteLine($"SoC         measured CPU+GPU+NPU {F(last.MeasuredSocW)} W (not PL1) | CPU {F(last.CpuW)} W | temp {F(last.SocTempC)} °C ({last.SocTempSource ?? "–"})");
+        Console.WriteLine($"Metered     CPU+GPU+NPU {F(last.MeasuredSocW)} W (not PL1; memory, screen and the rest unmetered) | CPU cores {F(last.CpuW)} W");
+        Console.WriteLine($"SoC temp    {F(last.SocTempC)} °C ({last.SocTempSource ?? "–"})");
         Console.WriteLine($"GPU         {F(last.GpuW)} W | {last.GpuMhz?.ToString() ?? "–"} MHz | util {last.GpuUtil?.ToString() ?? "–"} % | {last.GpuTempC?.ToString() ?? "–"} °C | P{last.PState?.ToString() ?? "–"} | {ClockEvents.Describe(last.Reasons)}");
         Console.WriteLine($"Fan         unavailable: {SustainedSample.FanUnavailable}");
         var bat = HelperState.Load().Battery;
