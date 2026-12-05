@@ -14,6 +14,11 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Hover ball and System draw card: the power readout no longer looks like it doesn't add up on battery. The total
+  is the battery gauge (the whole laptop), while CPU W covers only the CPU cores and GPU W only the GPU rail. While
+  Basalt decoded on battery the gauge read 45 W against 12 W for CPU+GPU+NPU. The tooltip and card now show the
+  difference as "not metered" (memory, SoC fabric, screen, SSD, Wi-Fi, losses), and on AC the sum is labelled
+  "cpu+gpu" instead of "soc", because it never included the memory or the rest of the SoC.
 - Lid: turning "Lid: keep on" off, Exit and Restore Windows defaults no longer leave the lid set to Do nothing. They
   wrote back the first-run capture, which was Do nothing on this laptop, so closing the lid never slept. Turning the
   toggle off now sets Sleep when the capture was Do nothing, and Exit/Restore only touch the lid when the toggle was on.

@@ -812,7 +812,9 @@ internal sealed class MainForm : Form
         if (b?.SystemDrawW is double sys)
         {
             _power.Caption = "System draw";
-            _power.Set(F(sys, "0.0"), "W", $"Battery {b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left");
+            var r = BallReadings.From(s);
+            _power.Set(F(sys, "0.0"), "W", $"Battery {b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left" +
+                (r.UnmeteredW is double rest ? $" · CPU+GPU+NPU {BallReadings.Format(r.MeteredW)} W, rest {BallReadings.Format(rest)} W (memory, screen…)" : ""));
         }
         else
         {

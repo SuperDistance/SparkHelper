@@ -23,7 +23,7 @@ internal sealed class HoverBall : Form
     readonly ToolTip _tip = new() { InitialDelay = 400, ReshowDelay = 200 };
     readonly System.Windows.Forms.Timer _cycleTimer = new() { Interval = (int)CycleEvery.TotalMilliseconds };
     Color _accent = Branding.Mint;
-    BallReadings _r = new(null, "soc", null, null, null);
+    BallReadings _r = new(null, "cpu+gpu", null, null, null);
     HoverBallView _view;
     int _cycle;    // 0 total, 1 CPU, 2 GPU
     float _ring;   // 0..1
@@ -110,9 +110,8 @@ internal sealed class HoverBall : Form
         double t = s.MaxThermalC ?? 0;
         _ring = (float)Math.Clamp(t / 100.0, 0, 1);
         _warn = t >= 90;
-        string total = _r.TotalLabel == "total" ? "System (battery gauge)" : "SoC (CPU+GPU+NPU)";
         _tip.SetToolTip(this,
-            $"{_main.Cfg.CurrentMode}\n{total} {BallReadings.Format(_r.TotalW)} W" +
+            $"{_main.Cfg.CurrentMode}\n{_r.Describe()}\n" +
             $"\nCPU {BallReadings.Format(_r.CpuW)} W · {s.Cpu.UtilPct:0}% · {s.Cpu.FreqMHz:0} MHz" +
             $"\nGPU {BallReadings.Format(_r.GpuW)} W · {s.Gpu?.ClockMHz} MHz · {s.Gpu?.UtilPct}%\nSoC {t:0} °C" +
             (b is null ? "" : $"\nBattery {b.Percent:0}%{(b.Charging ? " (charging)" : b.Discharging ? "" : " (on AC)")}") +
