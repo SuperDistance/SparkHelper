@@ -20,7 +20,9 @@ public interface ISustainedProvider
     RecoveryVerdict Verify(IReadOnlyList<SustainedSample> before, IReadOnlyList<SustainedSample> after, double? reference);
 }
 
-public sealed record RecoveryVerdict(bool? Recovered, string Message, double? Reference = null);
+/// <param name="Recovered">true/false, or null when not judged.</param>
+/// <param name="NothingToRecover">Not judged because the GPU was not limited before the write: the write held power.</param>
+public sealed record RecoveryVerdict(bool? Recovered, string Message, double? Reference = null, bool NothingToRecover = false);
 
 public sealed record SustainedSupport(ISustainedProvider? Provider, Compatibility Compatibility)
 {

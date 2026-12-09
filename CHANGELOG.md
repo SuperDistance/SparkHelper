@@ -14,6 +14,12 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Sustained performance: the controller no longer faults on writes that had nothing to recover, and no longer stays
+  faulted for hours under a continuous load. In the logs from 12-07 to 12-09, 68 of the 83 minutes the GPU spent
+  power-limited (0x400) in episodes of 30 s or more, at ~23 W, were spent in FAULT. Six of the eight "failures" before
+  those faults were writes at 47–57 W with 0x400 at 0 % (now logged as held), and two were partial wins with 0x400 at
+  100 % → 29–30 % (now a recovery). The fault waited for 5 idle minutes that an agent-driven load never gave it (8 h
+  on 12-07); it now also re-arms after 20 min of load (`AutoRearmBusyMin`), doubling the wait after each repeat.
 - Hover ball and System draw card: the power readout no longer looks like it doesn't add up on battery. The total
   is the battery gauge (the whole laptop), while CPU W covers only the CPU cores and GPU W only the GPU rail. While
   Basalt decoded on battery the gauge read 45 W against 12 W for CPU+GPU+NPU. The tooltip and card now show the

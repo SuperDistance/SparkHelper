@@ -71,6 +71,13 @@ public sealed class SustainedSettings
     /// </summary>
     public int AutoRearmIdleMin { get; set; } = 5;
     /// <summary>
+    /// The same kind of fault also re-arms after this many minutes while the GPU stays loaded, doubling after each busy
+    /// re-arm that ends in another fault (×1, ×2, ×4, ×8) until a verified recovery (0 = off; otherwise 5..240). On
+    /// 2026-12-07 an agent kept the GPU busy for 8 h after a fault, so the idle re-arm never came and the GPU sat at
+    /// ~23 W under the 0x400 limit with no re-sends.
+    /// </summary>
+    public int AutoRearmBusyMin { get; set; } = 20;
+    /// <summary>
     /// After a verified recovery, keep re-sending on the paced interval while the GPU stays loaded, instead of waiting for
     /// the next decline. Measured on the N1X (2026-11-26, GEMM): each re-send restores the full budget, but under load the
     /// decline restarts ~20 s later (56 → 41 W in 3 min); re-sends every 30 s held 53–55 W. A keep-alive write that changes
@@ -93,6 +100,7 @@ public sealed class SustainedSettings
         s.BatteryMaxC = Math.Clamp(BatteryMaxC, 40, 50);
         s.MaxWritesPerHour = Math.Clamp(MaxWritesPerHour, 1, 60);
         s.AutoRearmIdleMin = AutoRearmIdleMin <= 0 ? 0 : Math.Clamp(AutoRearmIdleMin, 2, 120);
+        s.AutoRearmBusyMin = AutoRearmBusyMin <= 0 ? 0 : Math.Clamp(AutoRearmBusyMin, 5, 240);
         // Writes need both the explicit approval and dry-run off; without approval dry-run is forced on.
         if (!s.ExperimentalApproved) s.DryRun = true;
         return s;

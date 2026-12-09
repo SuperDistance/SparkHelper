@@ -102,8 +102,10 @@ public sealed class SustainedController
     /// <summary>A re-send verifiably recovered power during the current load; <see cref="_keepAliveWrite"/>: the write in flight is one.</summary>
     bool _keepAliveArmed, _keepAliveWrite;
     static readonly TimeSpan KeepAliveIdle = TimeSpan.FromSeconds(30);
-    DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom, _idleSince, _lastBusy;
+    DateTime? _signatureSince, _coolBelowSince, _revalidateUntil, _lastWrite, _verifyFrom, _idleSince, _lastBusy, _faultSince;
     public int AutoRearms { get; private set; }
+    /// <summary>Busy re-arms since the last verified recovery: each one doubles the wait before the next (capped at ×8).</summary>
+    int _busyRearms;
     /// <summary>The GPU counts as idle for auto re-arm below this utilisation.</summary>
     const uint IdleUtilPct = 20;
     ReassertTicket? _ticket;
@@ -300,14 +302,21 @@ public sealed class SustainedController
         var after = _history.Where(x => x.Time >= _verifyFrom.Value).ToList();
         var verdict = provider.Verify(_before, after, _reference);
         _verifyFrom = null; _ticket = null;
-        if (verdict.Recovered is null)
+        if (verdict.Recovered is null && verdict.NothingToRecover)
+        {
+            // The GPU was not limited: the write held power. Not a failure, and not a recovery either.
+            Raise(now, "held", verdict.Message);
+            Set(ControllerState.Cooldown, _keepAliveWrite ? "keep-alive re-send; minimum interval before the next write"
+                                                          : "nothing to recover; minimum interval before the next write");
+        }
+        else if (verdict.Recovered is null)
         {
             Raise(now, "inconclusive", verdict.Message);
             Set(ControllerState.Cooldown, "verification inconclusive");
         }
         else if (verdict.Recovered.Value)
         {
-            Successes++; ResetFailures(); _reference = verdict.Reference; _keepAliveArmed = true;
+            Successes++; ResetFailures(); _busyRearms = 0; _reference = verdict.Reference; _keepAliveArmed = true;
             LastRecovery = Raise(now, "recovered", verdict.Message);
             Set(ControllerState.Cooldown, "recovered; minimum interval before the next write");
         }
@@ -351,19 +360,38 @@ public sealed class SustainedController
     /// </summary>
     void TryAutoRearm(SustainedSample s, SustainedSettings cfg)
     {
-        if (cfg.AutoRearmIdleMin <= 0 || !_onlyNoRecovery) return;
+        if (!_onlyNoRecovery) return;
+        // A load that never pauses: re-arm on a timer instead, with a doubling wait so a floor re-sends cannot lift
+        // costs at most three writes per wait.
+        if (cfg.AutoRearmBusyMin > 0 && _faultSince is DateTime since)
+        {
+            int wait = cfg.AutoRearmBusyMin << Math.Min(_busyRearms, 3);
+            if (s.Time - since >= TimeSpan.FromMinutes(wait) && (s.GpuUtil is not uint u || u >= IdleUtilPct))
+            {
+                _busyRearms++;
+                Rearm(s, $"GPU still loaded {wait} min after the fault: re-armed to try again " +
+                         $"(next wait {cfg.AutoRearmBusyMin << Math.Min(_busyRearms, 3)} min if it faults again).");
+                return;
+            }
+        }
+        if (cfg.AutoRearmIdleMin <= 0) return;
         if (s.GpuUtil is not uint util || util >= IdleUtilPct) { _idleSince = null; return; }
         _idleSince ??= s.Time;
         if (s.Time - _idleSince.Value < TimeSpan.FromMinutes(cfg.AutoRearmIdleMin)) return;
+        Rearm(s, $"GPU idle for {cfg.AutoRearmIdleMin} min after the fault: re-armed automatically.");
+    }
+
+    void Rearm(SustainedSample s, string message)
+    {
         AutoRearms++;
-        Raise(s.Time, "rearm", $"GPU idle for {cfg.AutoRearmIdleMin} min after the fault: re-armed automatically.");
+        Raise(s.Time, "rearm", message);
         ResetFailures();
         _reference = null; _signatureSince = null;
         _revalidateUntil = s.Time + TimeSpan.FromSeconds(30);
-        Set(ControllerState.Monitoring, "re-armed after the GPU was idle");
+        Set(ControllerState.Monitoring, "re-armed automatically after the fault");
     }
 
-    void ResetFailures() { ConsecutiveFailures = 0; _onlyNoRecovery = true; _idleSince = null; }
+    void ResetFailures() { ConsecutiveFailures = 0; _onlyNoRecovery = true; _idleSince = null; _faultSince = null; }
 
     void Fail(DateTime now, SustainedSettings cfg, string message, bool noRecovery = false)
     {
@@ -374,6 +402,7 @@ public sealed class SustainedController
         _reference = null;
         if (ConsecutiveFailures >= cfg.MaxFailures)
         {
+            _faultSince = now;
             Raise(now, "fault", $"{ConsecutiveFailures} consecutive failures: automatic writes stopped until acknowledged.");
             Set(ControllerState.Fault, $"{ConsecutiveFailures} consecutive failures; acknowledge to re-arm");
         }

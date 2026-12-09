@@ -163,6 +163,9 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         return v.Length % 2 == 1 ? v[v.Length / 2] : (v[v.Length / 2 - 1] + v[v.Length / 2]) / 2;
     }
 
+    /// <summary>GPU watts that count as an unlimited share on this laptop: busy medians run 50–53 W, the 0x400 floor 23–40 W.</summary>
+    const double HealthyGpuW = 45;
+
     public RecoveryVerdict Verify(IReadOnlyList<SustainedSample> before, IReadOnlyList<SustainedSample> after, double? previous)
     {
         var busy = after.Where(x => x.Busy).ToList();
@@ -179,11 +182,20 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         var tail = steadyAfter.Skip(steadyAfter.Count / 2).ToList();
         double post = tail.Where(x => x.GpuW is not null).Select(x => x.GpuW!.Value).DefaultIfEmpty().Average();
         double rel = steadyAfter.Count(x => x.HasReason(ThrottleClassifier.Reliability)) / (double)steadyAfter.Count;
+        string numbers = $"GPU {preGpuW:0} → {post:0} W, 0x400 {preReliability:P0} → {rel:P0}";
         // Recovered = clearly more power than before (+4 W, above sample noise), or back at the power the last verified
-        // recovery reached (an early trigger starts only ~10 % below it), or the 0x400 limit cleared.
+        // recovery reached (an early trigger starts only ~10 % below it), or the 0x400 limit cleared or at least halved
+        // without losing power (100 % → 29–30 % with +2 W was seen on 2026-12-07/08 and judged a failure).
         bool powerUp = post >= preGpuW + 4 || (previous is double reference && post >= reference * 0.95 && post > preGpuW);
         bool limitCleared = preReliability >= 0.6 && rel <= 0.2;
-        bool recovered = powerUp || limitCleared;
-        return new(recovered, $"{(recovered ? "Recovered" : "no recovery")}: GPU {preGpuW:0} → {post:0} W, 0x400 {preReliability:P0} → {rel:P0}.", post);
+        bool limitHalved = preReliability >= 0.6 && rel <= preReliability * 0.5 && post >= preGpuW;
+        bool recovered = powerUp || limitCleared || limitHalved;
+        // Nothing to recover: no 0x400 limit and the GPU already at a healthy share before the write. Not a failure; on
+        // 2026-12-07/08 six such writes (47–57 W, 0x400 0 % → 0 %) were counted as failures and faulted the controller.
+        if (!recovered && preReliability < 0.2 && preGpuW >= HealthyGpuW && post >= preGpuW - 3)
+            return new(null, $"Nothing to recover: {numbers} (no platform limit before the write); not counted as a failure.",
+                       post, NothingToRecover: true);
+        string verdict = recovered ? (powerUp || limitCleared ? "Recovered" : "Recovered (limit halved)") : "no recovery";
+        return new(recovered, $"{verdict}: {numbers}.", post);
     }
 }

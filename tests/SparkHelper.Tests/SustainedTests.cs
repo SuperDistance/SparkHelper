@@ -591,6 +591,82 @@ public class ControllerTests
     }
 
     [Fact]
+    public void WriteWithNothingToRecoverIsNotAFailure()
+    {
+        // 2026-12-07 04:29: "no recovery: GPU 51 → 55 W, 0x400 0% → 0%" was the third failure and faulted the controller.
+        var p = new HpN1xSustainedProvider();
+        var before = Enumerable.Range(0, 8).Select(i => Fake.S(2 * i, 51)).ToList();
+        var after = Enumerable.Range(0, 11).Select(i => Fake.S(20 + 2 * i, 53)).ToList();
+        var v = p.Verify(before, after, null);
+        Assert.Null(v.Recovered);
+        Assert.Contains("Nothing to recover", v.Message);
+    }
+
+    [Fact]
+    public void LowPowerWithoutTheLimitBitStillCountsAsAFailure()
+    {
+        // A floor below the healthy share is still something a re-send should have lifted.
+        var p = new HpN1xSustainedProvider();
+        var before = Enumerable.Range(0, 8).Select(i => Fake.S(2 * i, 30)).ToList();
+        var after = Enumerable.Range(0, 11).Select(i => Fake.S(20 + 2 * i, 31)).ToList();
+        Assert.False(p.Verify(before, after, null).Recovered);
+    }
+
+    [Fact]
+    public void HalvingTheLimitWithoutLosingPowerIsARecovery()
+    {
+        // 2026-12-08 22:47: "GPU 36 → 38 W, 0x400 100% → 29%" was judged a failure.
+        var p = new HpN1xSustainedProvider();
+        var before = Enumerable.Range(0, 8).Select(i => Fake.S(2 * i, 36, 0x400)).ToList();
+        var after = Enumerable.Range(0, 10).Select(i => Fake.S(20 + 2 * i, 38, i % 10 < 3 ? 0x400ul : 0x4ul)).ToList();
+        var v = p.Verify(before, after, null);
+        Assert.True(v.Recovered);
+        Assert.Contains("limit halved", v.Message);
+        // 100 % → 70 % is not enough.
+        var weak = Enumerable.Range(0, 10).Select(i => Fake.S(20 + 2 * i, 38, i % 10 < 7 ? 0x400ul : 0x4ul)).ToList();
+        Assert.False(p.Verify(before, weak, null).Recovered);
+    }
+
+    [Fact]
+    public void NoRecoveryFaultReArmsUnderAContinuousLoadWithADoublingWait()
+    {
+        // 2026-12-07 17:25 → 12-08 01:35: faulted for 8 h because an agent never let the GPU idle for 5 min.
+        var (c, w) = Make();
+        Feed(c, 0, 500, Floor);
+        Assert.Equal(ControllerState.Fault, c.State);
+        var firstFault = c.Events.Last(e => e.Kind == "fault").Time;
+        double f1 = (firstFault - Fake.T0).TotalSeconds;
+        Feed(c, 500, f1 + 20 * 60 - 4, Floor);
+        Assert.Equal(ControllerState.Fault, c.State);          // not before 20 min
+        Feed(c, f1 + 20 * 60 - 4, f1 + 20 * 60 + 4, Floor);
+        Assert.Equal(1, c.AutoRearms);
+        Assert.Contains("next wait 40 min", c.Events.Last(e => e.Kind == "rearm").Message);
+        Assert.Equal(3, w.Starts);
+        // It tries again, faults again after three more writes, and now waits 40 min.
+        Feed(c, f1 + 20 * 60 + 4, f1 + 20 * 60 + 600, Floor);
+        Assert.Equal(6, w.Starts);
+        Assert.Equal(ControllerState.Fault, c.State);
+        double f2 = (c.Events.Last(e => e.Kind == "fault").Time - Fake.T0).TotalSeconds;
+        Feed(c, f1 + 20 * 60 + 600, f2 + 40 * 60 - 4, Floor);
+        Assert.Equal(ControllerState.Fault, c.State);
+        Assert.Equal(1, c.AutoRearms);
+        Feed(c, f2 + 40 * 60 - 4, f2 + 40 * 60 + 4, Floor);
+        Assert.Equal(2, c.AutoRearms);
+    }
+
+    [Fact]
+    public void BusyReArmCanBeTurnedOff()
+    {
+        var s = Live; s.AutoRearmBusyMin = 0;
+        var (c, _) = Make(s);
+        Feed(c, 0, 4000, Floor);
+        Assert.Equal(ControllerState.Fault, c.State);
+        Assert.Equal(0, c.AutoRearms);
+        Assert.Equal(0, new SustainedSettings { AutoRearmBusyMin = -1 }.Normalized().AutoRearmBusyMin);
+        Assert.Equal(5, new SustainedSettings { AutoRearmBusyMin = 2 }.Normalized().AutoRearmBusyMin);
+    }
+
+    [Fact]
     public void BurstyLoadIsNotJudgedAFailedRecovery()
     {
         var p = new HpN1xSustainedProvider();
