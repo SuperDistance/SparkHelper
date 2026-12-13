@@ -4,7 +4,16 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Sustained window: the reason for the controller's state sits under its headline, **Re-arm controller** appears only
+  after a fault (next to the headline), and a profile's GPU clock cap that is holding clocks reads "On · GPU clock cap".
+
 ### Fixed
+
+- A profile's GPU clock cap is recognized when busy clocks dip below it now and then (the upper quartile of the last
+  30 s is compared with the cap, not the mean), so the sustained controller does not re-send while the cap is what
+  holds the clocks.
 
 - The **Hover ball** switch on the dashboard read "off" after start although the ball was showing, until the next
   profile change.

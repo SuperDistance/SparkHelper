@@ -60,10 +60,19 @@ public static class ThrottleClassifier
             return new(Bottleneck.OemQuietMode, $"{powerLimitedPreset} is a power-limited table (GPU P8, {mhz:0} MHz).", slope, rel);
         if (temp >= ThermalC || therm >= 0.3)
             return new(Bottleneck.Thermal, $"Thermal: SoC {temp:0} °C{(therm >= 0.3 ? ", NVML thermal slowdown" : "")}. Let the firmware cool it.", slope, rel);
-        if (capMhz is uint cap and > 0 && mhz > 0 && Math.Abs(mhz - cap) <= 60)
-            return new(Bottleneck.ConfiguredCap, $"Busy GPU clocks average {mhz:0} MHz, near the profile cap of {cap} MHz.", slope, rel);
-        // The last 30 s decide on their own too, so a return to the floor right after a recovery is not diluted by it.
-        var last30 = busy.Where(x => busy[^1].Time - x.Time <= TimeSpan.FromSeconds(30)).ToList();
+        var last30 = busy.Where(x => window[^1].Time - x.Time <= TimeSpan.FromSeconds(30)).ToList();
+        if (capMhz is uint cap and > 0)
+        {
+            // A driver cap is a ceiling. Intermittent lower clocks can pull the mean below the cap even when it binds.
+            var clocks = last30.Where(s => s.GpuMhz is > 0).Select(s => s.GpuMhz!.Value).Order().ToArray();
+            if (clocks.Length >= 3)
+            {
+                uint upperQuartile = clocks[(clocks.Length - 1) * 3 / 4];
+                if (Math.Abs((double)upperQuartile - cap) <= Math.Max(60, cap * 0.05))
+                    return new(Bottleneck.ConfiguredCap, $"Recent busy GPU clocks reach {upperQuartile} MHz near the profile cap of {cap} MHz.", slope, rel);
+            }
+        }
+        // The last 30 s can identify the floor before it dominates the full classification window.
         bool floorNow = last30.Count >= 5 && Span(last30) >= TimeSpan.FromSeconds(20) &&
                         last30.Count(x => x.HasReason(Reliability)) >= last30.Count * 0.8;
         if (rel >= 0.6 || floorNow)

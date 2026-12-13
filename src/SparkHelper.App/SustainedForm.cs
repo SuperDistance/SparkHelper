@@ -168,6 +168,15 @@ internal sealed class SustainedForm : Form
         overview.Controls.Add(writes, 1, 0);
         Line(writes, "Automatic firmware writes", size: 10);
         _writeState = Line(writes, size: 15);
+        _writeDetail = Line(writes, dim: true);
+        _start = ActionButton("Re-arm controller", () =>
+        {
+            _host.Controller.Acknowledge(DateTime.Now);
+            Refresh2();
+        }, "Restarts automatic recovery after a fault. The controller checks conditions for 30 seconds first.");
+        _start.Dock = DockStyle.None;
+        _start.Anchor = AnchorStyles.Left;
+        AddRow(writes, _start);
         var stop = ActionButton("Emergency stop", EmergencyStop, "Stops automatic profile writes, withdraws approval, and switches to Monitor only.");
         stop.Dock = DockStyle.None;
         stop.Anchor = AnchorStyles.Left;
@@ -233,20 +242,10 @@ internal sealed class SustainedForm : Form
             Status(dry ? "Dry run on." : "Dry run off.");
             Refresh2();
         };
-        Line(controller, "Controller", size: 11);
-        _writeDetail = Line(controller);
+        Line(controller, "Recovery activity", size: 11);
         _counts = Line(controller, tip: "Writes requested, verified recoveries, failures and dry-run decisions since the app started.");
         _lastRec = Line(controller, tip: "Last recovery attempt and verification using the provider’s telemetry before and after the write.", dim: true);
         _guards = Line(controller, dim: true, space: 6);
-        _start = ActionButton("Re-arm / acknowledge", () =>
-        {
-            _host.Controller.Start(DateTime.Now);
-            Status("Controller re-armed. Revalidating telemetry.");
-            Refresh2();
-        });
-        _start.Dock = DockStyle.None;
-        _start.Anchor = AnchorStyles.Left;
-        AddRow(controller, _start);
 
         Line(body, "History · last 30 minutes", size: 11);
         const string legend = "Green shows GPU power. Purple shows CPU+GPU+NPU power (memory and the rest of the laptop have no meter). The red strip along the bottom marks when the driver reported the platform limit (NVML reason 0x400). Vertical marks show writes (white), dry-run decisions (grey), recoveries (green), or failures (red).";
@@ -339,7 +338,7 @@ internal sealed class SustainedForm : Form
             _tips.SetToolTip(_guards, $"SoC thermal hold clears after {s.ResumeHoldSec} s below {s.ResumeC:0} °C.");
             _counts.Text = $"Writes {ctl.Attempts} · recovered {ctl.Successes} · failed {ctl.TotalFailures} · dry-run decisions {ctl.DryRunDecisions}";
             _lastRec.Text = ctl.LastRecovery is { } r ? $"{r.Time:HH:mm:ss} {r.Message}" : "No recovery attempts yet.";
-            _start.Visible = ctl.State is ControllerState.Fault or ControllerState.Disabled;
+            _start.Visible = ctl.State == ControllerState.Fault && compat.ControlAllowed && s.Mode == SustainedMode.Experimental;
             _chart.Invalidate();
         }
         finally { _loading = false; }
@@ -349,7 +348,7 @@ internal sealed class SustainedForm : Form
     {
         return ctl.State switch
         {
-            ControllerState.Disabled => ("Off · Emergency stop", "Monitoring continues. Re-arm the controller to acknowledge the stop.", Theme.Warn),
+            ControllerState.Disabled => ("Off · Emergency stop", "To restart, select Experimental, approve writes and turn off Dry run.", Theme.Warn),
             ControllerState.Recovering => (settings.WritesEnabled && compat.ControlAllowed ? "On · Recovering" : "Off · Checking recovery", ctl.StateReason, Theme.Warn),
             _ when settings.Mode == SustainedMode.MonitorOnly => ("Off · Monitor only", "Monitoring telemetry.", Theme.Fg),
             _ when !compat.ControlAllowed => ("Off · Platform unsupported", compat.Reason, Theme.Warn),
@@ -357,6 +356,8 @@ internal sealed class SustainedForm : Form
             ControllerState.ThermalHold => (settings.WritesEnabled ? "Paused · Thermal hold" : "Off · Thermal hold", ctl.StateReason, Theme.Warn),
             ControllerState.Fault => (settings.WritesEnabled ? "Paused · Controller fault" : "Off · Controller fault", ctl.StateReason, Theme.Warn),
             _ when !settings.WritesEnabled => ("Off · Dry run", "The controller logs when it would re-send the active thermal preset.", Theme.Fg),
+            ControllerState.Armed when ctl.LastClassification?.Kind == Bottleneck.ConfiguredCap
+                => ("On · GPU clock cap", "Automatic recovery waits while the active profile’s GPU clock cap is holding clocks.", Theme.Fg),
             ControllerState.Armed => ("On · Armed", ctl.StateReason, Theme.Warn),
             ControllerState.Cooldown => ("On · Cooling down", ctl.StateReason, Theme.Warn),
             _ => ("Paused · Checking conditions", ctl.StateReason, Theme.Fg),

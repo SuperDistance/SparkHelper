@@ -83,6 +83,26 @@ public class SustainedProviderTests
         Assert.Null(hp.DetectDecline(samples, missingClock, null, null));
     }
 
+    [Theory]
+    [InlineData(new[] { 1573, 1430, 1592, 1586, 1573, 1456, 1469 })]
+    [InlineData(new[] { 1631, 1410, 1579, 1436, 1631, 1631, 1456 })]
+    public void HpDoesNotReassertWhileAProfileCapHoldsTheUpperEndOfBusyClocks(int[] capped)
+    {
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(Fake.Omnibook());
+        var writer = new FakeReasserter();
+        var live = new SustainedSettings { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false };
+        var controller = new SustainedController(writer, () => live, () => support, capMhz: () => 1650);
+        for (int i = 0; i < 90; i++)
+            controller.Observe(Fake.S(i * 2, 21, 0x400, mhz: (uint)capped[i % capped.Length]));
+        Assert.Equal(Bottleneck.ConfiguredCap, controller.LastClassification!.Kind);
+        Assert.Equal(0, writer.Starts);
+
+        // The same cap must still allow a recovery when recent busy clocks fall well below it.
+        for (int i = 90; i < 130; i++)
+            controller.Observe(Fake.S(i * 2, 21, 0x400, mhz: 1040));
+        Assert.Equal(1, writer.Starts);
+    }
+
     [Fact]
     public void HpRecognizesTheRecordedFiftyToFiftySevenWattRecovery()
     {
