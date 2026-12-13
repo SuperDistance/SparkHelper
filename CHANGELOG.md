@@ -4,6 +4,8 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.7] - 2026-12-13
+
 ### Added
 
 - Load test: **GPU memory** (`spark load gpumem`). The GPU copies one 1 GB buffer into another instead of computing,
