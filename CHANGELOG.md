@@ -4,6 +4,8 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.3] - 2026-12-13
+
 ### Added
 
 - The dashboard has a **Sustained performance** row: it shows what the controller is doing ("On · Armed", "Paused ·
