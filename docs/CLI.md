@@ -30,7 +30,9 @@ From the repository root, `dotnet run --project src/SparkHelper.Cli -- status` r
 
 ## Profiles and tuning
 
-Run `.\spark.exe mode` to list saved profiles and `.\spark.exe service status` to check for the tuning helper and see recent task results. The commands below change settings.
+Run `.\spark.exe help` for every command, or `.\spark.exe help fan` (or `fan --help`) for one command's lines. A mistyped command or wrong arguments print one line to stderr and exit with 2; an error while running exits with 1.
+
+Run `.\spark.exe mode` (or `profile`) to list saved profiles and `.\spark.exe service status` to check for the tuning helper, whether it is the same build as this `spark.exe`, and its recent task results. The commands below change settings.
 
 ```powershell
 .\spark.exe mode efficient
@@ -52,13 +54,13 @@ Run `.\spark.exe mode` to list saved profiles and `.\spark.exe service status` t
 
 ```powershell
 .\spark.exe perftest --no-gpu
-.\spark.exe perftest --modes performance,efficient --csv profiles.csv
+.\spark.exe perftest --profiles performance,efficient --csv profiles.csv
 .\spark.exe powertest
 .\spark.exe draintest
 .\spark.exe sustained bench --label baseline --minutes 30 --gemm
 ```
 
-- `perftest` measures throughput with current settings by default. `--modes` applies and compares named profiles. The GPU phases require WSL Ubuntu with CUDA PyTorch available at `/opt/bench/bin/python`. `--no-gpu` measures CPU throughput alone.
+- `perftest` measures throughput with current settings by default. `--profiles` (or the older `--modes`) applies and compares named profiles. The GPU phases require WSL Ubuntu with CUDA PyTorch available at `/opt/bench/bin/python`. `--no-gpu` measures CPU throughput alone.
 - `powertest` measures whole-system draw for idle, E-core, P-core and all-core load on battery. `draintest` compares idle battery drain and estimated runtime across profiles.
 - `sustained bench` records a long run with checkpoints at 2, 5, 10, 15 and 30 minutes. The `--gemm` workload uses the same WSL CUDA setup. [Sustained benchmark guide](SUSTAINED.md)
 

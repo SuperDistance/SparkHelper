@@ -20,7 +20,9 @@ internal sealed class HoverBall : Form
     static readonly TimeSpan CycleEvery = TimeSpan.FromSeconds(3);
 
     readonly MainForm _main;
-    readonly ToolTip _tip = new() { InitialDelay = 400, ReshowDelay = 200 };
+    // ShowAlways: the ball never becomes the active window, and a tooltip otherwise shows only on active windows.
+    readonly ToolTip _tip = new() { InitialDelay = 400, ReshowDelay = 200, AutoPopDelay = 20000, ShowAlways = true };
+    string? _tipText;
     readonly System.Windows.Forms.Timer _cycleTimer = new() { Interval = (int)CycleEvery.TotalMilliseconds };
     Color _accent = Branding.Mint;
     BallReadings _r = new(null, "cpu+gpu", null, null, null);
@@ -51,7 +53,13 @@ internal sealed class HoverBall : Form
             ? new Point(area.Right - D - 24, area.Top + area.Height / 3) : new Point(cfg.HoverBallX, cfg.HoverBallY);
         Location = Clamp(pos);
         var menu = new ContextMenuStrip();
-        foreach (var m in cfg.Modes) menu.Items.Add(m.Name, null, async (_, _) => await _main.ApplyModeAsync(m));
+        var profiles = new List<ToolStripMenuItem>();
+        foreach (var m in cfg.Modes)
+        {
+            var item = new ToolStripMenuItem(m.Name.Replace("&", "&&"), null, async (_, _) => await _main.ApplyModeAsync(m)) { Tag = m.Name };
+            profiles.Add(item);
+            menu.Items.Add(item);
+        }
         menu.Items.Add(new ToolStripSeparator());
         foreach (var (v, label) in new[] { (HoverBallView.All, "Total + CPU + GPU"), (HoverBallView.Cycle, "Cycle every 3 s"),
                      (HoverBallView.Total, "Total only"), (HoverBallView.Cpu, "CPU only"), (HoverBallView.Gpu, "GPU only") })
@@ -61,10 +69,19 @@ internal sealed class HoverBall : Form
             _viewMenu.DropDownItems.Add(item);
         }
         menu.Items.Add(_viewMenu);
+        menu.Items.Add("Sustained performance…", null, (_, _) => _main.OpenSustained());
         menu.Items.Add("Open SparkHelper", null, (_, _) => _main.ShowWindow());
         menu.Items.Add("Hide ball", null, (_, _) => _main.ShowBall(false));
-        menu.Opening += (_, _) => { foreach (ToolStripMenuItem i in _viewMenu.DropDownItems) i.Checked = (HoverBallView)i.Tag! == _view; };
+        menu.Opening += (_, _) =>
+        {
+            foreach (ToolStripMenuItem i in _viewMenu.DropDownItems) i.Checked = (HoverBallView)i.Tag! == _view;
+            var now = _main.Cfg;
+            foreach (var item in profiles)
+                item.Checked = !now.Suspended && string.Equals(item.Tag as string, now.CurrentMode, StringComparison.OrdinalIgnoreCase);
+        };
         ContextMenuStrip = menu;
+        // Undocking a monitor or changing its scaling can leave the ball outside every screen: bring it back.
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         _cycleTimer.Tick += (_, _) => { _cycle = (_cycle + 1) % 3; Render(); };
         if (_view == HoverBallView.Cycle) _cycleTimer.Start();
     }
@@ -84,8 +101,33 @@ internal sealed class HoverBall : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _cycleTimer.Dispose(); _tip.Dispose(); }
+        if (disposing)
+        {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            _cycleTimer.Dispose(); _tip.Dispose();
+        }
         base.Dispose(disposing);
+    }
+
+    void OnDisplayChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        BeginInvoke(Refit);
+    }
+
+    /// <summary>Right size for this screen's scaling, and inside a screen.</summary>
+    void Refit()
+    {
+        if (IsDisposed) return;
+        Size = new Size(D, D);
+        Location = Clamp(Location);
+        Render();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (!_dragging) BeginInvoke(Refit); else Size = new Size(D, D);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -110,12 +152,15 @@ internal sealed class HoverBall : Form
         double t = s.MaxThermalC ?? 0;
         _ring = (float)Math.Clamp(t / 100.0, 0, 1);
         _warn = t >= 90;
-        _tip.SetToolTip(this,
+        string tip =
             $"{_main.Cfg.CurrentMode}\n{_r.Describe()}\n" +
             $"\nCPU {BallReadings.Format(_r.CpuW)} W · {s.Cpu.UtilPct:0}% · {s.Cpu.FreqMHz:0} MHz" +
             $"\nGPU {BallReadings.Format(_r.GpuW)} W · {s.Gpu?.ClockMHz} MHz · {s.Gpu?.UtilPct}%\nSoC {t:0} °C" +
             (b is null ? "" : $"\nBattery {b.Percent:0}%{(b.Charging ? " (charging)" : b.Discharging ? "" : " (on AC)")}") +
-            "\n\nClick: open SparkHelper · drag: move · right-click: profiles and display options");
+            "\n\nClick: open SparkHelper · drag: move · right-click: profiles and display options";
+        // Setting the same text again closes a tooltip that is open: only when it changed, and not while one is read.
+        if (tip != _tipText && !Bounds.Contains(Cursor.Position)) { _tipText = tip; _tip.SetToolTip(this, tip); }
+        else if (_tipText is null) { _tipText = tip; _tip.SetToolTip(this, tip); }
         Render();
     }
 
@@ -258,6 +303,7 @@ internal sealed class HoverBall : Form
         Capture = false;
         if (_dragging)
         {
+            _dragging = false;
             Location = Snap(Location);
             Render();
             int x = Left, y = Top; _main.Cfg = Core.Config.AppConfig.Update(c => { c.HoverBallX = x; c.HoverBallY = y; });

@@ -21,7 +21,7 @@ limit (100 % → 0 %) within 20 s. With the controller live, 20–25 minute fp16
 TFLOPS**, against **28.7 W and 49 TFLOPS** without it: about +55–60 % sustained throughput. The limit is now heat
 and the 92 °C guard, not HP's policy (§2.5).
 
-<a href="images/sustained.png"><img src="images/sustained.png" width="760" alt="Sustained performance showing the detected GPU bottleneck, live readings, and automatic firmware writes off in Monitor only."></a>
+<a href="images/sustained.png"><img src="images/sustained.png" width="760" alt="Sustained performance showing the detected GPU bottleneck, live readings, and automatic firmware writes paused in Experimental mode while the charger is busy charging the battery."></a>
 
 ## 1. What is verified where
 

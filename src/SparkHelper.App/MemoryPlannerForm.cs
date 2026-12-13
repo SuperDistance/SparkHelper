@@ -84,7 +84,7 @@ internal sealed class MemoryPlannerForm : Form
         {
             ("&Workload", _preset, 0),
             ("&Custom GPU (GB)", _custom, 1),
-            ("Keep for &Windows (GB)", _os, 2)
+            ("&Keep for Windows (GB)", _os, 2)
         })
         {
             var title = new Label { Text = label, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 3), TabIndex = column * 2 };
@@ -167,6 +167,13 @@ internal sealed class MemoryPlannerForm : Form
                 DefaultCellStyle = new DataGridViewCellStyle { WrapMode = DataGridViewTriState.True }
             });
         layout.Controls.Add(_options, 0, 3);
+    }
+
+    /// <summary>Esc closes the planner.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (Theme.IsEscape(keyData) && ActiveControl is not ComboBox { DroppedDown: true }) { Close(); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     static void AddLine(TableLayoutPanel panel, Label label, int bottom = 4)

@@ -15,12 +15,12 @@ internal sealed class SustainedForm : Form
     readonly MainForm _main;
     readonly SustainedHost _host;
     readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
-    readonly ToolTip _tips = new() { AutoPopDelay = 20000, InitialDelay = 300 };
+    readonly ToolTip _tips = Theme.NewToolTip();
     Label _support = null!, _platform = null!, _nvpcf = null!, _ac = null!, _pl = null!, _soc = null!, _gpu = null!, _temps = null!, _fan = null!,
           _class = null!, _classDetail = null!, _writeState = null!, _writeDetail = null!, _modeLbl = null!, _approval = null!, _counts = null!,
           _lastRec = null!, _status = null!;
     Button _monitor = null!, _oem = null!, _experimental = null!, _approve = null!, _start = null!;
-    CheckBox _dryRun = null!;
+    PillToggle _dryRun = null!;
     Label _guards = null!;
     HistoryChart _chart = null!;
     bool _loading;
@@ -36,7 +36,7 @@ internal sealed class SustainedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(820, 700);
+        ClientSize = new Size(840, 820);
         MinimumSize = new Size(700, 460);
         Icon = main.Icon;
         BuildUi();
@@ -45,6 +45,20 @@ internal sealed class SustainedForm : Form
         _host.EventRaised += OnEvent;
         Refresh2();
         _timer.Start();
+    }
+
+    /// <summary>The window is taller than a 1080p screen at 150 %: keep it on screen (the middle part scrolls).</summary>
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        Theme.FitToScreen(this);
+    }
+
+    /// <summary>Esc closes the window.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (Theme.IsEscape(keyData)) { Close(); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void Dispose(bool disposing)
@@ -96,21 +110,25 @@ internal sealed class SustainedForm : Form
             ForeColor = dim ? Theme.Dim : Theme.Fg, AccessibleDescription = tip
         };
         if (size > 0) label.Font = new Font("Segoe UI Semibold", size);
-        if (tip.Length > 0) _tips.SetToolTip(label, tip);
+        if (tip.Length > 0) _tips.SetToolTip(label, Theme.Wrap(tip));
         AddRow(panel, label);
+        // A wrapping label inside an auto-sized table is measured as one line unless it knows its width, and the row
+        // then came out too short: the last lines of the Hardware section were cut off. Its column's width is known.
+        void Fit() => label.MaximumSize = new Size(Math.Max(60, panel.ClientSize.Width - panel.Padding.Horizontal - label.Margin.Horizontal), 0);
+        panel.SizeChanged += (_, _) => Fit();
+        Fit();
         return label;
     }
 
-    static Button ActionButton(string text, Action action, string description = "")
+    Button ActionButton(string text, Action action, string description = "")
     {
-        var button = new Button
+        var button = new FlatButton
         {
             Text = text, AccessibleDescription = description, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(0, 30), Dock = DockStyle.Fill,
-            BackColor = Theme.Card, ForeColor = Theme.Fg, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
+            MinimumSize = new Size(0, 30), Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 0),
             Margin = Padding.Empty
         };
-        button.FlatAppearance.BorderColor = Theme.Border;
+        if (description.Length > 0) _tips.SetToolTip(button, Theme.Wrap(description));
         button.Click += (_, _) => action();
         return button;
     }
@@ -170,15 +188,17 @@ internal sealed class SustainedForm : Form
         details.Controls.Add(readings, 0, 0);
         Line(readings, "Live readings", size: 11);
         _classDetail = Line(readings, tip: "GPU limit inferred from telemetry.", dim: true, space: 8);
-        _gpu = Line(readings, tip: "GPU power, clock, utilisation and NVML clock-event reasons. 0x4 is normal power sharing. 0x400 is the platform limit.");
+        _gpu = Line(readings, tip: "GPU power, clock, core voltage, load, power state (P0 is fastest, P8 idle) and the reasons the driver gives for holding clocks back. " +
+            "Power sharing is normal: the GPU and CPU share one budget. Platform limit means the firmware has lowered that budget.");
         _soc = Line(readings, tip: "Measured power of the parts with meters, including the CPU, GPU and NPU.");
         _temps = Line(readings, tip: "SoC temperature from thermal sensors, GPU temperature from NVML, and battery pack temperature from the tuning helper.");
-        _pl = Line(readings, tip: "PL1 is the SoC's sustained power limit. PL2 is the short-term limit.", dim: true);
-        _fan = Line(readings, dim: true, space: 10);
+        _pl = Line(readings, tip: "PL1 is the SoC's sustained power limit and PL2 its short-term limit. This laptop's firmware does not let apps read them or the fan speed.", dim: true, space: 10);
+        _fan = Line(readings, dim: true, space: 0);
+        _fan.Visible = false;
         Line(readings, "Hardware", size: 11);
         _support = Line(readings, tip: "Firmware writes require a sustained provider validated for this laptop and firmware.");
         _platform = Line(readings, tip: "Model, BIOS, Windows build and NVIDIA driver.", dim: true);
-        _nvpcf = Line(readings, tip: "NVIDIA Platform Controllers and Framework (ACPI\\NVDA0820) coordinates the SoC power budget with the firmware.");
+        _nvpcf = Line(readings, tip: "NVPCF, NVIDIA Platform Controllers and Framework (ACPI\\NVDA0820), is the driver that agrees the SoC power budget with the firmware. If it is not running, the GPU stays at a low power limit.");
         _ac = Line(readings, tip: "Automatic writes require Windows to confirm AC power.");
 
         var controller = Stack();
@@ -197,12 +217,13 @@ internal sealed class SustainedForm : Form
         approval.Controls.Add(_approval, 0, 0);
         _approve = ActionButton("Approve…", Approve, "Manage approval for automatic writes in Experimental mode.");
         approval.Controls.Add(_approve, 1, 0);
-        _dryRun = new CheckBox
+        _dryRun = new PillToggle
         {
-            Text = "Dry run (log decisions only)", AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10), FlatStyle = FlatStyle.Flat,
-            AccessibleDescription = "Experimental mode records decisions without re-sending the active thermal preset when dry run is on."
+            Text = "Dry run (log decisions only)", Dock = DockStyle.Fill, Height = 28, MinimumSize = new Size(0, 28), Margin = new Padding(0, 2, 0, 10),
+            AccessibleDescription = "While dry run is on, Experimental mode only records when it would re-send the thermal preset. Turn it off to let the controller write."
         };
-        AddRow(controller, _dryRun);
+        _tips.SetToolTip(_dryRun, Theme.Wrap(_dryRun.AccessibleDescription));
+        AddRow(controller, _dryRun);   // auto-sized row: no gap while the switch is hidden (before approval)
         _dryRun.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
@@ -228,13 +249,13 @@ internal sealed class SustainedForm : Form
         AddRow(controller, _start);
 
         Line(body, "History · last 30 minutes", size: 11);
-        const string legend = "Green shows GPU power. Purple shows CPU+GPU+NPU power (memory and the rest of the laptop have no meter). The red strip shows the NVML 0x400 platform limit. Vertical marks show writes (white), dry-run decisions (grey), recoveries (green), or failures (red).";
+        const string legend = "Green shows GPU power. Purple shows CPU+GPU+NPU power (memory and the rest of the laptop have no meter). The red strip along the bottom marks when the driver reported the platform limit (NVML reason 0x400). Vertical marks show writes (white), dry-run decisions (grey), recoveries (green), or failures (red).";
         _chart = new HistoryChart(_host.Controller)
         {
             AccessibleName = "GPU and CPU+GPU+NPU power history", AccessibleDescription = legend,
             Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10), TabStop = false
         };
-        _tips.SetToolTip(_chart, legend);
+        _tips.SetToolTip(_chart, Theme.Wrap(legend));
         AddRow(body, _chart, new RowStyle(SizeType.Absolute, 156));
 
         var diagnostics = Stack();
@@ -248,7 +269,7 @@ internal sealed class SustainedForm : Form
         {
             try { Status($"Wrote {_host.ExportDiagnostics()}"); }
             catch (Exception ex) { Status(ex.Message); }
-        });
+        }, "Writes one text file with the hardware identity, settings, controller events and recent samples, to attach to a bug report.");
         var voltage = ActionButton("GPU voltage report…", ShowVoltageReport, "Read-only GPU voltage and V/F curve capability report.");
         var folder = ActionButton("Open data folder", () =>
         {
@@ -258,9 +279,10 @@ internal sealed class SustainedForm : Form
                 System.Diagnostics.Process.Start("explorer.exe", SustainedRecorder.Folder);
             }
             catch (Exception ex) { Status(ex.Message); }
-        });
+        }, "Opens the folder with the recorded samples, benchmark summaries and exported diagnostics.");
         AddButtons(diagnostics, [compare, export, voltage, folder]);
         _status = Line(diagnostics, dim: true, space: 0);
+        _status.AccessibleName = "Status";
         _status.Visible = false;
     }
 
@@ -277,10 +299,10 @@ internal sealed class SustainedForm : Form
             _support.Text = $"{compat.Level switch { CompatibilityLevel.Validated => "✔ Validated", CompatibilityLevel.UnverifiedFirmware => "◐ Unverified firmware", _ => "✖ Unsupported" }}: {compat.Reason}";
             _support.ForeColor = compat.ControlAllowed ? Theme.Accent : Theme.Warn;
             _platform.Text = $"{id.Model} · board {id.Board} · BIOS {id.BiosVersion} · {id.OsVersion} · NVIDIA {id.NvidiaDriver ?? "–"}";
-            _nvpcf.Text = $"NVPCF: {_host.Nvpcf.State} — {_host.Nvpcf.Summary}";
+            _nvpcf.Text = $"NVIDIA power framework (NVPCF): {_host.Nvpcf.State} — {_host.Nvpcf.Summary}";
             _nvpcf.ForeColor = _host.Nvpcf.State == NvpcfState.Healthy ? Theme.Fg : Theme.Warn;
             _ac.Text = last?.OnAc switch { true => "AC adapter: connected", false => "AC adapter: on battery (no automatic writes)", _ => "AC adapter: unknown (no automatic writes)" };
-            _pl.Text = "SoC power limits (PL1 / PL2) · not exposed to apps on this platform";
+            _pl.Text = "SoC power limits (PL1 / PL2) and fan RPM are not exposed to apps on this platform.";
             _soc.Text = $"Metered CPU+GPU+NPU: {F(last?.MeasuredSocW)} W (memory, screen and the rest unmetered)   ·   CPU cores {F(last?.CpuW)} W";
             _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {F(last.GpuCoreMv, "0")} mV · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {ClockEvents.Describe(last.Reasons)}";
             string battery = last?.BatteryTempC is double bt
@@ -292,15 +314,12 @@ internal sealed class SustainedForm : Form
             _class.Text = ctl.LastClassification is { } c ? Label(c.Kind) : "Collecting samples…";
             _classDetail.Text = ctl.LastClassification?.Explanation ?? "";
             _class.ForeColor = ctl.LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.PolicyDecline or Bottleneck.Thermal ? Theme.Warn : Theme.Fg;
-            _tips.SetToolTip(_platform, _platform.Text);
-
-            (_writeState.Text, _writeDetail.Text, _writeState.ForeColor) = WriteSummary(s, compat, ctl);
+            (_writeState.Text, _writeDetail.Text, _writeState.ForeColor) = Summary(s, compat, ctl);
             foreach (var (b, m) in new[] { (_monitor, SustainedMode.MonitorOnly), (_oem, SustainedMode.OemPerformance), (_experimental, SustainedMode.Experimental) })
             {
-                bool active = s.Mode == m;
                 b.Enabled = m == SustainedMode.MonitorOnly || compat.ControlAllowed;
-                b.BackColor = active ? Theme.CardSelected : Theme.Card;
-                b.FlatAppearance.BorderColor = active ? Theme.Accent : Theme.Border;
+                // Selected is drawn (accent border) and reported to screen readers as checked, not shown by colour alone.
+                if (b is FlatButton choice) choice.Selected = s.Mode == m;
             }
             _modeLbl.Text = s.Mode switch
             {
@@ -344,7 +363,7 @@ internal sealed class SustainedForm : Form
         };
     }
 
-    static string Label(Bottleneck b) => b switch
+    internal static string Label(Bottleneck b) => b switch
     {
         Bottleneck.Idle => "No sustained GPU load",
         Bottleneck.Unconstrained => "No limit reported",
@@ -358,14 +377,36 @@ internal sealed class SustainedForm : Form
         _ => b.ToString(),
     };
 
+    /// <summary>
+    /// The headline and one-sentence reason shown for automatic writes, here and on the dashboard. While the controller
+    /// waits, the headline names what it waits for ("Paused · Charger busy") instead of "Checking conditions".
+    /// </summary>
+    internal static (string State, string Detail, Color Color) Summary(SustainedSettings settings, Compatibility compat, SustainedController ctl)
+    {
+        var (state, detail, color) = WriteSummary(settings, compat, ctl);
+        if (state == "Paused · Checking conditions")
+        {
+            (string Prefix, string Headline)[] waits =
+            [
+                ("charger busy", "Paused · Charger busy"), ("charger unstable", "Paused · Charger unstable"),
+                ("on battery", "Paused · On battery"), ("AC status unknown", "Paused · AC status unknown"),
+                ("SoC temperature unavailable", "Paused · No SoC temperature"),
+            ];
+            foreach (var (prefix, headline) in waits)
+                if (detail.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { state = headline; color = Theme.Warn; break; }
+        }
+        else if (state == "On · Armed") color = Theme.Accent;   // the healthy state: watching, nothing wrong
+        return (state, Theme.Sentence(detail), color);
+    }
+
     void SetMode(SustainedMode m)
     {
-        if (m == SustainedMode.Experimental && !_host.Cfg.Sustained.ApprovedFor(_host.Support.Provider?.Id))
-            Status("Experimental mode starts in dry run. Approve to allow real writes.");
+        bool startsDry = m == SustainedMode.Experimental && !_host.Cfg.Sustained.ApprovedFor(_host.Support.Provider?.Id);
         var (cfg, msg, success) = SustainedManager.SetMode(m, _host.Support);
         _host.InvalidateConfig(); _main.Cfg = cfg;
         if (m != SustainedMode.MonitorOnly && success) _host.Controller.Start(DateTime.Now);
-        Status(msg);
+        // Both messages: the note about dry run used to be overwritten by the result in the same call.
+        Status(startsDry && success ? $"{msg} Experimental mode starts in dry run: approve to allow real writes." : msg);
         Refresh2();
     }
 
@@ -533,7 +574,7 @@ internal sealed class HistoryChart : Control
         Series(g, data, s => s.GpuW, Color.FromArgb(118, 185, 0), X, Y);
         // Legend, right-aligned, measured so the entries never overlap at any DPI.
         float lx = right;
-        foreach (var (text, color) in new[] { ("0x400 limit", Color.FromArgb(220, 60, 60)), ("CPU+GPU+NPU W", Color.FromArgb(200, 120, 255)), ("GPU W", Color.FromArgb(118, 185, 0)) })
+        foreach (var (text, color) in new[] { ("Platform limit", Color.FromArgb(220, 60, 60)), ("CPU+GPU+NPU W", Color.FromArgb(200, 120, 255)), ("GPU W", Color.FromArgb(118, 185, 0)) })
         {
             lx -= g.MeasureString(text, small).Width + 8 * scale;
             using var b = new SolidBrush(color);

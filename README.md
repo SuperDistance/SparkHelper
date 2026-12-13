@@ -20,14 +20,14 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 
 <a href="docs/images/screenshot.png"><img src="docs/images/screenshot.png" width="465" alt="SparkHelper dashboard showing the Always on top switch, three power profiles, live readings, and unified memory."></a>
 
-*The dashboard on an HP OmniBook X 14. Use **Always on top** to watch it alongside a workload. The battery tile shows charge when plugged in and switches to **System draw** when the discharging battery reports watts.*
+*The dashboard on an HP OmniBook X 14. Use **Always on top** to watch it alongside a workload. The battery tile shows charge when plugged in and switches to **System draw** when the discharging battery reports watts. The **Sustained performance** row shows what the sustained-performance controller is doing and opens its window. Hover over a tile, toggle or setting for an explanation.*
 
 ## First launch
 
 1. The main window opens and SparkHelper saves your current Windows power settings for **Restore Windows defaults**. Efficient is the initial selection. Click a profile card to apply it. The line below the cards shows the result. Open **Details** to see which settings applied, are queued, or need attention.
 2. On the HP OmniBook X 14-ks, **Auto-switch** starts enabled, with **Efficient** assigned to AC and **Battery Saver** assigned to battery. On any other laptop it starts off and the profiles carry no clock caps, so nothing changes on unplug until you turn it on. Selecting a profile remembers it for your current power source. Battery switching waits for the laptop to stay unplugged for about 45 seconds.
 3. For profile GPU caps and firmware fan modes, open **Tuning & settings… → GPU → Install helper**. This optional step asks for administrator approval and installs a scheduled task that can apply tuning on profile selection, logon, resume and power-source changes. [Tuning helper permissions](SECURITY.md)
-4. Close the window with **×** to leave SparkHelper running in the notification area. Enable **Tuning & settings… → System → Start with Windows** to start it in the tray at sign-in.
+4. Close the window with **×** or Esc to leave SparkHelper running in the notification area. Enable **Tuning & settings… → System → Start with Windows** to start it in the tray at sign-in.
 
 ### Tray icon and floating monitor
 
@@ -73,8 +73,8 @@ Use `probe` and `tune` for a device report. The CLI also supports live monitorin
 
 ## Restore, update or remove
 
-- **Restore:** Click **Restore Windows defaults** in the main window to restore the captured Windows power settings and suspend profile switching until you select a profile again. With the tuning helper installed, SparkHelper queues a GPU clock reset and returns the firmware thermal preset to its default (Adaptive on HP), where SparkHelper is allowed to set it. Use `spark service status` from the CLI to check the helper's results.
-- **Update:** Choose **Exit** from the tray, replace the extracted files with the new ZIP contents, then open `SparkHelper.exe`. If you use the tuning helper, choose **Install helper** again to update its copied executable.
+- **Restore:** Click **Restore Windows defaults** in the main window or the tray menu and confirm, to restore the captured Windows power settings and suspend profile switching until you select a profile again. With the tuning helper installed, SparkHelper queues a GPU clock reset and returns the firmware thermal preset to its default (Adaptive on HP), where SparkHelper is allowed to set it. Use `spark service status` from the CLI to check the helper's results.
+- **Update:** Choose **Exit** from the tray, replace the extracted files with the new ZIP contents, then open `SparkHelper.exe`. If you use the tuning helper, the dashboard then reports that the helper is an older build: choose **Tuning & settings… → GPU → Update helper** to update its copied executable.
 - **Remove:** Restore Windows defaults first, and give any queued tuning-helper work time to finish. In **Tuning & settings…**, turn off **System → Start with Windows** and select **GPU → Remove** if you installed the helper. Then choose **Exit** from the tray and delete the extracted folder. Delete `%APPDATA%\SparkHelper` if you also want to remove your preferences and logs.
 
 ## Get help

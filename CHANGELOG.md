@@ -4,6 +4,57 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard has a **Sustained performance** row: it shows what the controller is doing ("On · Armed", "Paused ·
+  Charger busy", "Off · Monitor only") and opens the Sustained window, which was reachable only from the tray menu and
+  from Tuning & settings.
+- The tuning helper's build is checked against the app's. After an update the dashboard says the helper is an older
+  build, **Tuning & settings → GPU** shows **Update helper**, and `spark service status` prints both builds. The helper
+  is a copy made at install time and nothing said so before.
+- A change queued through the tuning helper now ends with what the helper did (it answers in about 10 s on AC) instead
+  of "see the log for the result".
+- Tooltips for every setting in Tuning & settings and for the dashboard tiles, toggles and graphs. The explanations
+  existed only for screen readers.
+- `spark help <command>` and `spark <command> --help` print that command's lines. `spark profile` is an alias of
+  `spark mode`, and `perftest` and `draintest` both accept `--profiles`.
+- Esc closes the settings, Sustained and memory planner windows and sends the dashboard to the tray. Enter in the
+  frequency-cap and GPU-clock boxes applies the value.
+- `SparkHelper.exe --settings` and `--sustained` open those windows, also in an instance that is already running.
+
+### Changed
+
+- Title bars, scroll bars, drop-down lists, menus and dialogs are dark like the rest of the app.
+- **Restore Windows defaults** asks first and lists what it undoes. Its result is one summary line with every step in
+  the tooltip, instead of ten steps cut off in one line. It is also in the tray menu.
+- The tray menu and the hover ball's menu mark the active profile; the tray menu also marks the hover ball and puts
+  **Open SparkHelper** first. After a restore the Auto-switch toggle reads "paused until you select a profile".
+- Selecting a profile shows "Applying …" at once.
+- On AC the fourth dashboard graph plots the metered CPU+GPU power. It was an empty "System –" box, because the
+  laptop's total draw is only known on battery.
+- Sustained window: the Hardware section is no longer cut off, the headline names what the controller waits for
+  ("Paused · Charger busy" instead of "Paused · Checking conditions"), the selected mode is marked for screen readers
+  and not by colour alone, dry run is a switch, and the chart legend says "Platform limit" instead of "0x400 limit".
+  The window stays inside the screen.
+- Settings wording: boost modes are in words ("Efficient aggressive"), the energy preference shows which way it leans
+  ("0 · performance"), and the cooling policy choice is "Windows default" instead of "Captured default".
+- Focus rings appear only while the keyboard is used, as in Windows. Windows no longer open with a white outline around
+  their first control.
+- The dashboard status line is readable (it was 3:1 contrast) and its full text is in its tooltip. Switches that are
+  off are visible on cards.
+- CLI: a mistyped command gets a one-line answer with the nearest command instead of the whole help. Wrong arguments
+  print the usage line to stderr and exit with 2 (`gpu-clock` and `service` used to print it to stdout
+  and exit 0). `spark status` shows "Sampling sensors…" on a console while it waits for the first readings.
+
+### Fixed
+
+- The hover ball's tooltip could fail to appear (the ball is never the active window) and closed every second when it
+  did. The ball comes back on screen after a monitor is disconnected or its scaling changes.
+- The on-screen notice is as wide as its text and appears on the screen in use.
+- The dashboard graphs' headings overlapped the lines at 150–200 % scaling.
+- In the Sustained window, the note that Experimental starts in dry run was overwritten by the next message.
+- Alt+W was assigned twice in the memory planner.
+
 ## [0.3.0-preview.2] - 2026-12-13
 
 ### Added

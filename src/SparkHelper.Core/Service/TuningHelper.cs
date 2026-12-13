@@ -23,6 +23,68 @@ public static class TuningHelper
 
     public static bool IsInstalled => File.Exists(HelperExe) && Schtasks("/query", "/tn", FullTaskName).Code == 0;
 
+    /// <summary>Product version of the installed helper copy ("0.3.0-preview.2+c1c218c…"), or null when there is none.</summary>
+    public static string? InstalledVersion => ProductVersion(HelperExe);
+
+    /// <summary>
+    /// The helper is a copy of spark.exe made by Install. True when that copy is a different build from the spark.exe
+    /// that ships with this program, so installing again would update it. False when either file is missing.
+    /// </summary>
+    public static bool UpdateAvailable(string? bundledSpark = null) =>
+        ProductVersion(HelperExe) is string installed
+        && ProductVersion(bundledSpark ?? Path.Combine(AppContext.BaseDirectory, "spark.exe")) is string bundled
+        && !string.Equals(installed, bundled, StringComparison.Ordinal);
+
+    /// <summary>
+    /// What the helper did in a run started after <paramref name="since"/>: its log lines (without timestamps), or the
+    /// "nothing to change" record when the run was not logged. Null when no run finished within the timeout. A run
+    /// waits 8 s for the power source to settle (45 s more on battery) before it does anything.
+    /// </summary>
+    public static async Task<string?> WaitForRunAsync(DateTime since, TimeSpan timeout, CancellationToken cancel = default)
+    {
+        var deadline = DateTime.Now + timeout;
+        while (DateTime.Now < deadline && !cancel.IsCancellationRequested)
+        {
+            try { await Task.Delay(1000, cancel); } catch (OperationCanceledException) { return null; }
+            if (RunResult(since) is string result) return result;
+        }
+        return null;
+    }
+
+    /// <summary>Lines the helper logged after <paramref name="since"/> (once it has stopped writing), or its latest quiet run.</summary>
+    internal static string? RunResult(DateTime since, string? logPath = null, QuietRunState? quiet = null, bool readState = true)
+    {
+        try
+        {
+            string path = logPath ?? LogPath;
+            if (File.Exists(path) && File.GetLastWriteTime(path) > since && DateTime.Now - File.GetLastWriteTime(path) > TimeSpan.FromMilliseconds(700))
+            {
+                var lines = File.ReadLines(path).TakeLast(8)
+                    .Select(line => (At: Stamp(line), Text: line))
+                    .Where(line => line.At > since)
+                    .Select(line => line.Text[(line.Text.IndexOf(' ') + 1)..].Trim())
+                    .ToList();
+                if (lines.Count > 0) return string.Join(" · ", lines).Replace(" | ", " · ");
+            }
+            quiet ??= readState ? HelperState.Load().LastQuietRun : null;
+            return quiet is { } q && q.At > since ? q.Result.Replace(" | ", " · ") : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+
+        static DateTime Stamp(string line)
+        {
+            int space = line.IndexOf(' ');
+            return space > 0 && DateTime.TryParse(line[..space], System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeLocal, out var at) ? at : DateTime.MinValue;
+        }
+    }
+
+    static string? ProductVersion(string path)
+    {
+        try { return File.Exists(path) ? FileVersionInfo.GetVersionInfo(path).ProductVersion : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>True when <paramref name="exe"/> is a self-contained single-file build (no loose dlls / no .NET install needed).</summary>
     public static bool IsSingleFile(string exe) => !File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "SparkHelper.Core.dll"));
 

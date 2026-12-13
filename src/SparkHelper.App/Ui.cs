@@ -43,9 +43,88 @@ internal static class Theme
 
     public static bool Hovered(Control c) => c.Enabled && c.ClientRectangle.Contains(c.PointToClient(Control.MousePosition));
 
+    /// <summary>
+    /// Shows every control's <see cref="Control.AccessibleDescription"/> as its tooltip too (unless it already has one),
+    /// so the explanation a screen reader gets is also there for the mouse.
+    /// </summary>
+    public static void DescribeAll(ToolTip tips, Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (!string.IsNullOrWhiteSpace(c.AccessibleDescription) && string.IsNullOrEmpty(tips.GetToolTip(c)) && c is not ProfileCard)
+                tips.SetToolTip(c, Wrap(c.AccessibleDescription));
+            if (c.HasChildren) DescribeAll(tips, c);
+        }
+    }
+
+    /// <summary>Tooltips long enough to read: 20 s on screen, wrapped at a readable width by the caller's text.</summary>
+    public static ToolTip NewToolTip() => new() { AutoPopDelay = 20000, InitialDelay = 400, ReshowDelay = 100 };
+
+    /// <summary>Wraps tooltip text at about <paramref name="width"/> characters (Windows shows tooltips on one line otherwise).</summary>
+    public static string Wrap(string text, int width = 64)
+    {
+        var lines = new List<string>();
+        foreach (string paragraph in text.Split('\n'))
+        {
+            var line = new System.Text.StringBuilder();
+            foreach (string word in paragraph.Split(' '))
+            {
+                if (line.Length > 0 && line.Length + 1 + word.Length > width) { lines.Add(line.ToString()); line.Clear(); }
+                if (line.Length > 0) line.Append(' ');
+                line.Append(word);
+            }
+            lines.Add(line.ToString());
+        }
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    /// <summary>Controller reasons start in lower case ("charger busy: …") because the CLI joins them into a line. On their own they are sentences.</summary>
+    public static string Sentence(string text) => text.Length > 0 && char.IsLower(text[0]) ? char.ToUpperInvariant(text[0]) + text[1..] : text;
+
+    /// <summary>Esc closes (or hides) a tool window, like every other dialog.</summary>
+    public static bool IsEscape(Keys keyData) => keyData == Keys.Escape;
+
+    /// <summary>Keeps a window inside the working area of its screen: shrinks it if needed and moves it back on screen.</summary>
+    public static void FitToScreen(Form form)
+    {
+        var area = Screen.FromControl(form).WorkingArea;
+        form.Size = new Size(Math.Min(form.Width, area.Width), Math.Min(form.Height, area.Height));
+        form.Location = new Point(Math.Clamp(form.Left, area.Left, Math.Max(area.Left, area.Right - form.Width)),
+            Math.Clamp(form.Top, area.Top, Math.Max(area.Top, area.Bottom - form.Height)));
+    }
+
+    /// <summary>
+    /// True while the keyboard is being used to move around. Focus rings are drawn only then, as Windows does: a window
+    /// opened with the mouse no longer shows a white outline around whichever control happens to be first.
+    /// </summary>
+    public static bool KeyboardCues { get; private set; }
+
+    /// <summary>Watches input for <see cref="KeyboardCues"/>: Tab, arrows, Space and Enter turn the rings on, a mouse click turns them off.</summary>
+    public sealed class FocusCueFilter : IMessageFilter
+    {
+        const int WmKeyDown = 0x0100, WmSysKeyDown = 0x0104, WmLButtonDown = 0x0201, WmRButtonDown = 0x0204;
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            bool? cues = m.Msg switch
+            {
+                WmKeyDown => (Keys)(int)m.WParam is Keys.Tab or Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Space or Keys.Enter ? true : null,
+                WmSysKeyDown => true,   // Alt: access keys
+                WmLButtonDown or WmRButtonDown => false,
+                _ => null,
+            };
+            if (cues is bool on && on != KeyboardCues)
+            {
+                KeyboardCues = on;
+                foreach (Form form in Application.OpenForms) form.ActiveControl?.Invalidate();
+            }
+            return false;
+        }
+    }
+
     public static void DrawFocus(Graphics g, Control c, RectangleF bounds, float radius)
     {
-        if (!c.Focused) return;
+        if (!c.Focused || !KeyboardCues) return;
         float scale = S(c);
         bounds.Inflate(-3.5f * scale, -3.5f * scale);
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
@@ -232,46 +311,120 @@ internal sealed class PillToggle : CheckBox
         // switch
         float sw = 26 * s, sh = 14 * s, sx = 9 * s, sy = (Height - sh) / 2;
         using (var track = Theme.Round(new RectangleF(sx, sy, sw, sh), sh / 2))
-        using (var tb = new SolidBrush(!Enabled ? Theme.Faint : Checked ? Accent : Theme.Border)) g.FillPath(tb, track);
+        // Off is Faint, not Border: Border on a card is 1.3:1 and the switch all but disappeared.
+        using (var tb = new SolidBrush(!Enabled ? Theme.Border : Checked ? Accent : Theme.Faint)) g.FillPath(tb, track);
         float k = sh - 4 * s, kx = Checked ? sx + sw - k - 2 * s : sx + 2 * s;
-        using (var knob = new SolidBrush(Color.White)) g.FillEllipse(knob, kx, sy + 2 * s, k, k);
+        using (var knob = new SolidBrush(Enabled ? Color.White : Theme.Dim)) g.FillEllipse(knob, kx, sy + 2 * s, k, k);
         using var f = new Font("Segoe UI", 8.75f);
-        using var fg = new SolidBrush(Enabled ? Theme.Fg : Theme.Faint);
+        using var fg = new SolidBrush(Enabled ? Theme.Fg : Theme.Dim);
         g.DrawString(Text, f, fg, new RectangleF(sx + sw + 7 * s, 0, Width - sx - sw - 10 * s, Height),
             new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
     }
 }
 
-/// <summary>Flat rounded button.</summary>
+/// <summary>
+/// Flat rounded button. <see cref="Selected"/> marks the active choice in a group (accent border). A caller can colour
+/// the border through <c>FlatAppearance.BorderColor</c> (the warning-coloured Emergency stop).
+/// </summary>
 internal sealed class FlatButton : Button
 {
     public bool Primary { get; set; }
+    bool _selected;
+    public bool Selected
+    {
+        get => _selected;
+        set
+        {
+            if (_selected == value) return;
+            _selected = value;
+            Invalidate();
+            AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+        }
+    }
+
     public FlatButton() => Theme.StyleAction(this);
+
+    protected override AccessibleObject CreateAccessibilityInstance() => new FlatAccessibleObject(this);
+
+    sealed class FlatAccessibleObject(FlatButton button) : ButtonBaseAccessibleObject(button)
+    {
+        public override AccessibleStates State => base.State |
+            (Owner is FlatButton { Selected: true } ? AccessibleStates.Checked : AccessibleStates.None);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics; Theme.Prep(g); g.Clear(BackColor);
+        // The corners outside the rounded shape take the colour of whatever the button sits on (window or card).
+        var g = e.Graphics; Theme.Prep(g); g.Clear(Parent?.BackColor ?? BackColor);
         float s = Theme.S(this);
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = Theme.Round(r, 7 * s);
         bool hover = Theme.Hovered(this);
-        Color fill = Primary && Enabled ? (hover ? ControlPaint.Light(Theme.Accent, 0.1f) : Theme.Accent) : (hover ? Theme.CardHover : Theme.Card);
+        Color fill = Primary && Enabled ? (hover ? ControlPaint.Light(Theme.Accent, 0.1f) : Theme.Accent)
+            : _selected ? Theme.CardSelected : hover ? Theme.CardHover : Theme.Card;
         using (var bg = new SolidBrush(fill)) g.FillPath(bg, path);
-        if (!Primary) using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, path);
+        Color border = _selected ? Theme.Accent : FlatAppearance.BorderColor.IsEmpty ? Theme.Border : FlatAppearance.BorderColor;
+        if (!Primary) using (var pen = new Pen(Enabled ? border : Theme.Border, _selected ? 1.5f * s : 1f)) g.DrawPath(pen, path);
         Theme.DrawFocus(g, this, r, 7 * s);
         using var f = new Font("Segoe UI", 8.75f, Primary ? FontStyle.Bold : FontStyle.Regular);
         using var fg = new SolidBrush(!Enabled ? Theme.Faint : Primary ? Color.FromArgb(10, 30, 22) : Theme.Fg);
-        g.DrawString(Text, f, fg, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+        g.DrawString(Text, f, fg, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
     }
 }
 
-/// <summary>Section caption.</summary>
+/// <summary>Full-width row that opens another window: a label on the left, that window's live state on the right.</summary>
+internal sealed class NavRow : Button
+{
+    string _state = "";
+    Color _stateColor = Theme.Dim;
+
+    public NavRow()
+    {
+        Theme.StyleAction(this);
+        AccessibleRole = AccessibleRole.PushButton;
+    }
+
+    public void SetState(string state, Color? color = null)
+    {
+        if (state == _state && (color ?? Theme.Dim) == _stateColor) return;
+        _state = state; _stateColor = color ?? Theme.Dim;
+        AccessibleDescription = state;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Theme.Prep(g); g.Clear(Parent?.BackColor ?? BackColor);
+        float s = Theme.S(this);
+        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using (var path = Theme.Round(r, r.Height / 2))
+        using (var bg = new SolidBrush(Theme.Hovered(this) ? Theme.CardHover : Theme.Card)) g.FillPath(bg, path);
+        Theme.DrawFocus(g, this, r, r.Height / 2);
+        using var f = new Font("Segoe UI", 8.75f);
+        using var fg = new SolidBrush(Enabled ? Theme.Fg : Theme.Faint);
+        using var dim = new SolidBrush(Theme.Dim);
+        using var state = new SolidBrush(_stateColor);
+        var middle = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        float labelW = g.MeasureString(Text, f).Width, chevronW = 16 * s;
+        g.DrawString(Text, f, fg, new RectangleF(12 * s, 0, labelW + 2, Height), middle);
+        g.DrawString("›", f, dim, new RectangleF(Width - chevronW - 6 * s, -1 * s, chevronW, Height), middle);
+        var right = new StringFormat(middle) { Alignment = StringAlignment.Far };
+        float stateX = 12 * s + labelW + 10 * s;
+        g.DrawString(_state, f, state, new RectangleF(stateX, 0, Width - chevronW - 8 * s - stateX, Height), right);
+    }
+}
+
+/// <summary>Section caption, always shown in capitals (also when its text changes later).</summary>
 internal sealed class Caption : Label
 {
     public Caption(string text)
     {
         UseMnemonic = false;   // keep literal '&' ("Display & fan")
-        Text = text.ToUpperInvariant(); AutoSize = true; ForeColor = Theme.Dim; BackColor = Theme.Bg;
+        Text = text; AutoSize = true; ForeColor = Theme.Dim; BackColor = Theme.Bg;
         Font = new Font("Segoe UI Semibold", 7.75f);
     }
+
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public override string Text { get => base.Text; set => base.Text = value?.ToUpperInvariant() ?? ""; }
 }

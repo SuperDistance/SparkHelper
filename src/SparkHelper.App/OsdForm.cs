@@ -4,8 +4,8 @@ namespace SparkHelper.App;
 internal sealed class OsdForm : Form
 {
     readonly System.Windows.Forms.Timer _hide = new() { Interval = 1600 };
-    readonly Label _title = new() { AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Top, ForeColor = Color.White };
-    readonly Label _sub = new() { AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(170, 170, 175) };
+    readonly Label _title = new() { AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Top, ForeColor = Color.White, UseMnemonic = false, AutoEllipsis = true };
+    readonly Label _sub = new() { AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(170, 170, 175), UseMnemonic = false, AutoEllipsis = true };
 
     public OsdForm()
     {
@@ -41,7 +41,12 @@ internal sealed class OsdForm : Form
         _title.Text = title;
         _title.ForeColor = accent;
         _sub.Text = subtitle;
-        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
+        // Wide enough for the text (a result such as "GPU cap needs the tuning helper" was cut off at the fixed width),
+        // on the screen the user is working on.
+        float s = DeviceDpi / 96f;
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        int wanted = Math.Max(TextRenderer.MeasureText(title, _title.Font).Width, TextRenderer.MeasureText(subtitle, _sub.Font).Width) + (int)(36 * s);
+        Width = Math.Clamp(wanted, (int)(260 * s), Math.Max((int)(260 * s), Math.Min((int)(560 * s), area.Width - (int)(40 * s))));
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - (int)(48 * DeviceDpi / 96f));
         Show();
         _hide.Stop(); _hide.Start();

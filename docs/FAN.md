@@ -75,7 +75,7 @@ spark fan policy battery passive
 spark fan policy battery default
 ```
 
-Where the platform supports it, Active asks Windows to prefer active cooling before processor throttling. Passive asks it to throttle first. **Captured default** uses the value SparkHelper saved when it first read Windows settings for that power source. SparkHelper saves the setting with the profile and applies it again when it selects that profile. On the HP OmniBook X F.05, the embedded controller independently manages fan RPM. [Windows thermal management](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/global-thermal-mgmt)
+Where the platform supports it, Active asks Windows to prefer active cooling before processor throttling. Passive asks it to throttle first. **Windows default** uses the value SparkHelper saved when it first read Windows settings for that power source. SparkHelper saves the setting with the profile and applies it again when it selects that profile. On the HP OmniBook X F.05, the embedded controller independently manages fan RPM. [Windows thermal management](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/global-thermal-mgmt)
 
 ## HP OmniBook X 14-ks000, RTX Spark N1X, BIOS F.05
 

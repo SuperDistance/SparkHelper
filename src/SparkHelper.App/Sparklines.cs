@@ -21,8 +21,15 @@ internal sealed class Sparklines : Control
         Height = 56;
     }
 
-    public void Add(double? gpuW, double? socC, double? cpuPct, double? sysW)
+    /// <param name="fourthLabel">What the fourth graph shows: "System" (battery gauge) on battery, the metered sum on AC,
+    /// where the laptop has no meter for its total draw. The graph restarts when this changes.</param>
+    public void Add(double? gpuW, double? socC, double? cpuPct, double? sysW, string fourthLabel = "System")
     {
+        if (_series[3].Label != fourthLabel)
+        {
+            _series[3].Label = fourthLabel;
+            _series[3].Data.Clear();
+        }
         var v = new[] { gpuW, socC, cpuPct, sysW };
         for (int i = 0; i < _series.Length; i++)
         {
@@ -38,7 +45,8 @@ internal sealed class Sparklines : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(BackColor);
-        int n = _series.Length, gap = (int)(6 * DeviceDpi / 96f);
+        float scale = DeviceDpi / 96f;
+        int n = _series.Length, gap = (int)(6 * scale);
         float cellW = (Width - gap * (n - 1)) / (float)n;
         using var small = new Font(Font.FontFamily, 7.5f);
         using var dim = new SolidBrush(Color.FromArgb(150, 150, 155));
@@ -50,9 +58,9 @@ internal sealed class Sparklines : Control
             var vals = data.ToArray();
             float? last = vals.LastOrDefault(v => v.HasValue);
             string head = last is float lv ? $"{label} {lv:0.#}{unit}" : $"{label} –";
-            g.DrawString(head, small, dim, r.X + 3, r.Y + 2);
+            g.DrawString(head, small, dim, r.X + 3 * scale, r.Y + 2 * scale);
             float max = fixedMax > 0 ? fixedMax : Math.Max(5, vals.Where(v => v.HasValue).Select(v => v!.Value).DefaultIfEmpty(0).Max() * 1.15f);
-            float top = r.Y + 16, h = r.Height - 18;
+            float top = r.Y + 16 * scale, h = r.Height - 18 * scale;   // scaled: the heading overlapped the graph at 150–200 %
             var pts = new List<PointF>();
             for (int k = 0; k < vals.Length; k++)
             {

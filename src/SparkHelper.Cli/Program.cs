@@ -16,13 +16,12 @@ using SparkHelper.Core.Sensors;
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 var a = args.Select(x => x.Trim()).ToList();
 string cmd = a.Count > 0 ? a[0].ToLowerInvariant() : "status";
+if (cmd == "profile") cmd = "mode";   // the app calls them profiles; "mode" stays for existing scripts
 if (a.Contains("-h", StringComparer.OrdinalIgnoreCase) || a.Contains("--help", StringComparer.OrdinalIgnoreCase))
 {
     if (cmd == "settings") return await SettingsCommand.RunAsync(["schema"]);
-    if (cmd == "sustained") Console.WriteLine(SustainedCommand.Help);
-    else if (cmd == "undervolt") Console.WriteLine(UndervoltCommand.Help);
-    else if (cmd == "efficiency") Console.WriteLine(EfficiencyCommand.Help);
-    else Help();
+    // "spark fan --help" shows the fan commands, not all ninety lines.
+    if (cmd.StartsWith('-') || !HelpFor(cmd)) Help();
     return 0;
 }
 if (a.Contains("--version", StringComparer.OrdinalIgnoreCase))
@@ -62,10 +61,21 @@ try
         case "gpu-clock": GpuClock(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
         case "selftest": return SelfTest();
-        case "help": Help(); break;
-        default: Console.Error.WriteLine($"Unknown command '{cmd}'."); Help(); return 2;
+        case "help":
+            if (a.Count < 2) { Help(); break; }
+            string topic = a[1].ToLowerInvariant() == "profile" ? "mode" : a[1].ToLowerInvariant();
+            if (HelpFor(topic)) break;
+            Console.Error.WriteLine(UnknownCommand(topic));
+            return 2;
+        // The whole help used to follow, pushing the message off the screen.
+        default: Console.Error.WriteLine(UnknownCommand(cmd)); return 2;
     }
     return 0;
+}
+catch (UsageException e)
+{
+    Console.Error.WriteLine(e.Message);
+    return 2;
 }
 catch (Exception e)
 {
@@ -73,17 +83,37 @@ catch (Exception e)
     return 1;
 }
 
-static void Help() => Console.WriteLine("""
+static string UnknownCommand(string name)
+{
+    string[] commands = ["status", "monitor", "mode", "profile", "cpu", "lid", "battery-boost", "memory", "probe", "fan", "stress", "powertest", "perftest",
+        "draintest", "events", "tune", "service", "auto", "gpu-clock", "restore", "selftest", "help", "settings", "sustained", "undervolt", "efficiency"];
+    string hint = CliText.Suggest(name, commands) is string near ? $" Did you mean 'spark {near}'?" : "";
+    return $"Unknown command '{name}'.{hint} Run 'spark help' for the list of commands.";
+}
+
+/// <summary>Prints the help lines of one command. False when the help has none for it.</summary>
+static bool HelpFor(string command)
+{
+    var lines = CliText.Section(HelpText(), command);
+    if (lines.Count == 0) return false;
+    foreach (string line in lines) Console.WriteLine(line);
+    return true;
+}
+
+static void Help() => Console.WriteLine(HelpText());
+
+static string HelpText() => ("""
 SparkHelper CLI (RTX Spark / Windows on ARM)
 
   spark --version                      show the build version for a device or bug report
+  spark help [command]                 this list, or only one command's lines (also: spark <command> --help)
   spark selftest                       run built-in checks without touching hardware
   spark status                         one-shot sensors, power settings and memory split
   spark settings schema|get            JSON settings contract or saved profiles and live Windows values
   spark settings set [--profile NAME]  save a JSON settings patch from stdin
   spark settings apply NAME            apply a saved profile and report outcomes as JSON
   spark monitor [--interval ms] [--csv file] [--duration s]
-  spark mode [performance|efficient|"battery saver"|<custom>]   list profiles or apply one
+  spark mode [performance|efficient|"battery saver"|<custom>]   list profiles or apply one (alias: spark profile)
   spark cpu [--max N] [--dc N] [--boost <mode>] [--freq-max MHz] [--freq-max-dc MHz] [--epp 0-100] [--epp-dc 0-100]
             CPU max state %, boost, frequency cap (0 = none), energy/performance preference (0 = perf)
             boost modes: Disabled Enabled Aggressive EfficientEnabled EfficientAggressive
@@ -115,7 +145,7 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        profile switch without UAC (one-time UAC to install)
   spark gpu-clock --max MHz [--min MHz] | --reset
                                        lock GPU clock range (power/undervolt-like cap; UAC; until reboot)
-  spark perftest [--modes performance,efficient] [--seconds N] [--no-gpu] [--csv file]
+  spark perftest [--profiles performance,efficient] [--seconds N] [--no-gpu] [--csv file]
                                        measure the current settings by default, or compare named profiles
                                        CPU-only, GPU-only (WSL PyTorch), and combined throughput
   spark draintest [--seconds 60] [--profiles "battery saver,efficient,performance"]
@@ -124,13 +154,26 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark restore                        restore the Windows settings captured on first run
 """ + Environment.NewLine + SustainedCommand.Help + Environment.NewLine + UndervoltCommand.Help + Environment.NewLine + EfficiencyCommand.Help);
 
+/// <summary>Clears the "Sampling…" note written while a command waits for its first sensor readings.</summary>
+static void ClearProgress(bool shown) { if (shown) Console.Error.Write("\r" + new string(' ', 40) + "\r"); }
+
+/// <summary>On a console, says that sensors are being sampled (the first CPU power reading takes up to 6 s). Nothing when output is redirected.</summary>
+static bool ShowProgress()
+{
+    if (Console.IsOutputRedirected || Console.IsErrorRedirected) return false;
+    Console.Error.Write("Sampling sensors…");
+    return true;
+}
+
 static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt) : "-";
 
 static async Task Status()
 {
     using var hub = new SensorHub();
+    bool progress = ShowProgress();
     await Task.WhenAll(Task.Delay(1000), hub.WaitForCpuPowerAsync(TimeSpan.FromSeconds(6)));
     var s = hub.Sample();
+    ClearProgress(progress);
     var c = s.Cpu;
     Console.WriteLine($"CPU      util {F(c.UtilPct, "0")}%  (P {F(c.PCoreUtilPct, "0")}% / E {F(c.ECoreUtilPct, "0")}%)  freq {F(c.FreqMHz, "0")} MHz  perf {F(c.PerfPct, "0")}%");
     Console.WriteLine(c.Power is { } cpuPower
@@ -240,10 +283,10 @@ async Task Mode()
         }
         Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? "installed" : "not installed (GPU caps need it: spark service install)")}");
         static string Mhz(uint? v) => v is null ? "-" : v == 0 ? "none" : $"{v} MHz";
-        Console.WriteLine($"Edit modes in {AppConfig.FilePath}");
+        Console.WriteLine($"Edit profiles in {AppConfig.FilePath}");
         return;
     }
-    var mode = cfg.Find(a[1]) ?? throw new ArgumentException($"No mode named '{a[1]}'.");
+    var mode = cfg.Find(a[1]) ?? throw new ArgumentException($"No profile named '{a[1]}'. Profiles: {string.Join(", ", cfg.Modes.Select(m => m.Name))}.");
     foreach (var l in await ModeManager.ApplyAsync(cfg, mode)) Console.WriteLine(l);
 }
 
@@ -281,7 +324,7 @@ void Lid()
 async Task BatteryBoost()
 {
     string? state = a.ElementAtOrDefault(1)?.ToLowerInvariant();
-    if (a.Count > 2 || state is not (null or "on" or "off")) throw new ArgumentException("Usage: spark battery-boost [on|off]");
+    if (a.Count > 2 || state is not (null or "on" or "off")) throw new UsageException("usage: spark battery-boost [on|off]");
     using var nv = new NvAppClient();
     if (!await nv.ConnectAsync()) throw new InvalidOperationException("NVIDIA app MCP server not found. Is the NVIDIA app running?");
     if (state is not null)
@@ -422,7 +465,7 @@ async Task FanTrace()
         string key = a[i].ToLowerInvariant();
         if (key is not ("--seconds" or "--etl" or "--csv") || i + 1 == a.Count ||
             string.IsNullOrWhiteSpace(a[i + 1]) || a[i + 1].StartsWith("--") || !options.TryAdd(key, a[i + 1]))
-            throw new ArgumentException("Usage: spark fan trace [--seconds N | --etl file] [--csv file]");
+            throw new UsageException("usage: spark fan trace [--seconds N | --etl file] [--csv file]");
     }
 
     var source = options.GetValueOrDefault("--etl");
@@ -505,7 +548,7 @@ async Task RunDrainTest()
 {
     var cfg = AppConfig.Load();
     int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 60;
-    var profiles = (Opt("--profiles") ?? "battery saver,efficient,performance").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    var profiles = (Opt("--profiles") ?? Opt("--modes") ?? "battery saver,efficient,performance").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
     var res = await DrainTest.RunAsync(cfg, profiles, secs, Console.WriteLine);
     Console.WriteLine();
     Console.WriteLine("profile          samples   avg W   median W   est. runtime at this drain");
@@ -585,7 +628,11 @@ void Service()
     string sub = a.Count >= 2 ? a[1].ToLowerInvariant() : "status";
     if (sub == "status")
     {
-        Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? $"installed ({TuningHelper.HelperExe}, task {TuningHelper.FullTaskName})" : "not installed")}");
+        Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? $"installed ({TuningHelper.HelperExe}, task {TuningHelper.FullTaskName})" : "not installed (spark service install)")}");
+        // The helper is a copy made at install time: after an update of SparkHelper it is still the old build.
+        if (TuningHelper.InstalledVersion is string helperBuild)
+            Console.WriteLine($"  build {helperBuild}" + (TuningHelper.UpdateAvailable(Environment.ProcessPath)
+                ? "  (older than this spark.exe: run 'spark service install' to update it)" : "  (same as this spark.exe)"));
         var log = Path.Combine(AppConfig.LogFolder, "tuning-helper.log");
         if (File.Exists(log)) foreach (var l in File.ReadLines(log).TakeLast(5)) Console.WriteLine($"  {l}");
         // Runs that change nothing are logged at most once an hour; the latest one is kept in helper-state.json.
@@ -593,7 +640,7 @@ void Service()
             Console.WriteLine($"  {quiet.At:o} (nothing to change, not logged) {quiet.Result}");
         return;
     }
-    if (sub is not ("install" or "uninstall")) { Console.WriteLine("usage: spark service install|uninstall|status"); return; }
+    if (sub is not ("install" or "uninstall")) throw new UsageException("usage: spark service install|uninstall|status");
     if (!Elevation.IsElevated) { Console.WriteLine(Elevation.RunElevated(Environment.ProcessPath!, new[] { "service", sub })); return; }
     string output = sub == "install" ? TuningHelper.Install(Environment.ProcessPath!) : TuningHelper.Uninstall();
     if (sub == "install" && output.StartsWith("Installed")) output += Environment.NewLine + TuningHelper.ApplyFromConfig();
@@ -605,7 +652,7 @@ void GpuClock()
     bool reset = Flag("--reset");
     uint? max = uint.TryParse(Opt("--max"), out var mx) ? mx : null;
     uint min = uint.TryParse(Opt("--min"), out var mn) ? mn : 0;
-    if (!reset && max is null) { Console.WriteLine("usage: spark gpu-clock --max MHz [--min MHz] | --reset"); return; }
+    if (!reset && max is null) throw new UsageException("usage: spark gpu-clock --max MHz [--min MHz] | --reset");
     if (Nvml.GpuHandle() is null) { Console.WriteLine("GPU clock cap unavailable: no NVIDIA GPU answers through NVML on this machine."); return; }
     if (!Elevation.IsElevated)
     {
@@ -625,7 +672,7 @@ void GpuClock()
 async Task RunPerfTest()
 {
     var cfg = AppConfig.Load();
-    var modes = (Opt("--modes") ?? "current").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var modes = (Opt("--profiles") ?? Opt("--modes") ?? "current").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 40;
     if (double.TryParse(Opt("--cool-to"), NumberStyles.Float, CultureInfo.InvariantCulture, out var cool)) PerfTest.CoolToC = cool;
     if (Opt("--phases") is string ph) PerfTest.PhaseFilter = ph.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet();
@@ -709,3 +756,6 @@ static int SelfTest()
     Check("LLM estimate 70B Q4 8k ~ 39.5 GB", Math.Abs(MemoryPlanner.EstimateLlmGB(70, 4) - 39.5) < 0.1);
     return fails == 0 ? 0 : 1;
 }
+
+/// <summary>Wrong arguments: the usage line goes to stderr and the exit code is 2 (errors while running are 1).</summary>
+sealed class UsageException(string usage) : Exception(usage);
