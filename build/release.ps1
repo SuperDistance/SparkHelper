@@ -62,6 +62,9 @@ try {
         'docs/ARCHITECTURE.md', 'docs/CLI.md', 'docs/COMPATIBILITY.md', 'docs/FAQ.md', 'docs/FAN.md'
         'docs/RESEARCH.md', 'docs/SUSTAINED.md', 'docs/THERMAL-PROVIDERS.md', 'docs/UNDERVOLT.md'
         'docs/images/screenshot.png', 'docs/images/sustained.png', 'docs/images/load-test.png'
+        'docs/images/chart-speed-light.svg', 'docs/images/chart-speed-dark.svg', 'docs/images/chart-draw-light.svg'
+        'docs/images/chart-draw-dark.svg', 'docs/images/chart-efficiency-light.svg', 'docs/images/chart-efficiency-dark.svg'
+        'tools/readme_charts.py'
         'tools/gpu_load.py', 'tools/gpu_verify.py'
     )
     $publishProperties = @(

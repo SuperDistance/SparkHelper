@@ -18,6 +18,12 @@ SparkHelper first looks for a Windows CPU Energy Meter rail. On the tested RTX S
 
 If FrameView is missing or fails, SparkHelper falls back to the **CPU Power** tile in **NVIDIA app → System → Performance**, which must stay open and unminimized. Run `spark status` to see the source or why watts are unavailable. [Research notes](RESEARCH.md)
 
+### Why is System draw much higher than CPU and GPU watts together?
+
+**CPU cores** and **GPU** are the power of two supply rails: the processor cores and the GPU. **System draw** is everything the battery delivers, so it also holds the screen, the memory, storage, Wi-Fi, the fans, the rest of the processor chip and the losses of the voltage converters. None of those has a sensor on the tested laptop. The dashboard shows their sum as **unmetered**.
+
+In the project's tests on the HP OmniBook X 14-ks the unmetered part was 9 W at rest in Battery Saver and 13 to 18 W under synthetic CPU and GPU loads. It can be much higher: about 50 W was seen while a local LLM was generating with several CPU cores busy, and which part drew it is not known yet. System draw exists only on battery, because it is the battery's discharge rate. [Measurements](RESEARCH.md#profiles-on-battery-2026-12-13)
+
 ### Why doesn't it change the RAM/VRAM split itself?
 
 The split is stored in firmware and written only by NVIDIA's signed, elevated component behind the NVIDIA app. SparkHelper

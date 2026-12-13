@@ -218,8 +218,13 @@ treat single numbers as ±10 %.
   also ran from the end of the first Performance no-load reading onwards, so through every other reading.
 - On battery the firmware limits the CPU to about 22 W and the GPU to about 1445 MHz / 20 W whatever the profile.
   Efficient's caps (2600 MHz, 1500 MHz) sit just above those limits, so full-load speed equals Performance.
-- Battery Saver does 37 % more CPU work per watt-hour than Performance (21.1 against 15.4 M it/s per system watt).
+- Battery Saver does 36 % more CPU work per watt-hour than Performance (21.1 against 15.4 M it/s per system watt).
   For GPU work it lowers the rate, not the energy per unit of work (1.82 against 1.84 G it/s per system watt).
+- Open question: system draw was not recorded during the LLM runs, so there is no tokens-per-watt-hour figure. It
+  may differ a lot from the synthetic GPU load: later the same day, with the same server generating in Performance
+  and about 5.7 CPU cores busy, the battery delivered 76 to 77 W while the CPU-core rail read 4 to 5 W and the GPU
+  rail 18 W (in `load gpu` the unmetered part was 13 W). The fuel gauge agrees with the rate (20.3 Wh in 19 min).
+  Whether memory traffic, the rest of the SoC or an undercounting CPU reading explains the 50 W is not known.
 - Not measured here: the same comparison on AC. The laptop went on battery during the first phase, and the run
   was kept as a battery run. On AC the same loads reach CPU 58 W (`load cpu`) and GPU 48 to 52 W at about 2.2 GHz
   (`load gpu`) in Performance, and the LLM probe 125 tokens/s.

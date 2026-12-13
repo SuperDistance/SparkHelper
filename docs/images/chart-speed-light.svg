@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 428" width="760" height="428" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" role="img" aria-label="Speed by profile, on battery">
+<text x="0" y="20" font-size="16" font-weight="600" fill="#191919">Speed by profile, on battery</text>
+<text x="0" y="40" font-size="12" fill="#666666">Bar length is speed relative to Performance. The number at the bar is the measured value.</text>
+<rect x="0" y="57" width="10" height="10" rx="2" fill="#f47230"/>
+<text x="16" y="66" font-size="12" fill="#666666">Performance</text>
+<rect x="115" y="57" width="10" height="10" rx="2" fill="#00b894"/>
+<text x="131" y="66" font-size="12" fill="#666666">Efficient</text>
+<rect x="216" y="57" width="10" height="10" rx="2" fill="#257de0"/>
+<text x="232" y="66" font-size="12" fill="#666666">Battery Saver</text>
+<line x1="196.0" y1="84" x2="196.0" y2="372" stroke="#c2c2c2" stroke-width="1"/>
+<text x="196.0" y="388" font-size="11" text-anchor="middle" fill="#666666">0 %</text>
+<line x1="282.0" y1="84" x2="282.0" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="282.0" y="388" font-size="11" text-anchor="middle" fill="#666666">25 %</text>
+<line x1="368.0" y1="84" x2="368.0" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="368.0" y="388" font-size="11" text-anchor="middle" fill="#666666">50 %</text>
+<line x1="454.0" y1="84" x2="454.0" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="454.0" y="388" font-size="11" text-anchor="middle" fill="#666666">75 %</text>
+<line x1="540.0" y1="84" x2="540.0" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="540.0" y="388" font-size="11" text-anchor="middle" fill="#666666">100 %</text>
+<text x="0" y="110.0" font-size="13" fill="#191919">All CPU cores</text>
+<text x="0" y="125.0" font-size="11" fill="#666666">M iterations/s</text>
+<path d="M196,92h340.0a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-340.0z" fill="#f47230"/>
+<text x="546.0" y="102" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">624</text>
+<path d="M196,106h346.6a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-346.6z" fill="#00b894"/>
+<text x="552.6" y="116" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">636</text>
+<path d="M196,120h190.1a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-190.1z" fill="#257de0"/>
+<text x="396.1" y="130" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">352</text>
+<text x="0" y="168.0" font-size="13" fill="#191919">One CPU core</text>
+<text x="0" y="183.0" font-size="11" fill="#666666">relative speed</text>
+<path d="M196,150h340.0a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-340.0z" fill="#f47230"/>
+<text x="546.0" y="160" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">100 %</text>
+<path d="M196,164h324.0a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-324.0z" fill="#00b894"/>
+<text x="530.0" y="174" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">95 %</text>
+<path d="M196,178h131.3a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-131.3z" fill="#257de0"/>
+<text x="337.3" y="188" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">39 %</text>
+<text x="0" y="226.0" font-size="13" fill="#191919">GPU compute</text>
+<text x="0" y="241.0" font-size="11" fill="#666666">G iterations/s</text>
+<path d="M196,208h340.0a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-340.0z" fill="#f47230"/>
+<text x="546.0" y="218" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">66</text>
+<path d="M196,222h355.1a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-355.1z" fill="#00b894"/>
+<text x="561.1" y="232" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">69</text>
+<path d="M196,236h211.6a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-211.6z" fill="#257de0"/>
+<text x="417.6" y="246" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">42</text>
+<text x="0" y="284.0" font-size="13" fill="#191919">LLM prompt read</text>
+<text x="0" y="299.0" font-size="11" fill="#666666">tokens/s</text>
+<path d="M196,266h340.0a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-340.0z" fill="#f47230"/>
+<text x="546.0" y="276" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">1,812</text>
+<path d="M196,280h360.7a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-360.7z" fill="#00b894"/>
+<text x="566.7" y="290" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">1,921</text>
+<path d="M196,294h254.0a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-254.0z" fill="#257de0"/>
+<text x="460.0" y="304" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">1,359</text>
+<text x="0" y="342.0" font-size="13" fill="#191919">LLM generation</text>
+<text x="0" y="357.0" font-size="11" fill="#666666">tokens/s</text>
+<path d="M196,324h340.0a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-340.0z" fill="#f47230"/>
+<text x="546.0" y="334" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">112</text>
+<path d="M196,338h345.2a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-345.2z" fill="#00b894"/>
+<text x="551.2" y="348" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">114</text>
+<path d="M196,352h230.2a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4h-230.2z" fill="#257de0"/>
+<text x="436.2" y="362" font-size="11.5" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke">76</text>
+<text x="0" y="420" font-size="11" fill="#666666">HP OmniBook X 14-ks on battery, BIOS F.06, one run per profile (2026-12-13): single numbers are about ±10 %.</text>
+</svg>

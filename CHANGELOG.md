@@ -4,6 +4,12 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- The README opens with what the app does and which profile to use, with charts of speed, system draw and work per
+  watt-hour for the three profiles on battery. `tools/readme_charts.py` redraws them.
+- FAQ: why System draw is much higher than CPU and GPU watts together.
+
 ## [0.3.0-preview.6] - 2026-12-13
 
 ### Added

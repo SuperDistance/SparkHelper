@@ -1,14 +1,73 @@
-<p align="center"><img src="assets/brand/logo.svg" width="128" alt="SparkHelper logo"></p>
+<p align="center"><img src="assets/brand/logo.svg" width="112" alt="SparkHelper logo"></p>
 
-# SparkHelper
+<h1 align="center">SparkHelper</h1>
 
-SparkHelper is a Windows 11 tray app for **NVIDIA RTX Spark (N1X) laptops**. Switch power profiles, see where your laptop's power goes, and plan how much unified memory to reserve for the GPU. It runs natively on Arm64 and uses Windows and NVIDIA interfaces, with optional HP firmware controls.
+<p align="center">
+  <b>Power profiles, live power readings and unified-memory planning for NVIDIA RTX Spark (N1X) laptops.</b><br>
+  A native Windows on Arm tray app and command line, inspired by G-Helper.
+</p>
+
+<p align="center">
+  <a href="../../actions/workflows/ci.yml"><img src="https://github.com/SuperDistance/SparkHelper/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/Windows%2011-Arm64-0078D4" alt="Windows 11 on Arm64">
+  <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> · <a href="#which-profile-should-you-use">Which profile?</a> · <a href="#features">Features</a> · <a href="docs/CLI.md">CLI</a> · <a href="docs/FAQ.md">FAQ</a> · <a href="#get-help">Get help</a>
+</p>
+
+<p align="center">
+  <a href="docs/images/screenshot.png"><img src="docs/images/screenshot.png" width="465" alt="SparkHelper dashboard showing the Always on top switch, three power profiles, live readings, and unified memory."></a>
+</p>
+
+*The dashboard on an HP OmniBook X 14. Use **Always on top** to watch it alongside a workload. The battery tile shows charge when plugged in and switches to **System draw** when the discharging battery reports watts. The **Sustained performance** row shows what the sustained-performance controller is doing and opens its window. Hover over a profile card to see what it sets, and over a tile, toggle or setting for an explanation. Ctrl+1 to Ctrl+3 apply the profiles.*
+
+- **Three profiles, one click.** Performance, Efficient and Battery Saver set the Windows power mode, CPU and GPU clock caps and cooling together, and can switch by themselves when you plug in or unplug.
+- **See where the watts go.** CPU, GPU and whole-laptop draw, SoC temperature and the limit that holds the GPU back, in the dashboard or a small floating ball.
+- **Plan unified memory.** See how much memory to reserve for the GPU for games or a local model, sized for the memory your laptop has.
+- **Test and tune.** A built-in CPU and GPU load test, power history and diagnostics for sustained workloads.
+- **Script it.** Everything is also in `spark.exe`, with JSON output.
 
 Developed and measured on one laptop, the HP OmniBook X 14-ks000 (128 GB). Features that use only Windows and the NVIDIA driver run on any RTX Spark laptop. Anything tied to one model or firmware is off, or opt-in and labelled experimental, everywhere else. [What runs where](docs/COMPATIBILITY.md)
 
 > **Use at your own risk.** SparkHelper changes Windows power settings and GPU clock limits, and on supported HP firmware it sends the same undocumented thermal-profile command HP's own software uses. It is not made, tested or endorsed by HP or NVIDIA, and it comes with no warranty ([MIT license](LICENSE)). Every change can be undone with **Restore Windows defaults**. Firmware and GPU clock writes happen only through the tuning helper you install with administrator approval, or from an elevated command. The sustained-performance controller stays monitor-only until you approve it on validated firmware.
 
-[Install](#install) · [First launch](#first-launch) · [CLI](docs/CLI.md) · [Get help](#get-help) · [Build from source](#build-from-source)
+## Which profile should you use?
+
+**On battery, pick Efficient.** Under every full load we tested it was as fast as Performance, and in light use it drew about half the power: 16 W against 31 W. Battery Saver is the most frugal of the three and gives up speed for it.
+
+| You want | Profile | Measured on battery |
+|---|---|---|
+| Full speed while plugged in | Performance | No caps, maximum boost. In light use on battery it drew 31 W: an estimated 2.6 hours from a full charge. |
+| The same speed for less power | **Efficient** | 100 to 106 % of Performance under full CPU, GPU and LLM loads, 95 % on one core. 16 W in light use: an estimated 4.9 hours. |
+| The longest runtime | Battery Saver | 10 W in light use: an estimated 7.9 hours, and 36 % more CPU work per watt-hour. 56 to 75 % of the speed under load, 39 % on one core. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-speed-dark.svg">
+  <img src="docs/images/chart-speed-light.svg" width="760" alt="Bar chart of speed by profile on battery. All CPU cores: 624, 636 and 352 million iterations per second for Performance, Efficient and Battery Saver. One CPU core: 100, 95 and 39 percent. GPU compute: 66, 69 and 42 billion iterations per second. LLM prompt read: 1,812, 1,921 and 1,359 tokens per second. LLM generation: 112, 114 and 76 tokens per second.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-draw-dark.svg">
+  <img src="docs/images/chart-draw-light.svg" width="760" alt="Bar chart of system draw by profile on battery. Light use: 31, 16 and 10 watts for Performance, Efficient and Battery Saver. All CPU cores busy: 40, 39 and 17 watts. GPU busy: 36, 36 and 23 watts. CPU and GPU busy: 48, 48 and 31 watts.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-efficiency-dark.svg">
+  <img src="docs/images/chart-efficiency-light.svg" width="760" alt="Bar chart of what a charge buys relative to Performance. Estimated runtime in light use: 2.6, 4.9 and 7.9 hours for Performance, Efficient and Battery Saver. CPU work per watt-hour: 1.00, 1.05 and 1.36 times. GPU work per watt-hour: 1.00, 1.05 and 0.99 times.">
+</picture>
+
+How to read these numbers:
+
+- **Why Efficient costs no speed under load.** On battery the firmware holds the CPU near 22 W and the GPU near 20 W in every profile. Efficient's clock caps sit just above those limits, so they only bite in light use, where Performance keeps the busy cores at top clock.
+- **Battery Saver makes GPU jobs slower, not cheaper.** The three profiles do the same GPU work per watt-hour within 5 %. For CPU work Battery Saver does 36 % more per watt-hour.
+- **Local LLM speed.** Qwen3.8-Flash-Next on a [Basalt](https://github.com/SuperDistance/basalt-rtx-spark) server read a 12.4K-token prompt at 1,812, 1,921 and 1,359 tokens/s and generated at 112, 114 and 76 tokens/s. Tokens per watt-hour are not measured yet: total draw was not recorded during those runs.
+- **Light use** means no load test running, with one core kept busy by a background sync service. The runtimes are the 79.6 Wh battery divided by that draw, not a rundown test.
+- **Not measured:** the same comparison on AC, where the firmware's limits are much higher.
+
+One run per profile on the HP OmniBook X 14-ks, so treat single numbers as about ±10 %. [Full table and test conditions](docs/RESEARCH.md#profiles-on-battery-2026-12-13) · [Redraw the charts](tools/readme_charts.py)
 
 ## Install
 
@@ -17,10 +76,6 @@ Developed and measured on one laptop, the HP OmniBook X 14-ks000 (128 GB). Featu
 3. Extract the entire ZIP to a folder you can keep, such as `%LOCALAPPDATA%\Programs\SparkHelper`. Open `SparkHelper.exe` from the extracted folder. Keep `spark.exe` next to it for the CLI and optional tuning helper.
 
 If you already have a release ZIP, start with the checksum or extraction step. This README describes the current checkout. For an older download, use the docs at its matching Git tag. If Releases has no published archive, [build from source](#build-from-source).
-
-<a href="docs/images/screenshot.png"><img src="docs/images/screenshot.png" width="465" alt="SparkHelper dashboard showing the Always on top switch, three power profiles, live readings, and unified memory."></a>
-
-*The dashboard on an HP OmniBook X 14. Use **Always on top** to watch it alongside a workload. The battery tile shows charge when plugged in and switches to **System draw** when the discharging battery reports watts. The **Sustained performance** row shows what the sustained-performance controller is doing and opens its window. Hover over a profile card to see what it sets, and over a tile, toggle or setting for an explanation. Ctrl+1 to Ctrl+3 apply the profiles.*
 
 ## First launch
 
@@ -38,7 +93,7 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 | Monitor watts in a smaller window | Turn on **Hover ball**. Click the ball to open the dashboard, or drag it to move it. Right-click to choose a profile, change the readings under **Show**, or **Hide ball**. The ring shows the SoC temperature in the active profile's colour. |
 | Quit SparkHelper | Right-click the tray icon and choose **Exit**. This restores captured Windows power settings and keeps your profile selection for the next launch. |
 
-## Profiles
+## What each profile sets
 
 | Profile | Windows power mode | CPU energy preference (AC / battery) | CPU clock cap (AC / battery) | GPU cap | Windows cooling |
 |---|---|---|---|---|---|
@@ -47,18 +102,6 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 | Battery Saver | Best efficiency | 80 / 100 | 2000 / 1800 MHz | 900 MHz | Passive |
 
 These are the profiles on the HP OmniBook X 14-ks, where the caps were measured. Other laptops start with the same three profiles without CPU or GPU clock caps (Efficient uses the Balanced power mode there); set your own in **Tuning & settings…**. Lower numbers for CPU energy preference favor performance. GPU caps depend on driver support and need the tuning helper or elevation. On the development HP OmniBook, the Efficient profile improved GPU work per watt in the project's AC benchmark. [Measurements and test conditions](docs/RESEARCH.md#tuning-power-limit-undervolt-tdp-driver-62124-2026-11-21)
-
-What the profiles did on battery on that laptop (one run each, 2026-12-13):
-
-| On battery | Performance | Efficient | Battery Saver |
-|---|---|---|---|
-| System draw with a light background load | 31 W | 16 W | 10 W |
-| All CPU cores busy: speed, system draw | 100 %, 40 W | 102 %, 39 W | 56 %, 17 W |
-| One CPU core busy: speed | 100 % | 95 % | 39 % |
-| GPU busy: speed, system draw | 100 %, 36 W | 104 %, 36 W | 63 %, 23 W |
-| Local LLM text generation (GPU) | 112 tokens/s | 114 tokens/s | 76 tokens/s |
-
-On battery the firmware holds the CPU near 22 W and the GPU near 20 W in every profile, so Efficient is as fast as Performance under a full load and saves its power at light load, where Performance keeps the cores at top clocks. Battery Saver has the lowest draw in every row and is much slower for single-threaded work. [How this was measured](docs/RESEARCH.md#profiles-on-battery-2026-12-13)
 
 ## Features
 
