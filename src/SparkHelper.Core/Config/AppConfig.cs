@@ -73,12 +73,17 @@ public sealed class ModeProfile
     public static readonly string[] LegacyNames = { "Silent", "Balanced", "Turbo" };
 
     /// <summary>
-    /// Built-in profiles for a laptop. The tuned set is used only on the model its caps were measured on; every other
-    /// laptop gets <see cref="GenericDefaults"/>. To ship tuned profiles for another model, add a case here together
-    /// with the measurements behind the numbers (docs/RESEARCH.md shows the sweep used for this one).
+    /// Built-in profiles for a laptop: the tuned set on a model its caps were measured on (<see cref="TunedFor"/>),
+    /// <see cref="GenericDefaults"/> everywhere else. Used for a new config and for one whose profile list is empty.
     /// </summary>
-    public static List<ModeProfile> DefaultsFor(Sustained.PlatformIdentity identity) =>
-        HpOmniBookX14.Mismatch(identity) is null ? Defaults() : GenericDefaults();
+    public static List<ModeProfile> DefaultsFor(Sustained.PlatformIdentity identity) => TunedFor(identity) ?? GenericDefaults();
+
+    /// <summary>
+    /// Profiles with clock caps measured on this exact model, or null. To ship tuned profiles for another model, add a
+    /// case here together with the measurements behind the numbers (docs/RESEARCH.md shows the sweep used for this one).
+    /// </summary>
+    public static List<ModeProfile>? TunedFor(Sustained.PlatformIdentity identity) =>
+        HpOmniBookX14.Mismatch(identity) is null ? Defaults() : null;
 
     /// <summary>
     /// The same three profiles using only settings every Windows laptop has: power mode, energy/performance preference,
@@ -323,9 +328,14 @@ public sealed class AppConfig
     static AppConfig Load(bool locked)
     {
         AppConfig cfg;
-        try { cfg = File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath)) : new(); }
-        catch { cfg = new(); }
-        if (Migrate(cfg, OriginalSettings.Capture, tunedForThisLaptop: () => HpOmniBookX14.Mismatch(Core.Sustained.PlatformIdentity.Current) is null))
+        bool fresh = false;   // no usable config.json: nothing of the user's to keep
+        try
+        {
+            if (File.Exists(FilePath)) cfg = FromJson(File.ReadAllText(FilePath));
+            else (cfg, fresh) = (new(), true);
+        }
+        catch { (cfg, fresh) = (new(), true); }
+        if (Migrate(cfg, OriginalSettings.Capture, identity: () => Core.Sustained.PlatformIdentity.Current, freshConfig: fresh))
         {
             if (locked) cfg.SaveUnlocked();
             else
@@ -343,24 +353,26 @@ public sealed class AppConfig
     /// Brings a config of any older version up to <see cref="CurrentConfigVersion"/>. Pure apart from
     /// <paramref name="capture"/> (Windows defaults) and the v3 CPPC capture. Returns true when anything changed.
     /// </summary>
-    /// <param name="tunedForThisLaptop">
-    /// Asked on the very first run only. False = the built-in caps were not measured on this laptop: start from
-    /// <see cref="ModeProfile.GenericDefaults"/> with auto-switch off. Null (tests, old callers) keeps the tuned set.
+    /// <param name="identity">
+    /// This laptop, asked only when built-in profiles are needed (a new config, or an empty profile list). Null (tests of
+    /// the version migrations) uses the tuned reference set.
     /// </param>
+    /// <param name="freshConfig">True when there was no config.json to load: the profiles are not the user's yet.</param>
     public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture, Func<string, (uint Ac, uint Dc)?>? schemeDefault = null,
-        Func<bool>? tunedForThisLaptop = null)
+        Func<Sustained.PlatformIdentity>? identity = null, bool freshConfig = false)
     {
-        if (cfg.Modes.Count == 0) cfg.Modes = ModeProfile.Defaults();
+        if (cfg.Modes.Count == 0) cfg.Modes = identity is null ? ModeProfile.Defaults() : ModeProfile.DefaultsFor(identity());
         bool dirty = false;
         if (cfg.Originals is null)
         {
             // First run. The tuned caps (CPU 1800–3000 MHz, GPU 900–1500 MHz, HP Performance preset) belong to one
             // laptop. Elsewhere start from the universal profiles and leave auto-switch off, so nothing is applied on
-            // unplug before the user has looked at the profiles.
-            if (cfg.ConfigVersion == 0 && tunedForThisLaptop?.Invoke() == false)
+            // unplug before the user has looked at the profiles. A laptop Windows cannot identify counts as elsewhere.
+            if (freshConfig && cfg.ConfigVersion == 0 && identity is not null)
             {
-                cfg.Modes = ModeProfile.GenericDefaults();
-                cfg.AutoSwitch = false;
+                var laptop = identity();
+                cfg.Modes = ModeProfile.DefaultsFor(laptop);
+                if (ModeProfile.TunedFor(laptop) is null) cfg.AutoSwitch = false;
             }
             cfg.Originals = capture();
             cfg.ConfigVersion = CurrentConfigVersion;

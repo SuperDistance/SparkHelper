@@ -89,7 +89,9 @@ public static class CapabilityProbe
             : new("Firmware", "Thermal presets", thermal.Status == ThermalPresetResolutionStatus.Unavailable ? ProbeStatus.Missing : ProbeStatus.Limited, thermal.Message));
 
         // --- Additional firmware diagnostics, only for the vendor whose interface is present
-        if (Sustained.PlatformIdentity.Current.Has(HpThermalProfile.InterfaceId))
+        // and never before the opt-in on a model that interface was not validated on.
+        if (Sustained.PlatformIdentity.Current.Has(HpThermalProfile.InterfaceId)
+            && thermal.Status != ThermalPresetResolutionStatus.ExperimentalNotEnabled)
         {
             r.Add(ProbeWmi("Firmware", "HP BIOS settings (root\\HP\\InstrumentedBIOS)", @"root\HP\InstrumentedBIOS", "SELECT Name FROM HPBIOS_BIOSEnumeration"));
             r.Add(ProbeWmi("Firmware", "HP CPS command interface (root\\wmi)", @"root\wmi", "SELECT InstanceName FROM hpCpsPubGetSetCommand"));

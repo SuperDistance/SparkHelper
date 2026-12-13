@@ -161,10 +161,17 @@ public static class TuningHelper
             // Firmware may reset its active thermal preset across hibernate.
             var applied = ModeManager.ApplyThermalPreset(cfg.Find(cfg.CurrentMode)?.ThermalPreset);
             // A run that changed nothing is logged at most once an hour (see LogUnchanged).
-            bool unchanged = cap.EndsWith(AlreadyActive, StringComparison.Ordinal) && applied is null or { Unchanged: true };
-            Func<string, string> log = unchanged ? LogUnchanged : Log;
-            string r = log($"{cap} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
-            if (applied is not null) r = log($"profile '{cfg.CurrentMode}': {applied.Message}");
+            bool unchanged = (cap.EndsWith(AlreadyActive, StringComparison.Ordinal) || cap.EndsWith(NoCapSetting, StringComparison.Ordinal))
+                             && applied is null or { Unchanged: true };
+            string capLine = $"{cap} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]";
+            string? presetLine = applied is null ? null : $"profile '{cfg.CurrentMode}': {applied.Message}";
+            string r;
+            if (unchanged) r = LogUnchanged(presetLine is null ? capLine : $"{capLine} | {presetLine}");
+            else
+            {
+                r = Log(capLine);
+                if (presetLine is not null) r = Log(presetLine);
+            }
             return WaitForPendingGpu(sw) ?? r;
         }
         catch (Exception e)
@@ -188,14 +195,16 @@ public static class TuningHelper
     public static string LogPath => Path.Combine(AppConfig.LogFolder, "tuning-helper.log");
     /// <summary>The log is moved to tuning-helper.log.1 (replacing the previous one) when it passes this size.</summary>
     public const long MaxLogBytes = 1024 * 1024;
-    const string AlreadyActive = "already active, skipped";
+    const string AlreadyActive = "already active, skipped", NoCapSetting = "no GPU cap setting, left unchanged";
 
     static string Log(string result)
     {
         try
         {
             Directory.CreateDirectory(AppConfig.LogFolder);
-            if (new FileInfo(LogPath) is { Exists: true, Length: > MaxLogBytes }) File.Move(LogPath, LogPath + ".1", overwrite: true);
+            // Rotation is best effort: a locked .1 file must not stop the line below from being written.
+            try { if (new FileInfo(LogPath) is { Exists: true, Length: > MaxLogBytes }) File.Move(LogPath, LogPath + ".1", overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             File.AppendAllText(LogPath, $"{DateTime.Now:o} {result}{Environment.NewLine}");
         }
         catch { }
@@ -207,8 +216,11 @@ public static class TuningHelper
     /// run every 2 minutes just to read the battery temperature, and each one logged two "already active" lines (97 % of
     /// a 1 MB log by 2026-12-09), burying the lines that record a change.
     /// </summary>
+    /// <remarks>The run is still recorded in helper-state.json (<see cref="HelperState.LastQuietRun"/>), which
+    /// `spark service status` prints, so re-applying a setting that is already active still gets a dated answer.</remarks>
     static string LogUnchanged(string result)
     {
+        HelperState.Update(s => s.LastQuietRun = new(DateTime.Now, result));
         try { if (DateTime.Now - File.GetLastWriteTime(LogPath) < TimeSpan.FromHours(1)) return result; }
         catch { }
         return Log(result);
@@ -262,7 +274,7 @@ public static class TuningHelper
         uint? cap = mode is null ? 0 : mode.GpuMaxClockMHz;
         string result = cap switch
         {
-            null => $"profile '{cfg.CurrentMode}': no GPU cap setting, left unchanged",
+            null => $"profile '{cfg.CurrentMode}': {NoCapSetting}",
             0 => $"profile '{cfg.CurrentMode}': GPU uncapped -> {GpuTuning.Describe(GpuTuning.ResetClocks())}",
             _ => $"profile '{cfg.CurrentMode}': GPU cap {cap} MHz -> {GpuTuning.Describe(GpuTuning.LockClocks(0, cap.Value))}",
         };

@@ -4,6 +4,8 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.2] - 2026-12-13
+
 ### Added
 
 - Sustained performance keep-alive (`KeepAlive`, on by default): after a verified recovery, the controller re-sends on
@@ -38,6 +40,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 - Battery temperature is read only through the sustained provider that recognizes the laptop (it was an HP firmware
   call on any HP laptop). When no sustained provider matches, the message keeps each provider's reason.
 - Efficiency-mode suggestions list only OneDrive.
+- `spark service status` also shows the latest helper run that changed nothing (those are logged at most hourly).
 
 ### Fixed
 

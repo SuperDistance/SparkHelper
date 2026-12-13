@@ -113,23 +113,77 @@ public class PlatformGatingTests
     [Fact]
     public void FirstRunOnAnotherLaptopStartsGenericWithAutoSwitchOff()
     {
-        var other = new AppConfig();
-        Assert.True(AppConfig.Migrate(other, () => new OriginalSettings(), tunedForThisLaptop: () => false));
-        Assert.False(other.AutoSwitch);
-        Assert.All(other.Modes, m => Assert.Null(m.GpuMaxClockMHz));
-        Assert.NotNull(other.Find(other.AcProfile));
-        Assert.NotNull(other.Find(other.BatteryProfile));
+        // Windows could not identify the laptop (WMI failed): treated like any other laptop.
+        foreach (var laptop in new[] { Fake.OtherHp(), Fake.OtherMaker(), PlatformIdentity.Unknown })
+        {
+            var other = new AppConfig();
+            Assert.True(AppConfig.Migrate(other, () => new OriginalSettings(), identity: () => laptop, freshConfig: true));
+            Assert.False(other.AutoSwitch);
+            Assert.All(other.Modes, m => Assert.Null(m.GpuMaxClockMHz));
+            Assert.All(other.Modes, m => Assert.Null(m.ThermalPreset));
+            Assert.NotNull(other.Find(other.AcProfile));
+            Assert.NotNull(other.Find(other.BatteryProfile));
+        }
 
         var omnibook = new AppConfig();
-        Assert.True(AppConfig.Migrate(omnibook, () => new OriginalSettings(), tunedForThisLaptop: () => true));
+        Assert.True(AppConfig.Migrate(omnibook, () => new OriginalSettings(), identity: () => Fake.Omnibook(), freshConfig: true));
         Assert.True(omnibook.AutoSwitch);
         Assert.Contains(omnibook.Modes, m => m.GpuMaxClockMHz is > 0);
+    }
 
-        // An existing config is the user's: the question is not even asked.
-        var existing = new AppConfig { ConfigVersion = AppConfig.CurrentConfigVersion, Originals = new OriginalSettings() };
-        AppConfig.Migrate(existing, () => new OriginalSettings(), tunedForThisLaptop: () => throw new InvalidOperationException("must not be asked"));
+    [Fact]
+    public void AnExistingConfigKeepsItsProfilesOnAnyLaptop()
+    {
+        static List<ModeProfile> Mine() => new() { new() { Name = "Mine", GpuMaxClockMHz = 1234 } };
+        Func<PlatformIdentity> mustNotAsk = () => throw new InvalidOperationException("must not be asked");
+
+        // Migrated before: nothing to decide.
+        var existing = new AppConfig { ConfigVersion = AppConfig.CurrentConfigVersion, Originals = new OriginalSettings(), Modes = Mine(), AutoSwitch = true };
+        AppConfig.Migrate(existing, () => new OriginalSettings(), identity: mustNotAsk);
         Assert.True(existing.AutoSwitch);
-        Assert.Contains(existing.Modes, m => m.GpuMaxClockMHz is > 0);
+        Assert.Equal(1234u, Assert.Single(existing.Modes).GpuMaxClockMHz);
+
+        // A config.json written by hand before the first launch: its profiles are the user's, on any laptop.
+        var handWritten = new AppConfig { Modes = Mine() };
+        Assert.True(AppConfig.Migrate(handWritten, () => new OriginalSettings(), identity: mustNotAsk, freshConfig: false));
+        Assert.Equal("Mine", Assert.Single(handWritten.Modes).Name);
+        Assert.True(handWritten.AutoSwitch);
+
+        // An empty profile list is refilled with what suits the laptop, not with caps measured on another one.
+        var emptied = new AppConfig { ConfigVersion = AppConfig.CurrentConfigVersion, Originals = new OriginalSettings(), Modes = new() };
+        AppConfig.Migrate(emptied, () => new OriginalSettings(), identity: () => Fake.OtherHp());
+        Assert.NotEmpty(emptied.Modes);
+        Assert.All(emptied.Modes, m => Assert.Null(m.GpuMaxClockMHz));
+    }
+
+    [Fact]
+    public void TheShippedHpProviderIsValidatedOnlyOnTheOmniBook()
+    {
+        // The production constructor, not a fixture: dropping its model check would make every HP laptop "validated".
+        IThermalPresets shipped = new HpThermalPresets();
+        Assert.Null(shipped.Unvalidated(Fake.Omnibook()));
+        Assert.Contains("OmniBook X 14-ks", shipped.Unvalidated(Fake.OtherHp()));
+        Assert.NotNull(shipped.Unvalidated(Fake.OtherMaker()));
+        Assert.NotNull(shipped.Unvalidated(PlatformIdentity.Unknown));
+    }
+
+    [Fact]
+    public void AnUnidentifiedLaptopCannotBeOptedIn()
+    {
+        // WMI gave no maker, model or board: the key would be "hp|||" and match every laptop in that state.
+        var firmware = new HpFirmware();
+        var nameless = Fake.OtherHp() with { Manufacturer = null, Model = " ", Board = null };
+        Assert.False(nameless.Identified);
+        Assert.True(Fake.OtherHp().Identified);
+        var registry = new ThermalPresetRegistry(() => nameless, _ => true, firmware.Provider());
+        var state = registry.Experimental();
+        Assert.NotNull(state);
+        Assert.False(state!.Enabled);
+        Assert.Equal("", state.ApprovalKey);
+        Assert.Contains("cannot be enabled yet", state.Reason);
+        Assert.Equal(ThermalPresetResolutionStatus.ExperimentalNotEnabled, registry.Resolve(null).Status);
+        Assert.Null(registry.ReadCurrent());
+        Assert.Equal(0, firmware.Reads + firmware.Writes);
     }
 
     [Theory]

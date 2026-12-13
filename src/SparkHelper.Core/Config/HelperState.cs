@@ -7,6 +7,9 @@ public sealed record GpuCapState(uint Mhz, DateTime At);
 /// <summary>Battery pack temperature read by the elevated helper (HP WMI 0x07); null TempC = read failed.</summary>
 public sealed record BatteryTempState(DateTime At, double? TempC);
 
+/// <summary>The most recent helper run that changed nothing and was therefore kept out of tuning-helper.log.</summary>
+public sealed record QuietRunState(DateTime At, string Result);
+
 /// <summary>
 /// State written only by the tuning helper (and `spark gpu-clock --reset`), kept out of config.json so the tray app saving
 /// its settings can never overwrite it with an older copy.
@@ -24,6 +27,9 @@ public sealed class HelperState
 
     /// <summary>Last battery temperature reading (taken on every helper run).</summary>
     public BatteryTempState? Battery { get; set; }
+
+    /// <summary>Last run that found everything already applied (logged at most hourly; see TuningHelper.LogUnchanged).</summary>
+    public QuietRunState? LastQuietRun { get; set; }
 
     public static string FilePath => Path.Combine(AppConfig.Folder, "helper-state.json");
 

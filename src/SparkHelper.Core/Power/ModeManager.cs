@@ -162,6 +162,7 @@ public static class ModeManager
     {
         if (ThermalPresetRegistry.BuiltIn.Experimental() is not { } state)
             return "Nothing to change: this laptop has a validated firmware thermal provider, or none.";
+        if (enable && state.ApprovalKey.Length == 0) return "Not enabled. " + state.Reason;
         AppConfig.Update(c => c.ExperimentalThermalPresets = enable ? state.ApprovalKey : null);
         return enable
             ? $"Experimental firmware thermal presets enabled for {state.Provider.Label}. {state.Reason}"

@@ -13,10 +13,38 @@ public sealed record PlatformIdentity(
     string? Manufacturer, string? Model, string? Board, string? BiosVersion,
     string OsVersion, string Architecture, string? NvidiaDriver, IReadOnlySet<string> Interfaces, string? DsdtSha256 = null)
 {
-    static readonly Lazy<PlatformIdentity> Cached = new(Read);
+    static readonly object Gate = new();
+    static volatile PlatformIdentity? _known;
+    static PlatformIdentity? _partial;
+    static DateTime _partialAt;
 
-    /// <summary>Read once per process: model, board and firmware interfaces do not change while Windows runs.</summary>
-    public static PlatformIdentity Current => Cached.Value;
+    /// <summary>
+    /// Read once per process: model, board and firmware interfaces do not change while Windows runs. A reading without
+    /// maker, model or board is not kept (WMI can fail right after logon, and a tray app that cached that would treat
+    /// the validated laptop as an unknown one until it restarts): it is read again after 5 s.
+    /// </summary>
+    public static PlatformIdentity Current
+    {
+        get
+        {
+            if (_known is { } known) return known;
+            lock (Gate)
+            {
+                if (_known is { } again) return again;
+                if (_partial is { } partial && DateTime.UtcNow - _partialAt < TimeSpan.FromSeconds(5)) return partial;
+                PlatformIdentity read;
+                try { read = Read(); }
+                catch (Exception) { read = Unknown; }
+                if (read.Identified) return _known = read;
+                (_partial, _partialAt) = (read, DateTime.UtcNow);
+                return read;
+            }
+        }
+    }
+
+    /// <summary>Maker, model and board are all known. Without them no provider validates the laptop and no opt-in can be tied to it.</summary>
+    public bool Identified =>
+        !string.IsNullOrWhiteSpace(Manufacturer) && !string.IsNullOrWhiteSpace(Model) && !string.IsNullOrWhiteSpace(Board);
 
     /// <summary>Nothing known. Every provider treats it as a laptop it does not support.</summary>
     public static PlatformIdentity Unknown { get; } = new(null, null, null, null, "", "", null, Platform.FirmwareInterfaces.None);

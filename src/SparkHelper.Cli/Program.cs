@@ -99,6 +99,7 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        save and apply a firmware thermal preset to the current profile
   spark fan mode performance|balanced|cool|quiet|adaptive
                                        legacy aliases for the HP firmware thermal presets
+  spark fan experimental [on|off]      firmware presets on a laptop model they were not validated on (off by default)
   spark fan policy ac|battery active|passive|default
                                        set cooling policy for the current SparkHelper profile
   spark fan trace [--seconds N | --etl file] [--csv file]
@@ -361,7 +362,9 @@ static void ShowFanStatus()
     var mode = cfg.Find(cfg.CurrentMode);
     var registry = ThermalPresetRegistry.BuiltIn;
     var local = registry.Resolve(null);
-    if (local.Provider is { } provider)
+    if (local.Status == ThermalPresetResolutionStatus.ExperimentalNotEnabled)
+        Console.WriteLine($"Firmware thermal preset: experimental on this laptop and not enabled. {local.Message}");
+    else if (local.Provider is { } provider)
     {
         bool hp = provider.Id == HpThermalPresets.ProviderId;
         string live = "run elevated to read";
@@ -395,7 +398,7 @@ static void ShowFanStatus()
 static void ShowThermalPresets()
 {
     var local = ThermalPresetRegistry.BuiltIn.Resolve(null);
-    if (local.Provider is not { } provider)
+    if (local.Provider is not { } provider || local.Status == ThermalPresetResolutionStatus.ExperimentalNotEnabled)
     {
         Console.WriteLine(local.Message);
         return;
@@ -585,6 +588,9 @@ void Service()
         Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? $"installed ({TuningHelper.HelperExe}, task {TuningHelper.FullTaskName})" : "not installed")}");
         var log = Path.Combine(AppConfig.LogFolder, "tuning-helper.log");
         if (File.Exists(log)) foreach (var l in File.ReadLines(log).TakeLast(5)) Console.WriteLine($"  {l}");
+        // Runs that change nothing are logged at most once an hour; the latest one is kept in helper-state.json.
+        if (HelperState.Load().LastQuietRun is { } quiet && (!File.Exists(log) || quiet.At > File.GetLastWriteTime(log)))
+            Console.WriteLine($"  {quiet.At:o} (nothing to change, not logged) {quiet.Result}");
         return;
     }
     if (sub is not ("install" or "uninstall")) { Console.WriteLine("usage: spark service install|uninstall|status"); return; }

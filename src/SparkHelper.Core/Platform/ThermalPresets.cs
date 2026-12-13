@@ -19,7 +19,8 @@ public enum ThermalPresetResolutionStatus
 
 /// <summary>
 /// A provider found on a laptop its preset values were not validated on. Nothing is read or written through it until
-/// the user enables it for this laptop (<see cref="ApprovalKey"/> is what gets stored).
+/// the user enables it for this laptop (<see cref="ApprovalKey"/> is what gets stored; empty when the laptop could
+/// not be identified, in which case it cannot be enabled).
 /// </summary>
 public sealed record ThermalExperimentalState(ThermalPresetProvider Provider, string Reason, string ApprovalKey, bool Enabled);
 
@@ -99,9 +100,15 @@ public sealed class ThermalPresetRegistry
     {
         var identity = _identity();
         if (backend.Unvalidated(identity) is not string reason) return null;
+        // An opt-in is tied to maker, model and board. Without them the key would be "hp|||" and match every laptop
+        // whose identity cannot be read, so there is nothing to enable yet.
+        if (!identity.Identified)
+            return new(backend.Description, reason + " " + UnidentifiedNote, "", false);
         string key = ApprovalKey(backend.Description.Id, identity);
         return new(backend.Description, reason, key, _experimentalEnabled(key));
     }
+
+    public const string UnidentifiedNote = "Windows did not report this laptop's maker, model or board, so it cannot be enabled yet.";
 
     /// <summary>Ties an opt-in to one provider on one laptop model, so a copied config.json enables nothing elsewhere.</summary>
     internal static string ApprovalKey(string providerId, PlatformIdentity identity) =>
@@ -185,8 +192,9 @@ public sealed class ThermalPresetRegistry
             return (null, new(ThermalPresetResolutionStatus.DetectionFailed, null, null, $"Firmware thermal provider detection failed: {e.Message.Trim()}"));
         }
         if (experimental is { Enabled: false })
-            return (null, new(ThermalPresetResolutionStatus.ExperimentalNotEnabled, provider, null,
-                $"{experimental.Reason} Nothing is read or written until you enable experimental firmware presets (Tuning & settings, or 'spark fan experimental on')."));
+            return (null, new(ThermalPresetResolutionStatus.ExperimentalNotEnabled, provider, null, experimental.ApprovalKey.Length == 0
+                ? $"{experimental.Reason} Nothing is read or written."
+                : $"{experimental.Reason} Nothing is read or written until you enable experimental firmware presets (Tuning & settings, or 'spark fan experimental on')."));
         if (selection is not null && !Matches(provider.Id, selection.ProviderId))
             return (null, new(ThermalPresetResolutionStatus.ProviderMismatch, provider, null,
                 $"Saved firmware provider '{selection.ProviderId}' does not match this laptop's '{provider.Id}' provider."));

@@ -35,7 +35,7 @@ Run `spark probe` and `spark fan preset` on the laptop. In your PR describe the 
    - `Apply`: write one catalog preset and return a `ProfileApplyStep` with the `fanMode` key (rule 4).
    - `ParseAlias` (optional): extra words the CLI accepts.
 3. **Register the provider** in [`ThermalPresetRegistry.BuiltIn`](../src/SparkHelper.Core/Platform/ThermalPresets.cs). A write needs exactly one provider present, a recognized preset, and either a validated laptop or the user's opt-in.
-4. **Tuned profiles (optional).** Built-in profiles with CPU and GPU clock caps are used only on the laptop they were measured on; every other laptop starts with generic profiles and auto-switch off. To ship tuned profiles for your model, add a case to `ModeProfile.DefaultsFor` in [`AppConfig.cs`](../src/SparkHelper.Core/Config/AppConfig.cs) and include comparable `spark perftest` runs in the PR.
+4. **Tuned profiles (optional).** Built-in profiles with CPU and GPU clock caps are used only on the laptop they were measured on; every other laptop starts with generic profiles and auto-switch off. To ship tuned profiles for your model, add a case to `ModeProfile.TunedFor` in [`AppConfig.cs`](../src/SparkHelper.Core/Config/AppConfig.cs) and include comparable `spark perftest` runs in the PR.
 
 The HP implementation is [`HpThermalPresets.cs`](../src/SparkHelper.Core/Platform/HpThermalPresets.cs) with the model check in [`HpOmniBookX14.cs`](../src/SparkHelper.Core/Platform/HpOmniBookX14.cs).
 
