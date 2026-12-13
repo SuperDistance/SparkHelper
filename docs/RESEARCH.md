@@ -254,13 +254,34 @@ System draw (battery discharge) minus the CPU-core, GPU and NPU rails is the "un
   cores' caches, drew 79 W with the CPU rail at 40 W. With the rail-proportional part taken out, the memory traffic
   accounts for about 10 W, roughly 0.15 W per GB/s. One run at 11 to 17 % battery with an unsteady CPU-rail reading:
   treat the figure as an order of magnitude.
-- At that rate the LLM's 26 W corresponds to memory traffic near the limit of the memory bus, which fits the Basalt
-  project's own analysis that generation is memory-bound.
+- The Basalt project's own profile (on AC, 2026-11-26, ±20 %) puts generation at about 1.7 GB of memory read per
+  token: 190 to 200 GB/s at 112 tokens/s, close to the limit of the memory bus. At 0.10 to 0.15 W per GB/s that is
+  19 to 30 W. The measured extra is 26 W.
 - The second contributor is proportional to the rails themselves: the cache-bound load drew 22 W beyond its 40 W on
   the CPU rail (conversion losses, the rest of the SoC, fans at full speed), against 6 W beyond 21.5 W in `load cpu`.
 - Conclusion: the unmetered watts in LLM work are the memory system (the memory itself, its interface and the SoC's
   path to it), which has no sensor. What is not separated: how much of it is the memory chips and how much the SoC.
-  Not tested: a GPU shader that streams a large buffer, which would show the same effect from the GPU side.
+
+The same from the GPU side, with `spark load gpumem` (the GPU copies one 1 GB buffer into another and computes
+nothing) against `spark load gpu`, 72 s each, on battery at 53 to 60 %:
+
+| Load | System W | GPU rail | CPU rail | Unmetered | Throughput |
+|---|---|---|---|---|---|
+| `load gpumem` | 74.0 | 17.3 (1778 MHz) | 4.7 | 51.2 | 228 GB/s of memory traffic |
+| `load gpu` | 67.7 | 34.3 (1994 MHz) | 4.6 | 28.0 | 84.8 G it/s |
+
+- With half the watts on the GPU rail, the memory load drew 6 W more at the battery. Its unmetered part is 23 W
+  higher: about 0.10 W per GB/s. By the fuel gauge's capacity count the two runs were 83 W and 72 W, so the
+  difference may be nearer 28 W.
+- The traffic stayed at 223 to 238 GB/s while the GPU clock fell from 1960 to 1450 MHz during the run: the load is
+  limited by the memory bus, not by the GPU clock. The GPU rail fell by 5 W and the system draw by about 6 W.
+- The SoC sensor read 71 °C during the memory load and 76 °C during the compute load, although the memory load drew
+  more in total. That points to heat away from the SoC sensor, such as the memory chips. It is a hint, not a proof.
+- Limits of this run: one run each. About three CPU cores were busy with other programs. With the GPU busy the
+  firmware held them to 4 W on the CPU rail, but the unmetered level is higher than in the table above (28 W against
+  14 W for the compute load), so only the difference within this run is used.
+- Not explained: the GPU ran at about 2.0 GHz and 34 W on battery here, against 1.44 GHz and 19 W in the morning
+  runs. The laptop had lost AC 70 s before this run started.
 - On AC the same quantity can be seen while the battery is low and the adapter is at its limit: the charge rate falls
   by what the system takes. That reading was too noisy for more than a rough check (LLM traffic on AC squeezed the
   charge rate from about 40 W to 8 W).

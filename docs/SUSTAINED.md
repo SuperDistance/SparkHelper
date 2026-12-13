@@ -403,7 +403,8 @@ spark load idle --seconds 30               (the same readings without a load, as
   number (billions of loop iterations per second) only with itself on the same machine.
 - The GPU memory load copies one 1 GB buffer into another, over and over. It does no arithmetic, so the GPU waits for
   memory the way it does when a local model generates text. Its throughput is the memory traffic in GB/s (read plus
-  written). Use it on battery to see what memory-bound GPU work costs: the GPU's own watts do not show it.
+  written). Use it on battery to see what memory-bound GPU work costs: the GPU's own watts do not show it. On the
+  tested laptop it moved 228 GB/s and drew 74 W at the battery with 17 W on the GPU rail.
   [Where the unmetered watts go](RESEARCH.md#where-the-unmetered-watts-go-2026-12-13)
 - The CPU load is one busy loop per logical CPU. Its throughput is in millions of iterations per second.
 - The load never changes a setting. The firmware's power and temperature limits stay in charge, so expect the SoC
