@@ -96,7 +96,7 @@ public sealed class SustainedController
     bool _stopped, _batteryHot;
     readonly List<DateTime> _acDrops = [];
     bool? _lastAc;
-    DateTime? _chargerHoldUntil, _chargerBusyUntil;
+    DateTime? _chargerHoldUntil, _chargerBusyUntil, _lastTempWarning;
     string? _chargerBusyWhy;
     public int ChargerDrops { get; private set; }
     /// <summary>Every failure of the current run was a verified non-recovery (not a write error or a helper timeout).</summary>
@@ -418,10 +418,21 @@ public sealed class SustainedController
         else Set(ControllerState.Cooldown, message);
     }
 
-    /// <summary>Warns once per episode; the episode ends only 3 °C below the warning level (no repeats while hovering).</summary>
+    /// <summary>Minutes between two logged temperature warnings. A CPU load swings the SoC by 5 °C within seconds, so the
+    /// 3 °C hysteresis alone logged a new episode every 20 s: 141 of the 282 events on 2026-12-09.</summary>
+    public const double WarnRepeatMin = 10;
+
+    /// <summary>Warns once per episode; the episode ends only 3 °C below the warning level (no repeats while hovering),
+    /// and a new episode is logged at most once per <see cref="WarnRepeatMin"/>. <see cref="TempWarning"/> stays live.</summary>
     void TrackTemperature(SustainedSample s, SustainedSettings cfg)
     {
-        if (s.SocTempC >= cfg.WarnC && !TempWarning) { TempWarning = true; Raise(s.Time, "warning", $"SoC {s.SocTempC:0} °C ≥ {cfg.WarnC:0} °C warning level."); }
+        if (s.SocTempC >= cfg.WarnC && !TempWarning)
+        {
+            TempWarning = true;
+            if (_lastTempWarning is DateTime last && (s.Time - last).TotalMinutes < WarnRepeatMin) return;
+            _lastTempWarning = s.Time;
+            Raise(s.Time, "warning", $"SoC {s.SocTempC:0} °C ≥ {cfg.WarnC:0} °C warning level.");
+        }
         else if (TempWarning && (s.SocTempC is null || s.SocTempC < cfg.WarnC - 3)) TempWarning = false;
     }
 

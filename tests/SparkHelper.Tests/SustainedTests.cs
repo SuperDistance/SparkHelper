@@ -439,7 +439,12 @@ public class ControllerTests
         Feed(c, 60, 80, t => Full(t) with { SocTempC = 89 });
         Assert.Single(c.Events, e => e.Kind == "warning");
         Feed(c, 80, 100, t => Full(t) with { SocTempC = 84 });  // 3 °C below: episode over
-        Feed(c, 100, 120, t => Full(t) with { SocTempC = 89 });
+        Assert.False(c.TempWarning);
+        Feed(c, 100, 120, t => Full(t) with { SocTempC = 89 });  // a new episode 2 min after the first: shown, not logged again
+        Assert.True(c.TempWarning);
+        Assert.Single(c.Events, e => e.Kind == "warning");
+        Feed(c, 120, 700, t => Full(t) with { SocTempC = 84 });
+        Feed(c, 700, 720, t => Full(t) with { SocTempC = 89 });  // more than WarnRepeatMin later: logged
         Assert.Equal(2, c.Events.Count(e => e.Kind == "warning"));
     }
 

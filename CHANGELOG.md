@@ -52,6 +52,9 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   run logged two "already active" lines: 97 % of a 1 MB log. Runs that change nothing are now logged at most once an
   hour, and the log rotates to `tuning-helper.log.1` at 1 MB.
 - Sustained telemetry was never deleted (about 5 MB a day, 100 MB after 20 days). See `KeepLogDays` above.
+- Sustained event log: the SoC temperature warning is logged at most once per 10 minutes. A CPU load swings the SoC
+  across the 88 °C level and 3 °C back within seconds, so half of a day's events (141 of 282 on 2026-12-09) were the
+  same warning. The window still shows the warning live.
 - A request file left by a version before the provider registry (`sustained-request.json`) is removed.
 - Sustained performance: the controller no longer faults on writes that had nothing to recover, and no longer stays
   faulted for hours under a continuous load. In the logs from 12-07 to 12-09, 68 of the 83 minutes the GPU spent
