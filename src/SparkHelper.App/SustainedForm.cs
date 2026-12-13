@@ -28,6 +28,8 @@ internal sealed class SustainedForm : Form
     static readonly (string Text, int Seconds)[] LoadTimes = [("1 min", 60), ("5 min", 300), ("10 min", 600), ("30 min", 1800)];
     const string LoadHelp = "Full load on every CPU core, the GPU, or both for the chosen time, to test cooling and tuning. Expect fan noise and heat.";
     const string LoadTip = LoadHelp + " The firmware's own power and temperature limits stay in charge. The load ends by itself, with Stop, or when SparkHelper exits.";
+    const string MemoryLoadTip = "The GPU copies 2 GB of buffers instead of computing: a load limited by memory traffic, like text generation with a local model. " +
+        "On battery it draws far more than the GPU watts show. It ends by itself, with Stop, or when SparkHelper exits.";
     Label _guards = null!;
     HistoryChart _chart = null!;
     bool _loading;
@@ -255,14 +257,14 @@ internal sealed class SustainedForm : Form
         _guards = Line(controller, dim: true, space: 10);
 
         Line(controller, "Load test", size: 11);
-        var load = Columns(28, 24, 24, 24);
+        var load = Columns(23, 19, 19, 23, 16);
         load.RowStyles[0] = new RowStyle(SizeType.Absolute, 36);
         load.Margin = new Padding(0, 0, 0, 6);
         int column = 0;
-        foreach (var kind in new[] { LoadKind.Both, LoadKind.Cpu, LoadKind.Gpu })
+        foreach (var kind in new[] { LoadKind.Both, LoadKind.Cpu, LoadKind.Gpu, LoadKind.GpuMemory })
         {
-            var button = (FlatButton)ActionButton(LoadTest.Name(kind), () => ToggleLoad(kind), LoadTip);
-            button.Margin = new Padding(0, 0, 8, 0);
+            var button = (FlatButton)ActionButton(LoadTest.Name(kind), () => ToggleLoad(kind), kind == LoadKind.GpuMemory ? MemoryLoadTip : LoadTip);
+            button.Margin = new Padding(0, 0, 6, 0);
             _loadButtons[kind] = button;
             load.Controls.Add(button, column++, 0);
         }

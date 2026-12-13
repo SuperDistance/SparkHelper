@@ -12,8 +12,13 @@ namespace SparkHelper.Core.Diagnostics;
 /// Each dispatch is sized to about 16 ms and three are kept queued, so the GPU never runs dry while this thread
 /// sleeps, the desktop still gets its turns, and no dispatch comes near the two-second display-driver timeout.
 /// <see cref="Work"/> counts the shader's loop iterations, a throughput measure to compare clock caps and profiles.
+///
+/// With <c>streamMemory</c> the shader does no arithmetic: it copies one large buffer into another, over and over,
+/// so the GPU is limited by memory traffic the way text generation with a local model is. On the tested laptop that
+/// kind of work draws far more at the battery than the GPU's own watts show. <see cref="Work"/> then counts the
+/// gigabytes read and written.
 /// </summary>
-public sealed unsafe class GpuStress : IDisposable
+public sealed unsafe class GpuStress(bool streamMemory = false) : IDisposable
 {
     [DllImport("d3d11.dll")]
     static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, int* levels, uint levelCount,
@@ -46,6 +51,29 @@ public sealed unsafe class GpuStress : IDisposable
         }
         """;
 
+    /// <summary>Elements (float4, 16 bytes) per row of the streamed buffers; a dispatch copies whole rows.</summary>
+    const uint StreamWidth = 4096;
+
+    const string StreamShader = """
+        RWStructuredBuffer<float4> source : register(u0);
+        RWStructuredBuffer<float4> target : register(u1);
+        cbuffer Params : register(b0) { uint firstRow; uint fill; uint width; uint unused; };
+
+        [numthreads(16, 16, 1)]
+        void main(uint3 id : SV_DispatchThreadID)
+        {
+            uint index = (firstRow + id.y) * width + id.x;
+            if (fill != 0)
+            {
+                // Touch every page once with real data, so that later reads come from memory and not from a zero page.
+                float4 v = float4(index, id.x * 0.5f, id.y, 1.0f);
+                source[index] = v;
+                target[index] = v.yzwx;
+            }
+            else target[index] = source[index];
+        }
+        """;
+
     struct BufferDesc { public uint ByteWidth; public int Usage; public uint BindFlags, CpuAccessFlags, MiscFlags, StructureByteStride; }
     struct SubresourceData { public IntPtr SysMem; public uint SysMemPitch, SysMemSlicePitch; }
     struct QueryDesc { public int Query; public uint MiscFlags; }
@@ -63,8 +91,19 @@ public sealed unsafe class GpuStress : IDisposable
 
     public bool Running => _thread is { IsAlive: true } && _error is null;
 
-    /// <summary>Work done so far, in billions of shader loop iterations.</summary>
-    public double Work => Interlocked.Read(ref _iterations) * (double)(Side * Side) / 1e9;
+    /// <summary>True when this load streams memory instead of computing.</summary>
+    public bool StreamsMemory => streamMemory;
+
+    /// <summary>GPU memory the load holds, in MB.</summary>
+    public int MemoryMB { get; private set; } = 16;
+
+    /// <summary>
+    /// Work done so far: billions of shader loop iterations, or with <see cref="StreamsMemory"/> gigabytes of memory
+    /// traffic (each copied element is 16 bytes read and 16 bytes written).
+    /// </summary>
+    public double Work => streamMemory
+        ? Interlocked.Read(ref _iterations) * (double)StreamWidth * 32 / 1e9
+        : Interlocked.Read(ref _iterations) * (double)(Side * Side) / 1e9;
 
     public void ResetCount() => Interlocked.Exchange(ref _iterations, 0);
 
@@ -99,6 +138,7 @@ public sealed unsafe class GpuStress : IDisposable
     {
         IntPtr adapter = IntPtr.Zero, device = IntPtr.Zero, ctx = IntPtr.Zero, code = IntPtr.Zero, errors = IntPtr.Zero;
         IntPtr shader = IntPtr.Zero, buffer = IntPtr.Zero, uav = IntPtr.Zero, constants = IntPtr.Zero;
+        IntPtr buffer2 = IntPtr.Zero, uav2 = IntPtr.Zero;
         var queries = new IntPtr[Depth];
         void* zeros = null;
         try
@@ -110,7 +150,7 @@ public sealed unsafe class GpuStress : IDisposable
             int level = 0xB000, got;   // feature level 11_0: compute shaders
             Check(D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0, &level, 1, 7, &device, &got, &ctx), "Creating the Direct3D device");
 
-            byte[] source = Encoding.ASCII.GetBytes(Shader);
+            byte[] source = Encoding.ASCII.GetBytes(streamMemory ? StreamShader : Shader);
             int hr;
             fixed (byte* s = source, entry = "main\0"u8, target = "cs_5_0\0"u8)
                 hr = D3DCompile(s, (nuint)source.Length, null, IntPtr.Zero, IntPtr.Zero, entry, target, 0x8000, 0, &code, &errors);
@@ -125,16 +165,36 @@ public sealed unsafe class GpuStress : IDisposable
             Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, nuint, IntPtr, IntPtr*, int>)V(device)[18])(device, bytes, length, IntPtr.Zero, &shader),
                 "Creating the compute shader");
 
-            // 1024×1024 float4, readable and writable by the shader (unordered access, structured).
-            uint size = Side * Side * 16;
-            zeros = NativeMemory.AllocZeroed(size);
-            var desc = new BufferDesc { ByteWidth = size, Usage = 0, BindFlags = 0x80, MiscFlags = 0x40, StructureByteStride = 16 };
-            var init = new SubresourceData { SysMem = (IntPtr)zeros };
             var createBuffer = (delegate* unmanaged[Stdcall]<IntPtr, BufferDesc*, SubresourceData*, IntPtr*, int>)V(device)[3];
-            Check(createBuffer(device, &desc, &init, &buffer), "Creating the work buffer");
-            NativeMemory.Free(zeros); zeros = null;
-            Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, IntPtr*, int>)V(device)[8])(device, buffer, IntPtr.Zero, &uav),
-                "Creating the buffer view");
+            var createView = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, IntPtr*, int>)V(device)[8];
+            uint streamRows = 0;
+            if (streamMemory)
+            {
+                // Two buffers far larger than any cache. Direct3D caps one buffer at 2 GB at most; take less if refused.
+                foreach (uint mb in new uint[] { 1024, 512, 256 })
+                {
+                    var big = new BufferDesc { ByteWidth = mb << 20, Usage = 0, BindFlags = 0x80, MiscFlags = 0x40, StructureByteStride = 16 };
+                    if (createBuffer(device, &big, null, &buffer) < 0) continue;
+                    if (createBuffer(device, &big, null, &buffer2) < 0) { Release(buffer); buffer = IntPtr.Zero; continue; }
+                    streamRows = (mb << 20) / 16 / StreamWidth;
+                    MemoryMB = (int)mb * 2;
+                    break;
+                }
+                if (streamRows == 0) throw new InvalidOperationException("The GPU refused two 256 MB buffers for the memory load.");
+                Check(createView(device, buffer, IntPtr.Zero, &uav), "Creating the buffer view");
+                Check(createView(device, buffer2, IntPtr.Zero, &uav2), "Creating the buffer view");
+            }
+            else
+            {
+                // 1024×1024 float4, readable and writable by the shader (unordered access, structured).
+                uint size = Side * Side * 16;
+                zeros = NativeMemory.AllocZeroed(size);
+                var desc = new BufferDesc { ByteWidth = size, Usage = 0, BindFlags = 0x80, MiscFlags = 0x40, StructureByteStride = 16 };
+                var init = new SubresourceData { SysMem = (IntPtr)zeros };
+                Check(createBuffer(device, &desc, &init, &buffer), "Creating the work buffer");
+                NativeMemory.Free(zeros); zeros = null;
+                Check(createView(device, buffer, IntPtr.Zero, &uav), "Creating the buffer view");
+            }
 
             var constantDesc = new BufferDesc { ByteWidth = 16, Usage = 0, BindFlags = 0x4 };
             Check(createBuffer(device, &constantDesc, null, &constants), "Creating the parameter buffer");
@@ -158,15 +218,29 @@ public sealed unsafe class GpuStress : IDisposable
             var flush = (delegate* unmanaged[Stdcall]<IntPtr, void>)V(ctx)[111];
 
             setShader(ctx, shader, IntPtr.Zero, 0);
-            setViews(ctx, 0, 1, &uav, null);
+            var views = stackalloc IntPtr[2] { uav, uav2 };
+            setViews(ctx, 0, streamMemory ? 2u : 1u, views, null);
             setConstants(ctx, 0, 1, &constants);
 
+            var parameters = stackalloc uint[4];
+            if (streamMemory)
+            {
+                // Fill both buffers in slices of 64 MB, short enough for any GPU; the first copy waits behind them.
+                for (uint row = 0; row < streamRows && _run; row += 1024)
+                {
+                    parameters[0] = row; parameters[1] = 1; parameters[2] = StreamWidth; parameters[3] = 0;
+                    update(ctx, constants, 0, IntPtr.Zero, parameters, 0, 0);
+                    dispatch(ctx, StreamWidth / Group, Math.Min(1024, streamRows - row) / Group, 1);
+                    flush(ctx);
+                }
+            }
+
             // Start small and let the calibration grow the dispatch: a slow or clock-capped GPU must not get a long one.
-            uint iterations = 8, seed = 0;
+            // "iterations" is the shader's loop count, or with streamMemory the number of rows one dispatch copies.
+            uint iterations = streamMemory ? 16u : 8u, seed = 0, firstRow = 0;
             var issued = new uint[Depth];   // iterations of the dispatch in flight in each slot, 0 = none
             int slot = 0, completed = 0;
             bool proven = false;
-            var parameters = stackalloc uint[4];
             var batch = Stopwatch.StartNew();
             while (_run)
             {
@@ -179,7 +253,8 @@ public sealed unsafe class GpuStress : IDisposable
                         int state = getData(ctx, queries[slot], &done, 4, 0);
                         if (state == 0) break;
                         if (state < 0) throw new InvalidOperationException($"The GPU device was lost during the load (0x{state:X8}).");
-                        if (waited.Elapsed.TotalSeconds > 10) throw new InvalidOperationException("The GPU did not finish a dispatch within 10 s.");
+                        // The first wait of the memory load also covers filling the buffers.
+                        if (waited.Elapsed.TotalSeconds > (proven ? 10 : 30)) throw new InvalidOperationException("The GPU did not finish a dispatch in time.");
                         Thread.Sleep(1);
                     }
                     Interlocked.Add(ref _iterations, issued[slot]);
@@ -189,12 +264,26 @@ public sealed unsafe class GpuStress : IDisposable
                     {
                         double ms = batch.Elapsed.TotalMilliseconds / completed;
                         completed = 0; batch.Restart();
-                        iterations = (uint)Math.Clamp(iterations * Math.Clamp(TargetMs / Math.Max(ms, 0.25), 0.5, 2), 4, 400_000);
+                        double wanted = iterations * Math.Clamp(TargetMs / Math.Max(ms, 0.25), 0.5, 2);
+                        iterations = streamMemory
+                            ? Math.Clamp((uint)wanted & ~15u, 16, streamRows)
+                            : (uint)Math.Clamp(wanted, 4, 400_000);
                     }
                 }
-                parameters[0] = iterations; parameters[1] = seed++; parameters[2] = Side; parameters[3] = 0;
-                update(ctx, constants, 0, IntPtr.Zero, parameters, 0, 0);
-                dispatch(ctx, Side / Group, Side / Group, 1);
+                if (streamMemory)
+                {
+                    if (firstRow + iterations > streamRows) firstRow = 0;
+                    parameters[0] = firstRow; parameters[1] = 0; parameters[2] = StreamWidth; parameters[3] = 0;
+                    update(ctx, constants, 0, IntPtr.Zero, parameters, 0, 0);
+                    dispatch(ctx, StreamWidth / Group, iterations / Group, 1);
+                    firstRow += iterations;
+                }
+                else
+                {
+                    parameters[0] = iterations; parameters[1] = seed++; parameters[2] = Side; parameters[3] = 0;
+                    update(ctx, constants, 0, IntPtr.Zero, parameters, 0, 0);
+                    dispatch(ctx, Side / Group, Side / Group, 1);
+                }
                 end(ctx, queries[slot]);
                 flush(ctx);
                 issued[slot] = iterations;
@@ -209,7 +298,7 @@ public sealed unsafe class GpuStress : IDisposable
         {
             if (zeros != null) NativeMemory.Free(zeros);
             foreach (var q in queries) Release(q);
-            Release(constants); Release(uav); Release(buffer); Release(shader); Release(errors); Release(code);
+            Release(constants); Release(uav2); Release(buffer2); Release(uav); Release(buffer); Release(shader); Release(errors); Release(code);
             Release(ctx); Release(device); Release(adapter);
             ready.Set();
         }

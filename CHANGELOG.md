@@ -4,7 +4,16 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Load test: **GPU memory** (`spark load gpumem`). The GPU copies one 1 GB buffer into another instead of computing,
+  so it is limited by memory traffic the way text generation with a local model is. The result gives the traffic in
+  GB/s. On battery it shows what memory-bound GPU work draws beyond the GPU's own watts.
+
 ### Changed
+
+- Load test: the system draw in the result leaves out the first seconds of a run of 20 s or longer, because the
+  battery's rate reading follows a change in load about 12 s late.
 
 - The README opens with what the app does and which profile to use, with charts of speed, system draw and work per
   watt-hour for the three profiles on battery. `tools/readme_charts.py` redraws them.

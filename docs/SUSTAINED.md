@@ -385,6 +385,7 @@ Nothing in the system, BIOS, drivers or NVPCF is changed. A reboot also returns 
 ### Load test
 
 **Sustained performance… → Load test** puts a full load on every CPU core, the GPU, or both, for 1 to 30 minutes.
+**GPU memory** makes the GPU copy memory instead of computing.
 Use it to see what a profile, a clock cap, a fan mode or the controller does under a load that is the same every time.
 The button of the running load reads **Stop**. When the load ends, the line below shows its averages.
 
@@ -393,12 +394,17 @@ The button of the running load reads **Stop**. When the load ends, the line belo
 ```powershell
 spark load both --seconds 300              (CPU + GPU for five minutes)
 spark load gpu --seconds 600 --cool-to 65  (wait until the SoC is at 65 °C or below, then ten minutes of GPU load)
+spark load gpumem --seconds 120            (the GPU copying 2 GB of buffers: a load limited by memory traffic)
 spark load idle --seconds 30               (the same readings without a load, as a baseline)
 ```
 
 - The GPU load is a Direct3D 11 compute shader on the NVIDIA adapter. It needs no other software and holds 16 MB of
   GPU memory. It is not a model workload: its watts and clocks are comparable with other GPU loads, its throughput
   number (billions of loop iterations per second) only with itself on the same machine.
+- The GPU memory load copies one 1 GB buffer into another, over and over. It does no arithmetic, so the GPU waits for
+  memory the way it does when a local model generates text. Its throughput is the memory traffic in GB/s (read plus
+  written). Use it on battery to see what memory-bound GPU work costs: the GPU's own watts do not show it.
+  [Where the unmetered watts go](RESEARCH.md#where-the-unmetered-watts-go-2026-12-13)
 - The CPU load is one busy loop per logical CPU. Its throughput is in millions of iterations per second.
 - The load never changes a setting. The firmware's power and temperature limits stay in charge, so expect the SoC
   near its limit and the fans at full speed.

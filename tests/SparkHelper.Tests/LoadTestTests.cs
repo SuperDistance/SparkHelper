@@ -24,7 +24,7 @@ public class LoadTestTests
     [Fact]
     public void Word_RoundTripsThroughParse()
     {
-        foreach (var kind in new[] { LoadKind.Idle, LoadKind.Cpu, LoadKind.Gpu, LoadKind.Both })
+        foreach (var kind in new[] { LoadKind.Idle, LoadKind.Cpu, LoadKind.Gpu, LoadKind.Both, LoadKind.GpuMemory })
             Assert.Equal(kind, LoadTest.Parse(LoadTest.Word(kind)));
     }
 
@@ -54,6 +54,39 @@ public class LoadTestTests
         Assert.Contains("system 70.0 W", line);
         Assert.Contains("CPU 550 M it/s", line);
         Assert.StartsWith("CPU + GPU, 60 s:", line);
+    }
+
+    [Theory]
+    [InlineData("gpumem")]
+    [InlineData("GPU-Mem")]
+    [InlineData("memory")]
+    public void Parse_KnowsTheMemoryLoad(string word) => Assert.Equal(LoadKind.GpuMemory, LoadTest.Parse(word));
+
+    [Fact]
+    public void UsesGpu_IsTrueForBothGpuLoads()
+    {
+        Assert.True(LoadTest.UsesGpu(LoadKind.Gpu));
+        Assert.True(LoadTest.UsesGpu(LoadKind.Both));
+        Assert.True(LoadTest.UsesGpu(LoadKind.GpuMemory));
+        Assert.False(LoadTest.UsesGpu(LoadKind.Cpu));
+        Assert.False(LoadTest.UsesGpu(LoadKind.Idle));
+    }
+
+    [Fact]
+    public void Result_ReportsMemoryTrafficForTheMemoryLoad()
+    {
+        string line = LoadTest.Result(LoadKind.GpuMemory, 30, [Snapshot(18, 1450, 70)], null, 123.4);
+        Assert.Equal("GPU memory, 30 s: CPU n/a, GPU 18.0 W at 1450 MHz, SoC peak 70 C, GPU memory 123 GB/s", line);
+    }
+
+    [Fact]
+    public void Result_LeavesTheLaggingStartOutOfSystemDraw()
+    {
+        // The battery's rate still shows the idle draw for the first seconds of a run.
+        var samples = Enumerable.Range(0, 30).Select(i => Snapshot(20, 1450, 70, systemW: i < 10 ? 20 : 60)).ToList();
+        Assert.Contains("system 60.0 W", LoadTest.Result(LoadKind.Gpu, 30, samples, null, 50));
+        // A short run keeps everything it has.
+        Assert.Contains("system 40.0 W", LoadTest.Result(LoadKind.Gpu, 4, [Snapshot(20, 1450, 70, systemW: 20), Snapshot(20, 1450, 70, systemW: 60)], null, 50));
     }
 
     [Fact]
