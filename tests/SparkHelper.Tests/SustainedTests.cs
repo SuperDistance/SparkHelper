@@ -730,6 +730,50 @@ public class ControllerTests
     }
 
     [Fact]
+    public void ChargingDoesNotPauseReSendsWhenTheLimitIsOff()
+    {
+        var s = Live; s.ChargerPauseW = 0;
+        var (c, w) = Make(s);
+        Feed(c, 0, 300, t => Floor(t) with { BatteryChargeW = 35 });
+        Assert.True(w.Starts >= 1);
+    }
+
+    [Fact]
+    public void ChargingLimitCanBeRaised()
+    {
+        var s = Live; s.ChargerPauseW = 40;
+        var (below, w1) = Make(s);
+        Feed(below, 0, 300, t => Floor(t) with { BatteryChargeW = 35 });
+        Assert.True(w1.Starts >= 1);
+        var (above, w2) = Make(s);
+        Feed(above, 0, 300, t => Floor(t) with { BatteryChargeW = 45 });
+        Assert.Equal(0, w2.Starts);
+        Assert.Contains("charging below 40 W", above.StateReason);
+    }
+
+    [Fact]
+    public void AMaxedOutChargerStillPausesReSendsWhenTheChargingLimitIsOff()
+    {
+        var s = Live; s.ChargerPauseW = 0;
+        var (c, w) = Make(s);
+        Feed(c, 0, 120, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
+        Assert.Equal(0, w.Starts);
+        Assert.Contains("charger at its limit", c.StateReason);
+    }
+
+    [Theory]
+    [InlineData(10, 10)]
+    [InlineData(0, 0)]
+    [InlineData(-5, 0)]
+    [InlineData(3, 5)]
+    [InlineData(500, 100)]
+    public void ChargingLimitIsClamped(double asked, double used)
+    {
+        var s = Live; s.ChargerPauseW = asked;
+        Assert.Equal(used, s.Normalized().ChargerPauseW);
+    }
+
+    [Fact]
     public void KeepAliveStopsWhileTheChargerFeedsTheBattery()
     {
         var (c, w) = Make(KeepAliveOn);

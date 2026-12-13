@@ -38,6 +38,9 @@ So automatic re-sends wait.
   roughly an hour after plugging in with a low battery.
 - `spark sustained resend` sends the preset once, whatever the charger is doing. If the charger cuts out, the laptop
   runs on battery and the GPU drops to its battery limits.
+- `spark sustained guard --charger 30` moves the limit from 10 W to 30 W, and `--charger 0` turns it off, so that
+  charging alone no longer pauses re-sends. They still wait while the battery loses charge on AC and for 30 minutes
+  after the charger cut out. Expect the charger to cut out more often with a higher limit if it is a small one.
 - If it shows for long with a full battery, the charger is too small for the load. Use the original charger and
   cable, directly on the laptop.
 
@@ -51,6 +54,19 @@ plans the split, shows the firmware limits and detects pending restarts; you app
 ### What does the tuning helper install?
 
 It copies `spark.exe` into `C:\Program Files\SparkHelper` and registers a scheduled task that runs with elevated privileges. Windows permissions protect the copy from changes by ordinary users. The task handles Windows auto-switch, driver clock caps and compatible HP firmware modes. Remove it using **Tuning & settings… → GPU → Remove** after restoring the Windows defaults and letting any queued tuning reset finish. [Security policy](../SECURITY.md)
+
+### OneDrive (or another background app) keeps the CPU busy
+
+A sync client that works through a large folder can hold one performance core for hours. On the tested laptop that
+cost about 15 W on the CPU cores: 27 to 31 W with OneDrive busy, 14 to 17 W after it was moved to Efficiency mode,
+with the same work still being done.
+
+- **Tuning & settings → Efficiency mode: OneDrive** keeps OneDrive and its sync service in Windows Efficiency mode
+  (efficiency cores, low clocks). `spark efficiency suggest` does the same.
+- `spark efficiency add NAME` adds any other app of yours, `spark efficiency list` shows the list. The tray app
+  re-applies the setting every 30 s, because Windows forgets it when an app restarts.
+- Syncing takes longer in Efficiency mode. Nothing else about the app changes, and removing it from the list
+  restores it at once.
 
 ### Performance looks slower than expected
 

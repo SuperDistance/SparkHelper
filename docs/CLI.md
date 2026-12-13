@@ -21,6 +21,8 @@ From the repository root, `dotnet run --project src/SparkHelper.Cli -- status` r
 | `.\spark.exe fan status` | Windows and profile cooling policy and, on compatible HP firmware, fan mode. Live HP fan-mode readback requires elevation. |
 | `.\spark.exe fan trace --seconds 30 --csv fan-rpm.csv` | Trace Windows ACPI fan RPM events, where available. Live capture requires elevation. |
 | `.\spark.exe load both --seconds 300` | Full load on every CPU core and the GPU for five minutes, with power, clocks, temperature and throughput every 5 s and averages at the end. `cpu` or `gpu` loads one of them, `gpumem` makes the GPU copy 2 GB of buffers (a load limited by memory traffic, like text generation with a local model), `idle` takes the readings without a load, and `--cool-to 65` waits for the SoC to cool first. |
+| `.\spark.exe efficiency suggest` | Keep OneDrive and its sync service in Windows Efficiency mode (efficiency cores, low clocks). `efficiency add NAME` adds another app, `efficiency list` shows the list, `efficiency clear` ends it. |
+| `.\spark.exe sustained guard --charger 30` | Automatic re-sends wait while the battery charges at 30 W or more (default 10 W, 0 = charging alone never pauses them). |
 | `.\spark.exe events --hours 24` | Recent display-driver stalls and preceding power or standby events. |
 | `.\spark.exe memory` | Current RAM/VRAM split, firmware allocation info and a what-if table. |
 | `.\spark.exe memory plan --preset gaming` | Recommend a split for a workload preset, sized for the installed memory. Without arguments it lists the presets. |

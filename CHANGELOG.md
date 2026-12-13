@@ -4,6 +4,17 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.8] - 2026-12-13
+
+### Added
+
+- Tuning & settings → **Efficiency mode: OneDrive** keeps OneDrive and its sync service in Windows Efficiency mode.
+  On the development laptop a busy OneDrive held a performance core for hours; moving it cut the CPU cores' draw from
+  about 29 W to about 16 W with the same syncing going on. It is the switch for `spark efficiency suggest`.
+- `spark sustained guard --charger W` sets the charging rate at or above which automatic re-sends wait (default
+  10 W, 5 to 100 W, 0 = charging alone never pauses them). Re-sends still wait while the battery loses charge on AC
+  and after the charger cut out.
+
 ## [0.3.0-preview.7] - 2026-12-13
 
 ### Added

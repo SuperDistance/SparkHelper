@@ -60,6 +60,13 @@ public sealed class SustainedSettings
     /// above ~40-45 °C and charging is normally limited above ~45 °C. Writes resume 3 °C below.
     /// </summary>
     public double BatteryMaxC { get; set; } = 45;
+    /// <summary>
+    /// No automatic re-sends while the battery charges at this many watts or more (5..100; 0 = charging alone never
+    /// pauses them). A re-send raises GPU power by 30 to 40 W, and a charger that is busy charging may cut out under
+    /// that. Whatever this is set to, re-sends still wait while the battery loses charge on AC and after the charger
+    /// has cut out.
+    /// </summary>
+    public double ChargerPauseW { get; set; } = SustainedController.ChargerBusyW;
     /// <summary>Consecutive failed recoveries before the controller faults and waits for the user (1..5).</summary>
     public int MaxFailures { get; set; } = 3;
     /// <summary>Hard cap on writes per hour (1..60).</summary>
@@ -104,6 +111,7 @@ public sealed class SustainedSettings
         s.MaxFailures = Math.Clamp(MaxFailures, 1, 5);
         s.BatteryMaxC = Math.Clamp(BatteryMaxC, 40, 50);
         s.MaxWritesPerHour = Math.Clamp(MaxWritesPerHour, 1, 60);
+        s.ChargerPauseW = ChargerPauseW <= 0 || !double.IsFinite(ChargerPauseW) ? 0 : Math.Clamp(ChargerPauseW, 5, 100);
         s.AutoRearmIdleMin = AutoRearmIdleMin <= 0 ? 0 : Math.Clamp(AutoRearmIdleMin, 2, 120);
         s.AutoRearmBusyMin = AutoRearmBusyMin <= 0 ? 0 : Math.Clamp(AutoRearmBusyMin, 5, 240);
         s.KeepLogDays = KeepLogDays <= 0 ? 0 : Math.Clamp(KeepLogDays, 3, 3650);

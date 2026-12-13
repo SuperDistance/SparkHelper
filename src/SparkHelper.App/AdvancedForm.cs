@@ -26,7 +26,7 @@ internal sealed class AdvancedForm : Form
     FlatButton _thermalExperimental = null!;
     bool _gpuCapAvailable;
     NumericUpDown _freq = null!, _gpuMax = null!;
-    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!, _noSleep = null!;
+    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!, _noSleep = null!, _ecoSync = null!;
 
     public AdvancedForm(MainForm main)
     {
@@ -303,6 +303,19 @@ internal sealed class AdvancedForm : Form
         _noSleep = Add(new PillToggle { Text = "No sleep: GPU busy", AccessibleDescription = "On AC while the GPU is busy, the power button and lid do nothing, so the laptop does not sleep mid-job (a standby under CUDA load hung Windows, bug check 0x14F). Restored when the GPU is idle." }, R + half + 8, 593, half, 28);
         _noSleep.CheckedChanged += (_, _) => SavePreference(_noSleep, (c, on) => c.NoSleepOnGpuBusy = on);
         Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 627, CW, 18, dim: true);
+        Add(new Caption("BACKGROUND APPS"), L, 578, 200, 16);
+        _ecoSync = Add(new PillToggle { Text = "Efficiency mode: OneDrive", AccessibleDescription = "Keeps OneDrive and its sync service in Windows Efficiency mode (efficiency cores, low clocks). Syncing still runs, a little slower. On the tested laptop a busy OneDrive held a performance core and cost about 15 W. `spark efficiency add NAME` adds other apps." }, L, 598, CW, 28);
+        _ecoSync.CheckedChanged += (_, _) =>
+        {
+            string[] names = Core.Power.BackgroundEfficiency.Suggested;
+            SavePreference(_ecoSync, (c, on) =>
+            {
+                c.EfficiencyApps.RemoveAll(e => names.Contains(e, StringComparer.OrdinalIgnoreCase));
+                if (on) c.EfficiencyApps.AddRange(names);
+            });
+            bool on = _ecoSync.Checked;
+            _ = Task.Run(() => { try { if (on) Core.Power.BackgroundEfficiency.Apply(names); else Core.Power.BackgroundEfficiency.Clear(names); } catch { } });
+        };
         // The build, for bug reports and to tell an updated app from an old tuning helper.
         var about = Text9($"SparkHelper {AppVersion}", L, 548, CW, 18, dim: true);
         about.AccessibleDescription = "The version of this build. Include it in bug reports.";
@@ -423,6 +436,7 @@ internal sealed class AdvancedForm : Form
             _osd.SetQuiet(Cfg.ShowOsd);
             _keepDisplay.SetQuiet(Cfg.KeepDisplayOnGpuBusy);
             _noSleep.SetQuiet(Cfg.NoSleepOnGpuBusy);
+            _ecoSync.SetQuiet(Core.Power.BackgroundEfficiency.Suggested.All(n => Cfg.EfficiencyApps.Contains(n, StringComparer.OrdinalIgnoreCase)));
             _csv.SetQuiet(_main.Csv is not null);
             var bh = BatteryInfo.Read();
             _batLbl.Text = bh is null ? "No battery information." :
