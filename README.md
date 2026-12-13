@@ -52,7 +52,7 @@ What the profiles did on battery on that laptop (one run each, 2026-12-13):
 
 | On battery | Performance | Efficient | Battery Saver |
 |---|---|---|---|
-| System draw with a light background load | 35 to 44 W | 15 to 20 W | 10 to 11 W |
+| System draw with a light background load | 31 W | 16 W | 10 W |
 | All CPU cores busy: speed, system draw | 100 %, 40 W | 102 %, 39 W | 56 %, 17 W |
 | One CPU core busy: speed | 100 % | 95 % | 39 % |
 | GPU busy: speed, system draw | 100 %, 36 W | 104 %, 36 W | 63 %, 23 W |

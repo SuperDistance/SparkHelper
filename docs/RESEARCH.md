@@ -201,7 +201,7 @@ treat single numbers as ±10 %.
 | | Performance | Efficient | Battery Saver |
 |---|---|---|---|
 | No load: CPU W / system W / SoC | 13.8 / 30.9 / 69 °C | 3.1 / 16.2 / 58 °C | 0.5 / 10.1 / 53 °C |
-| No load, repeated P-E-B-P-E: system W | 44.1, 35.4 | 19.9, 14.7 | 11.3 |
+| No load, repeated P-E-B-P-E (disturbed, see below): system W | 44.1, 35.4 | 19.9, 14.7 | 11.3 |
 | `load cpu`: CPU W / system W / M it/s | 21.9 / 40.4 / 624 | 21.7 / 39.4 / 636 | 7.3 / 16.7 / 352 |
 | `load gpu`: GPU W at MHz / system W / G it/s | 19.2 at 1441 / 36.0 / 66.2 | 20.0 at 1488 / 35.8 / 69.1 | 11.4 at 890 / 22.8 / 41.5 |
 | `load both`: CPU + GPU W / system W / M it/s, G it/s | 12.8 + 20.2 / 47.9 / 481, 67.3 | 12.6 + 20.3 / 48.5 / 477, 69.2 | 7.5 + 11.7 / 31.4 / 348, 41.5 |
@@ -211,7 +211,11 @@ treat single numbers as ±10 %.
 
 - "No load" was not an idle machine: a file-sync service kept one core busy the whole time (1.5 cores in total over
   all processes). That is why Performance draws so much there: with energy preference 10 and aggressive boost it runs
-  that one busy core at top clock (CPU 14 to 22 W, SoC up to 88 °C). Efficient does the same work for 3 to 5 W.
+  that one busy core at top clock (CPU 14 W, SoC 69 °C). Efficient does the same work for 3 W.
+- The repeated no-load row is not clean: another project's build ran on up to four cores for 12 s inside the first
+  Performance phase (the 44.1 W, SoC 88 °C), and a lighter configure step ran during the three phases after it. It
+  confirms the order of the profiles, not the sizes. Two small test programs of that project (0.2 cores together)
+  also ran from the end of the first Performance no-load reading onwards, so through every other reading.
 - On battery the firmware limits the CPU to about 22 W and the GPU to about 1445 MHz / 20 W whatever the profile.
   Efficient's caps (2600 MHz, 1500 MHz) sit just above those limits, so full-load speed equals Performance.
 - Battery Saver does 37 % more CPU work per watt-hour than Performance (21.1 against 15.4 M it/s per system watt).
