@@ -4,6 +4,8 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.6] - 2026-12-13
+
 ### Added
 
 - **Load test.** Sustained performance has a **Load test** section: **CPU + GPU**, **CPU only** or **GPU only** at
