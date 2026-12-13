@@ -4,6 +4,8 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.5] - 2026-12-13
+
 ### Changed
 
 - Memory planner: the recommended split is sized for the workload, not for what is set now. Before, an allocation

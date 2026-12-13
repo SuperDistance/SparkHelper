@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>0.3.0-preview.4</Version>
+    <Version>0.3.0-preview.5</Version>
     <Company>SparkHelper</Company>
     <Product>SparkHelper</Product>
     <Authors>SparkHelper contributors</Authors>
