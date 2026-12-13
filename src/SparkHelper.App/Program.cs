@@ -52,6 +52,7 @@ internal static class Program
         using var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.ExitEvent);
         using var settingsSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.SettingsEvent);
         using var sustainedSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.SustainedEvent);
+        using var memorySignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.MemoryEvent);
         using var mutex = new Mutex(true, @"Local\SparkHelper.SingleInstance", out bool first);
         bool exit = args.Contains("--exit");
         if (!first)
@@ -64,8 +65,9 @@ internal static class Program
                 var hwnd = FindWindow(null, MainForm.WindowTitle);
                 if (hwnd != IntPtr.Zero && GetWindowThreadProcessId(hwnd, out uint pid) != 0) AllowSetForegroundWindow(pid);
             }
-            // "--settings" and "--sustained" open that window in the running app (shortcuts, 'spark open').
-            (exit ? exitSignal : args.Contains("--settings") ? settingsSignal : args.Contains("--sustained") ? sustainedSignal : showSignal).Set();
+            // "--settings", "--sustained" and "--memory" open that window in the running app (for shortcuts).
+            (exit ? exitSignal : args.Contains("--settings") ? settingsSignal : args.Contains("--sustained") ? sustainedSignal
+                : args.Contains("--memory") ? memorySignal : showSignal).Set();
             return;
         }
         if (exit) return;

@@ -175,6 +175,10 @@ static async Task Status()
     var s = hub.Sample();
     ClearProgress(progress);
     var c = s.Cpu;
+    // Which SparkHelper profile is in effect comes first: the lines below are what Windows and the hardware report.
+    var saved = AppConfig.Load();
+    Console.WriteLine($"Profile  {(saved.Suspended ? "none (Windows defaults restored; select a profile to resume)" : saved.CurrentMode)}" +
+        $"  auto-switch {(saved.AutoSwitch ? $"on (AC {saved.AcProfile}, battery {saved.BatteryProfile})" : "off")}");
     Console.WriteLine($"CPU      util {F(c.UtilPct, "0")}%  (P {F(c.PCoreUtilPct, "0")}% / E {F(c.ECoreUtilPct, "0")}%)  freq {F(c.FreqMHz, "0")} MHz  perf {F(c.PerfPct, "0")}%");
     Console.WriteLine(c.Power is { } cpuPower
         ? $"CPU W    {cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})" +

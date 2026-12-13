@@ -251,6 +251,9 @@ public sealed class AppConfig
     /// <summary>"Lid: keep on" quick toggle (re-applied after an exit/restart cycle).</summary>
     public bool LidKeepOn { get; set; }
 
+    /// <summary>The "still running in the notification area" hint was shown (it appears once, on the first close of the window).</summary>
+    public bool TrayHintShown { get; set; }
+
     /// <summary>
     /// Keep the display on while the GPU is busy: waking the screen under full CUDA load can hang the NVIDIA display driver
     /// (bug check 0x19C). See <see cref="Power.DisplayGuard"/>.

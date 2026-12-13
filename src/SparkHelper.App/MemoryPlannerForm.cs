@@ -115,13 +115,12 @@ internal sealed class MemoryPlannerForm : Form
         AddLine(result, _current);
         AddLine(result, _pending);
         AddLine(result, _notes, bottom: 8);
-        var open = new Button
+        var open = new FlatButton
         {
-            Text = "Open &NVIDIA app…", AccessibleDescription = "Opens the NVIDIA app to change GPU Memory Allocation.",
+            Text = "Open NVIDIA app…", AccessibleDescription = "Opens the NVIDIA app to change GPU Memory Allocation.",
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Anchor = AnchorStyles.Left, Margin = Padding.Empty, MinimumSize = new Size(0, 30),
-            FlatStyle = FlatStyle.Flat, BackColor = Theme.CardSelected, ForeColor = Theme.Fg, UseVisualStyleBackColor = false
+            Padding = new Padding(12, 0, 12, 0)
         };
-        open.FlatAppearance.BorderColor = Theme.Accent;
         open.Click += (_, _) =>
         {
             try

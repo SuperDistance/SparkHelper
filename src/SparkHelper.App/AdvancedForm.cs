@@ -307,8 +307,9 @@ internal sealed class AdvancedForm : Form
         var about = Text9($"SparkHelper {AppVersion}", L, 548, CW, 18, dim: true);
         about.AccessibleDescription = "The version of this build. Include it in bug reports.";
 
+        // Two lines, and the whole text in the tooltip: results such as the helper's answer are longer than one line.
         _status = Add(new Label { ForeColor = Theme.Fg, BackColor = Theme.Bg, Font = new Font("Segoe UI", 8.5f),
-            AutoSize = false, AutoEllipsis = true, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite }, L, 650, 716 - 2 * L, 30);
+            AutoSize = false, AutoEllipsis = true, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite, AccessibleName = "Status" }, L, 648, 716 - 2 * L, 34);
     }
 
     ComboBox CoolingChoice(string label, int x, int width, bool ac)
@@ -558,20 +559,30 @@ internal sealed class AdvancedForm : Form
     {
         string spark = Path.Combine(AppContext.BaseDirectory, "spark.exe");
         if (!File.Exists(spark)) { Status("Use the published build with spark.exe next to SparkHelper.exe.", warning: true); return; }
-        Status("Waiting for Windows elevation…");
-        Status((await Task.Run(() => Elevation.RunElevated(spark, new[] { "service", verb }))).Replace(Environment.NewLine, " | "));
-        if (!IsDisposed) Reload();
+        Status("Waiting for administrator approval…");
+        string output = await Task.Run(() => Elevation.RunElevated(spark, new[] { "service", verb }));
+        if (IsDisposed) return;
+        Reload();
+        // The raw output names files and task triggers. Say what happened; the details stay in the tooltip.
+        bool installed = TuningHelper.IsInstalled;
+        string detail = output.Replace(Environment.NewLine, " · ").Trim();
+        if (verb == "install" && installed && output.StartsWith("Installed", StringComparison.Ordinal))
+            Status("Tuning helper installed. It applies GPU caps and fan presets at sign-in, after sleep and on profile switches.", detail: detail);
+        else if (verb == "uninstall" && !installed)
+            Status("Tuning helper removed. GPU caps and fan presets now ask for administrator approval each time.", detail: detail);
+        else Status(detail, warning: true);
     }
 
     int _statusSeq;
 
-    void Status(string text, bool warning = false)
+    void Status(string text, bool warning = false, string? detail = null)
     {
         _statusSeq++;
         if (!IsDisposed)
         {
             _status.ForeColor = warning ? Theme.Warn : Theme.Fg;
             _status.Text = text;
+            _tips.SetToolTip(_status, Theme.Wrap(detail is null ? text : $"{text}\n{detail}", 90));
             _status.AccessibilityObject.RaiseLiveRegionChanged();
         }
         if (!_main.IsDisposed) _main.Status(text);

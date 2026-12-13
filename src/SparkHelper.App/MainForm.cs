@@ -98,7 +98,8 @@ internal sealed class MainForm : Form
 
     internal const string WindowTitle = "SparkHelper";
     internal const string ShowEvent = @"Local\SparkHelper.Show", ExitEvent = @"Local\SparkHelper.Exit",
-        SettingsEvent = @"Local\SparkHelper.OpenSettings", SustainedEvent = @"Local\SparkHelper.OpenSustained";
+        SettingsEvent = @"Local\SparkHelper.OpenSettings", SustainedEvent = @"Local\SparkHelper.OpenSustained",
+        MemoryEvent = @"Local\SparkHelper.OpenMemory";
     readonly List<(EventWaitHandle Event, RegisteredWaitHandle Wait)> _signals = new();
 
     /// <summary>A second launch shows this window; <c>SparkHelper.exe --exit</c> quits cleanly (closes the FrameView session).</summary>
@@ -108,6 +109,7 @@ internal sealed class MainForm : Form
         {
             (ShowEvent, ShowWindow), (ExitEvent, ExitWithCleanup), (AppConfig.SettingsChangedEvent, ReloadSettings),
             (SettingsEvent, () => { ShowWindow(); OpenAdvanced(); }), (SustainedEvent, OpenSustained),
+            (MemoryEvent, () => { ShowWindow(); OpenMemoryPlanner(); }),
         })
         {
             var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
@@ -189,7 +191,8 @@ internal sealed class MainForm : Form
         _memCaption = Add(new Caption("Unified memory"), P, 486, 200, 16);
         _mem = Add(new StatTile { Caption = "GPU dedicated" }, P, 504, W - 96, 64);
         _plan = Add(new FlatButton { Text = "Plan split…" }, P + W - 88, 504, 88, 64);
-        _plan.Click += (_, _) => { using var f = new MemoryPlannerForm(Cfg); f.ShowDialog(this); };
+        _plan.Click += (_, _) => OpenMemoryPlanner();
+        Tip(_plan, "Works out how much memory to give the GPU for a workload (for example a 70B language model) and how much that leaves Windows. The split itself is changed in the NVIDIA app.");
 
         Add(new Caption("Quick"), P, 578, 200, 16);
         int pw = (W - 16) / 3;
@@ -229,7 +232,28 @@ internal sealed class MainForm : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (Theme.IsEscape(keyData)) { Close(); return true; }
+        // Ctrl+1, Ctrl+2, Ctrl+3 select the profile cards.
+        int card = keyData switch { Keys.Control | Keys.D1 => 0, Keys.Control | Keys.D2 => 1, Keys.Control | Keys.D3 => 2, _ => -1 };
+        if (card >= 0 && card < Math.Min(3, Cfg.Modes.Count)) { _ = ApplyModeAsync(Cfg.Modes[card]); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <summary>What a profile sets, for its card's tooltip. Values a profile leaves alone are not listed.</summary>
+    static string ProfileTip(ModeProfile m, int index)
+    {
+        static string Cap(uint? mhz) => mhz is null or 0 ? "none" : $"{mhz} MHz";
+        static string Pair(string ac, string battery) => ac == battery ? ac : $"{ac} plugged in, {battery} on battery";
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(m.Description)) lines.Add(m.Description + Environment.NewLine);
+        lines.Add($"Windows power mode: {m.Overlay}");
+        if (m.EppAc is not null || m.EppDc is not null)
+            lines.Add($"Energy preference (0 fastest, 100 most saving): {Pair(m.EppAc?.ToString() ?? "unchanged", m.EppDc?.ToString() ?? "unchanged")}");
+        if (m.CpuMaxAc != 100 || m.CpuMaxDc != 100) lines.Add($"Max processor state: {Pair($"{m.CpuMaxAc}%", $"{m.CpuMaxDc}%")}");
+        if (m.CpuFreqMaxAc is not null || m.CpuFreqMaxDc is not null) lines.Add($"CPU frequency cap: {Pair(Cap(m.CpuFreqMaxAc), Cap(m.CpuFreqMaxDc))}");
+        if (m.GpuMaxClockMHz is not null) lines.Add($"GPU clock cap: {Cap(m.GpuMaxClockMHz)}");
+        if (m.ThermalPreset is { } preset) lines.Add($"Firmware thermal preset: {preset.PresetId}");
+        if (index < 3) lines.Add($"{Environment.NewLine}Click or press Ctrl+{index + 1} to apply.");
+        return string.Join(Environment.NewLine, lines);
     }
 
     /// <summary>The Sustained performance row: the same headline its window shows, coloured by whether writes are on.</summary>
@@ -249,6 +273,16 @@ internal sealed class MainForm : Form
         if (key == _sustainedTip) return;
         _sustainedTip = key;
         _tips.SetToolTip(_sustainedRow, tip);
+    }
+
+    bool _planning;
+
+    void OpenMemoryPlanner()
+    {
+        if (_planning || !_plan.Enabled) return;   // it is a dialog: one at a time
+        _planning = true;
+        try { using var planner = new MemoryPlannerForm(Cfg); planner.ShowDialog(this); }
+        finally { _planning = false; }
     }
 
     void OpenAdvanced()
@@ -394,6 +428,22 @@ internal sealed class MainForm : Form
                     Theme.Wrap("The tuning helper is a copy made when it was installed, so it is still the previous build. Open Tuning & settings and select Update helper (asks for administrator approval once)."));
         }
         catch (Exception e) { System.Diagnostics.Debug.WriteLine($"helper check: {e.Message}"); }
+    }
+
+    /// <summary>
+    /// The first time the window is closed, say that SparkHelper is still running and where: a new user otherwise
+    /// cannot tell that × did not exit, or where the window went.
+    /// </summary>
+    void ShowTrayHintOnce()
+    {
+        if (Cfg.TrayHintShown || _exiting) return;
+        try
+        {
+            Cfg = AppConfig.Update(c => c.TrayHintShown = true);
+            _tray.ShowBalloonTip(8000, "SparkHelper is still running",
+                "Profiles and auto-switch stay active. Click the tray icon to open the window again; right-click it for profiles and Exit.", ToolTipIcon.Info);
+        }
+        catch (Exception e) { System.Diagnostics.Debug.WriteLine($"tray hint: {e.Message}"); }
     }
 
     string ApplyLid(bool keepOn)
@@ -543,13 +593,20 @@ internal sealed class MainForm : Form
         var args = Environment.GetCommandLineArgs();
         if (args.Contains("--settings")) OpenAdvanced();
         if (args.Contains("--sustained")) OpenSustained();
+        if (args.Contains("--memory")) BeginInvoke(OpenMemoryPlanner);
         if (args.Contains("--ball") && _ball is null) ShowBall(true);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         SaveDashboardPosition();
-        if (!_allowClose && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
+        if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            ShowTrayHintOnce();
+            return;
+        }
         _exiting = true;
         _timer.Stop();
         _positionTimer.Dispose();
@@ -577,7 +634,15 @@ internal sealed class MainForm : Form
         _loading = true;
         try
         {
-            foreach (var (name, card) in _cards) card.Selected = name.Equals(Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
+            foreach (var (name, card) in _cards)
+            {
+                card.Selected = !Cfg.Suspended && name.Equals(Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
+                // The card says what the profile is for; its tooltip says what it sets (kept current when profiles are edited).
+                int index = Cfg.Modes.FindIndex(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                string tip = index >= 0 ? ProfileTip(Cfg.Modes[index], index) : "";
+                if (_tips.GetToolTip(card) != tip) _tips.SetToolTip(card, tip);
+            }
+            if (_resultProfile is null) _profileResult.Text = IdleProfileLine;
             _pin.SetQuiet(Cfg.AlwaysOnTop);
             TopMost = Cfg.AlwaysOnTop;
             SyncSustainedOwner();
@@ -742,10 +807,15 @@ internal sealed class MainForm : Form
         _resultProfile = null;
         _profileSteps = [];
         _profileResult.ForeColor = Theme.Dim;
-        _profileResult.Text = ProfilePrompt;
+        _profileResult.Text = IdleProfileLine;
         _tips.SetToolTip(_profileResult, null);
         _profileDetails.Visible = false;
     }
+
+    /// <summary>The line under the cards while there is no apply result to show: what is in effect, and what a click does.</summary>
+    string IdleProfileLine => Cfg.Suspended ? "Windows defaults are active. Select a profile to apply its settings."
+        : Cfg.Find(Cfg.CurrentMode) is { } current ? $"{current.Name} is selected. Select a profile to apply its settings."
+        : ProfilePrompt;
 
     void ShowOsd(string title, string subtitle)
     {

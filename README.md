@@ -20,7 +20,7 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 
 <a href="docs/images/screenshot.png"><img src="docs/images/screenshot.png" width="465" alt="SparkHelper dashboard showing the Always on top switch, three power profiles, live readings, and unified memory."></a>
 
-*The dashboard on an HP OmniBook X 14. Use **Always on top** to watch it alongside a workload. The battery tile shows charge when plugged in and switches to **System draw** when the discharging battery reports watts. The **Sustained performance** row shows what the sustained-performance controller is doing and opens its window. Hover over a tile, toggle or setting for an explanation.*
+*The dashboard on an HP OmniBook X 14. Use **Always on top** to watch it alongside a workload. The battery tile shows charge when plugged in and switches to **System draw** when the discharging battery reports watts. The **Sustained performance** row shows what the sustained-performance controller is doing and opens its window. Hover over a profile card to see what it sets, and over a tile, toggle or setting for an explanation. Ctrl+1 to Ctrl+3 apply the profiles.*
 
 ## First launch
 

@@ -36,7 +36,7 @@ internal sealed class SustainedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(840, 820);
+        ClientSize = new Size(840, 850);
         MinimumSize = new Size(700, 460);
         Icon = main.Icon;
         BuildUi();
@@ -287,6 +287,24 @@ internal sealed class SustainedForm : Form
 
     static string F(double? v, string f = "0.0") => v is double d ? d.ToString(f) : "–";
 
+    /// <summary>
+    /// The driver's reasons for holding GPU clocks back, in words. The NVML names stay in the CLI and the logs
+    /// ("SwPowerCap", "Reliability"); here "Reliability" would read like a fault and is what the chart calls the platform limit.
+    /// </summary>
+    static string Reasons(ulong? reasons)
+    {
+        string text = Core.Sensors.ClockEvents.Describe(reasons);
+        if (reasons is null) return "limit reasons unavailable";
+        if (reasons == 0) return "no limit reported";
+        (string Nvml, string Words)[] names =
+        [
+            ("SwPowerCap", "power sharing"), ("Reliability", "platform limit"), ("SwThermal", "thermal limit"), ("HwThermal", "thermal limit (hardware)"),
+            ("HwSlowdown", "hardware slowdown"), ("HwPowerBrake", "power brake"), ("AppClocks", "clock cap"), ("Idle", "idle"),
+            ("SyncBoost", "sync boost"), ("DisplayClock", "display clock"),
+        ];
+        return string.Join(" + ", text.Split(',').Select(name => names.FirstOrDefault(n => n.Nvml == name.Trim()).Words ?? name.Trim()).Distinct());
+    }
+
     void Refresh2()
     {
         _loading = true;
@@ -303,7 +321,7 @@ internal sealed class SustainedForm : Form
             _ac.Text = last?.OnAc switch { true => "AC adapter: connected", false => "AC adapter: on battery (no automatic writes)", _ => "AC adapter: unknown (no automatic writes)" };
             _pl.Text = "SoC power limits (PL1 / PL2) and fan RPM are not exposed to apps on this platform.";
             _soc.Text = $"Metered CPU+GPU+NPU: {F(last?.MeasuredSocW)} W (memory, screen and the rest unmetered)   ·   CPU cores {F(last?.CpuW)} W";
-            _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {F(last.GpuCoreMv, "0")} mV · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {ClockEvents.Describe(last.Reasons)}";
+            _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {F(last.GpuCoreMv, "0")} mV · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {Reasons(last.Reasons)}";
             string battery = last?.BatteryTempC is double bt
                 ? $"battery {bt:0} °C ({(DateTime.Now - last.BatteryTempAt!.Value).TotalSeconds:0} s ago)"
                 : "battery –";

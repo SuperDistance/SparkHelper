@@ -4,7 +4,22 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Each profile card's tooltip lists what the profile sets (power mode, energy preference, CPU and GPU caps, firmware
+  preset). Ctrl+1, Ctrl+2 and Ctrl+3 apply the three profiles from the dashboard.
+- The first time the dashboard is closed, a notification says SparkHelper is still running in the notification area.
+- `spark status` starts with the active profile and the auto-switch assignment.
+- `SparkHelper.exe --memory` opens the memory planner, also in an instance that is already running.
+
 ### Changed
+
+- The line under the profile cards says what is in effect ("Performance is selected", "Windows defaults are active")
+  instead of always "Select a profile to apply its settings."
+- Tuning & settings: the status line has two lines and its full text in a tooltip. Installing or removing the tuning
+  helper reports what that means instead of file and task names.
+- Sustained window: the driver's reasons for holding GPU clocks are in words ("power sharing", "platform limit")
+  instead of NVML's names ("SwPowerCap", "Reliability"). The CLI and the logs keep the NVML names.
 
 - Sustained window: the reason for the controller's state sits under its headline, **Re-arm controller** appears only
   after a fault (next to the headline), and a profile's GPU clock cap that is holding clocks reads "On · GPU clock cap".
