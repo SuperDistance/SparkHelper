@@ -35,7 +35,7 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 |---|---|
 | Bring the dashboard forward | Left-click the SparkHelper tray icon to open or restore the dashboard where you left it. Close it with **×** to hide it in the tray. |
 | Keep the dashboard visible over another app | Turn on **Always on top** in the dashboard header. Turn it off to return to normal window stacking. SparkHelper remembers your choice. |
-| Monitor watts in a smaller window | Turn on **Hover ball**. Click the ball to open the dashboard, or drag it to move it. Right-click to choose a profile, change the readings under **Show**, or **Hide ball**. |
+| Monitor watts in a smaller window | Turn on **Hover ball**. Click the ball to open the dashboard, or drag it to move it. Right-click to choose a profile, change the readings under **Show**, or **Hide ball**. The ring shows the SoC temperature in the active profile's colour. |
 | Quit SparkHelper | Right-click the tray icon and choose **Exit**. This restores captured Windows power settings and keeps your profile selection for the next launch. |
 
 ## Profiles
@@ -48,11 +48,23 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 
 These are the profiles on the HP OmniBook X 14-ks, where the caps were measured. Other laptops start with the same three profiles without CPU or GPU clock caps (Efficient uses the Balanced power mode there); set your own in **Tuning & settings…**. Lower numbers for CPU energy preference favor performance. GPU caps depend on driver support and need the tuning helper or elevation. On the development HP OmniBook, the Efficient profile improved GPU work per watt in the project's AC benchmark. [Measurements and test conditions](docs/RESEARCH.md#tuning-power-limit-undervolt-tdp-driver-62124-2026-11-21)
 
+What the profiles did on battery on that laptop (one run each, 2026-12-13):
+
+| On battery | Performance | Efficient | Battery Saver |
+|---|---|---|---|
+| System draw with a light background load | 35 to 44 W | 15 to 20 W | 10 to 11 W |
+| All CPU cores busy: speed, system draw | 100 %, 40 W | 102 %, 39 W | 56 %, 17 W |
+| One CPU core busy: speed | 100 % | 95 % | 39 % |
+| GPU busy: speed, system draw | 100 %, 36 W | 104 %, 36 W | 63 %, 23 W |
+| Local LLM text generation (GPU) | 112 tokens/s | 114 tokens/s | 76 tokens/s |
+
+On battery the firmware holds the CPU near 22 W and the GPU near 20 W in every profile, so Efficient is as fast as Performance under a full load and saves its power at light load, where Performance keeps the cores at top clocks. Battery Saver has the lowest draw in every row and is much slower for single-threaded work. [How this was measured](docs/RESEARCH.md#profiles-on-battery-2026-12-13)
+
 ## Features
 
 - **Live sensors and logging.** The dashboard graphs GPU watts, SoC temperature, CPU utilization and system draw when available. CPU watts depend on a readable power source. Use **Tuning & settings… → System → Log sensors to CSV** to record the available measurements, including NPU watts, in `%APPDATA%\SparkHelper\logs`.
 - **Unified memory planner.** Open **Plan split…** to see the GPU allocation a workload needs, compare it with the current split and check for a pending restart. The recommendation is sized for the workload and the installed memory (games: 16 GB of 32, 24 GB of 64, 32 GB of 128), not for what is set now. Apply an allocation change in the NVIDIA app. [Unified memory FAQ](docs/FAQ.md#why-doesnt-it-change-the-ramvram-split-itself)
-- **Cooling and sustained performance.** Firmware fan modes are available where a built-in provider knows the laptop: validated on the HP OmniBook X 14-ks, experimental and opt-in on other HP models. Open **Sustained performance…** from the tray menu to inspect power history and the likely bottleneck, export diagnostics, or compare saved benchmark runs. **Monitor only** is the default. The experimental controller requires validated firmware and explicit approval. [Fan modes](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)
+- **Cooling and sustained performance.** Firmware fan modes are available where a built-in provider knows the laptop: validated on the HP OmniBook X 14-ks, experimental and opt-in on other HP models. Open **Sustained performance…** from the tray menu to inspect power history and the likely bottleneck, export diagnostics, or compare saved benchmark runs. Its **Load test** runs every CPU core, the GPU, or both at full load for a set time, so you can see what cooling and a tuning change do under the same load. **Monitor only** is the default. The experimental controller requires validated firmware and explicit approval. [Fan modes](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)
 - **CPU and GPU tuning.** **Tuning & settings…** exposes Windows CPU controls and a GPU clock cap. A cap limits the maximum clock speed. **Sustained performance… → GPU voltage report…** shows the voltage and frequency data the driver exposes. [GPU voltage capabilities](docs/UNDERVOLT.md)
 - **Alerts and notices.** **On-screen notices** briefly displays the selected profile after a switch. **Driver stall alerts** reports display stalls recorded by Windows. Use `spark events` to inspect their history. [Display-stall FAQ](docs/FAQ.md#the-screen-freezes--goes-black-for-a-moment)
 - **Battery and display.** Check battery health and estimated runtime, use **Lid: keep on** for closed-lid workloads, and set the optional 60 Hz refresh rate in Battery Saver. Battery Boost uses the NVIDIA app integration. Press **Ctrl+Alt+Shift+P** to cycle power profiles.

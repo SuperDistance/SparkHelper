@@ -382,6 +382,29 @@ The elevated helper refuses requests once it sees that.
 
 Nothing in the system, BIOS, drivers or NVPCF is changed. A reboot also returns the firmware to its defaults.
 
+### Load test
+
+**Sustained performance… → Load test** puts a full load on every CPU core, the GPU, or both, for 1 to 30 minutes.
+Use it to see what a profile, a clock cap, a fan mode or the controller does under a load that is the same every time.
+The button of the running load reads **Stop**. When the load ends, the line below shows its averages.
+
+<img src="images/load-test.png" width="444" alt="Load test section with the buttons CPU + GPU, CPU only and GPU only, a duration list, and the averages of a stopped GPU-only run">
+
+```powershell
+spark load both --seconds 300              (CPU + GPU for five minutes)
+spark load gpu --seconds 600 --cool-to 65  (wait until the SoC is at 65 °C or below, then ten minutes of GPU load)
+spark load idle --seconds 30               (the same readings without a load, as a baseline)
+```
+
+- The GPU load is a Direct3D 11 compute shader on the NVIDIA adapter. It needs no other software and holds 16 MB of
+  GPU memory. It is not a model workload: its watts and clocks are comparable with other GPU loads, its throughput
+  number (billions of loop iterations per second) only with itself on the same machine.
+- The CPU load is one busy loop per logical CPU. Its throughput is in millions of iterations per second.
+- The load never changes a setting. The firmware's power and temperature limits stay in charge, so expect the SoC
+  near its limit and the fans at full speed.
+- Started from the window, the load is a separate `spark.exe` process at below-normal priority. It ends after its
+  time, with **Stop**, or when SparkHelper exits.
+
 ### Benchmarks
 
 ```

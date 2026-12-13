@@ -50,6 +50,7 @@ try
         case "probe": await Probe(); break;
         case "fan": return await Fan();
         case "stress": await Stress(); break;
+        case "load": return await Load();
         case "powertest": await RunPowerTest(); break;
         case "perftest": await RunPerfTest(); break;
         case "draintest": await RunDrainTest(); break;
@@ -134,6 +135,11 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        set cooling policy for the current SparkHelper profile
   spark fan trace [--seconds N | --etl file] [--csv file]
                                        capture ACPI fan RPM events (elevated) or read an existing trace
+  spark load [cpu|gpu|both|idle] [--seconds N] [--cool-to C]
+                                       full load on all CPU cores, the GPU, or both (default both, 60 s), with power,
+                                       clocks, temperature and throughput every 5 s and averages at the end;
+                                       idle takes the same readings without a load, --cool-to waits (up to 3 min)
+                                       until the SoC is at or below C before it starts
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
   spark tune                           what can be tuned on this GPU/driver/CPU (NVML + NVAPI + CPPC)
@@ -503,6 +509,99 @@ async Task FanTrace()
     foreach (var reading in readings)
         writer.WriteLine($"{reading.Time:O},\"{reading.Fan.Replace("\"", "\"\"")}\",{reading.Rpm}");
     Console.WriteLine($"Saved {readings.Count} samples to {csv}.");
+}
+
+async Task<int> Load()
+{
+    const string usage = "usage: spark load [cpu|gpu|both|idle] [--seconds N] [--cool-to C]";
+    string word = a.Count >= 2 && !a[1].StartsWith("--") ? a[1] : "both";
+    var kind = LoadTest.Parse(word) ?? throw new UsageException(usage);
+    int secs = LoadTest.DefaultSeconds;
+    if (Opt("--seconds") is string given) secs = int.TryParse(given, out var s) ? LoadTest.ClampSeconds(s) : throw new UsageException(usage);
+    // The app starts the load with --parent so that it ends with the app, however the app ends.
+    System.Diagnostics.Process? parent = null;
+    if (int.TryParse(Opt("--parent"), out var pid))
+        try { parent = System.Diagnostics.Process.GetProcessById(pid); }
+        catch (ArgumentException) { Console.Error.WriteLine($"error: the process that started this load ({pid}) is gone"); return 1; }
+
+    // A load test has to run at full speed wherever it was started from: Windows may otherwise treat a hidden or
+    // low-priority process as background work and keep it on the efficiency cores.
+    SparkHelper.Core.Power.SelfEfficiency.Set(false);
+    double? coolTo = null;
+    if (Opt("--cool-to") is string cool)
+        coolTo = double.TryParse(cool, NumberStyles.Float, CultureInfo.InvariantCulture, out var c) && c is >= 30 and <= 95 ? c : throw new UsageException(usage);
+
+    var inv = CultureInfo.InvariantCulture;
+    using var cts = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; cts.Cancel(); };
+    Console.CancelKeyPress += cancel;
+    // Started by the app: a line on stdin, or the app closing its end of the pipe, ends the load early with its result.
+    if (parent is not null)
+        _ = Task.Run(() => { try { Console.In.ReadLine(); } catch (IOException) { } try { cts.Cancel(); } catch (ObjectDisposedException) { } });
+    using var cpu = new CpuStress();
+    using var gpu = new GpuStress();
+    using var hub = new SensorHub();
+    var samples = new List<SensorSnapshot>();
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    double measuredFrom = 0, measured = 0;
+    bool failed = false;
+    try
+    {
+        // Runs that start at the same temperature can be compared: a heat-soaked SoC is slower from the first second.
+        if (coolTo is double target)
+        {
+            var waiting = System.Diagnostics.Stopwatch.StartNew();
+            double? soc = hub.Sample().MaxThermalC;
+            while (soc > target && waiting.Elapsed.TotalSeconds < 180 && !cts.IsCancellationRequested)
+            {
+                try { await Task.Delay(2000, cts.Token); } catch (OperationCanceledException) { break; }
+                soc = hub.Sample().MaxThermalC;
+            }
+            Console.WriteLine(soc <= target ? $"Start at {F(soc, "0")} C after {waiting.Elapsed.TotalSeconds:0} s of cooling."
+                : $"Start at {F(soc, "0")} C: still above {target:0} C after {waiting.Elapsed.TotalSeconds:0} s.");
+            if (cts.IsCancellationRequested) return 0;
+        }
+        if (kind.HasFlag(LoadKind.Gpu))
+        {
+            try { gpu.Start(); }
+            catch (InvalidOperationException ex) { Console.Error.WriteLine($"error: GPU load: {ex.Message}"); return 1; }
+            Console.WriteLine($"GPU load on {gpu.Adapter}");
+        }
+        if (kind.HasFlag(LoadKind.Cpu)) cpu.Start(StressTarget.All);
+        Console.WriteLine(kind == LoadKind.Idle ? $"No load for {secs} s (baseline readings). Ctrl+C stops it." : $"{LoadTest.Name(kind)} load for {secs} s. Ctrl+C stops it.");
+        Console.WriteLine("    s   CPU W   GPU W  GPU MHz  GPU %   SoC C  CPU M it/s  GPU G it/s  GPU limit");
+        clock.Restart();
+        double lineAt = 0, cpuAt = 0, gpuAt = 0;
+        while (clock.Elapsed.TotalSeconds < secs)
+        {
+            try { await Task.Delay(1000, cts.Token); } catch (OperationCanceledException) { break; }
+            if (parent is { HasExited: true }) break;
+            if (kind.HasFlag(LoadKind.Gpu) && gpu.Error is string lost) { Console.Error.WriteLine($"error: GPU load stopped: {lost}"); failed = true; break; }
+            var snap = hub.Sample();
+            double t = clock.Elapsed.TotalSeconds;
+            if (t < LoadTest.RampSeconds) continue;
+            if (samples.Count == 0) { cpu.ResetCount(); gpu.ResetCount(); measuredFrom = lineAt = t; cpuAt = gpuAt = 0; }
+            samples.Add(snap);
+            measured = t - measuredFrom;
+            if (t - lineAt < 5) continue;
+            double cpuNow = cpu.Blocks * 0.2, gpuNow = gpu.Work, span = Math.Max(t - lineAt, 0.001);
+            string cpuRate = kind.HasFlag(LoadKind.Cpu) ? ((cpuNow - cpuAt) / span).ToString("0", inv) : "-";
+            string gpuRate = kind.HasFlag(LoadKind.Gpu) ? ((gpuNow - gpuAt) / span).ToString("0.0", inv) : "-";
+            Console.WriteLine($"{t,5:0} {F(snap.Cpu.Power?.Watts, "0.0"),7} {F(snap.Gpu?.PowerW, "0.0"),7} {F(snap.Gpu?.ClockMHz, "0"),8} {F(snap.Gpu?.UtilPct, "0"),6} " +
+                $"{F(snap.MaxThermalC, "0"),7} {cpuRate,11} {gpuRate,11}  {snap.Gpu?.ReasonsText ?? "-"}");
+            lineAt = t; cpuAt = cpuNow; gpuAt = gpuNow;
+        }
+    }
+    finally
+    {
+        double cpuDone = cpu.Blocks * 0.2, gpuDone = gpu.Work;
+        cpu.Stop(); gpu.Stop();
+        Console.CancelKeyPress -= cancel;
+        if (samples.Count > 0 && measured > 0)
+            Console.WriteLine("Result: " + LoadTest.Result(kind, measured, samples,
+                kind.HasFlag(LoadKind.Cpu) ? cpuDone / measured : null, kind.HasFlag(LoadKind.Gpu) ? gpuDone / measured : null));
+    }
+    return failed ? 1 : 0;
 }
 
 async Task Stress()

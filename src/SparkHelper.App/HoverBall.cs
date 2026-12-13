@@ -74,6 +74,7 @@ internal sealed class HoverBall : Form
         menu.Items.Add("Hide ball", null, (_, _) => _main.ShowBall(false));
         menu.Opening += (_, _) =>
         {
+            _main.Interactive();
             foreach (ToolStripMenuItem i in _viewMenu.DropDownItems) i.Checked = (HoverBallView)i.Tag! == _view;
             var now = _main.Cfg;
             foreach (var item in profiles)
@@ -143,7 +144,8 @@ internal sealed class HoverBall : Form
 
     protected override void OnShown(EventArgs e) { base.OnShown(e); Render(); }
 
-    public void SetProfile(string profile) { _accent = Branding.ProfileColor(profile); Render(); }
+    /// <param name="profile">The profile in effect, or null while Windows defaults are restored (grey ring).</param>
+    public void SetProfile(string? profile) { _accent = Branding.ProfileColor(profile); Render(); }
 
     public void Update(SensorSnapshot s)
     {
@@ -161,8 +163,15 @@ internal sealed class HoverBall : Form
         // Setting the same text again closes a tooltip that is open: only when it changed, and not while one is read.
         if (tip != _tipText && !Bounds.Contains(Cursor.Position)) { _tipText = tip; _tip.SetToolTip(this, tip); }
         else if (_tipText is null) { _tipText = tip; _tip.SetToolTip(this, tip); }
+        // Drawing the ball is most of a tray tick: skip it when it would come out the same picture.
+        string picture = $"{_view}|{_cycle}|{_warn}|{(int)(_ring * 540)}|{BallReadings.Format(_r.TotalW)}|{_r.TotalLabel}|" +
+            $"{BallReadings.Format(_r.CpuW)}|{BallReadings.Format(_r.GpuW)}|{Temp}|{_accent.ToArgb()}|{D}";
+        if (picture == _picture) return;
+        _picture = picture;
         Render();
     }
+
+    string? _picture;
 
     void Render()
     {
@@ -182,7 +191,9 @@ internal sealed class HoverBall : Form
             float ringW = 4.5f * s;
             var ring = new RectangleF(disc.X + ringW / 2 + 1, disc.Y + ringW / 2 + 1, disc.Width - ringW - 2, disc.Height - ringW - 2);
             using (var track = new Pen(Color.FromArgb(55, 200, 210, 220), ringW)) g.DrawArc(track, ring, 135, 270);
-            using (var arc = new Pen(_warn ? Theme.Warn : _accent, ringW) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            // The ring is always the active profile's colour (as on the profile cards and the tray icon). A hot SoC
+            // shows in the temperature number, which turns amber: an amber ring looked like another profile.
+            using (var arc = new Pen(_accent, ringW) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 if (_ring > 0.01f) g.DrawArc(arc, ring, 135, 270 * _ring);
             if (_view == HoverBallView.All) DrawAll(g, d, s); else DrawOne(g, d, s);
         }
@@ -284,6 +295,7 @@ internal sealed class HoverBall : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        _main.Interactive();
         if (e.Button == MouseButtons.Left) { _down = e.Location; _dragging = false; Capture = true; }
     }
 

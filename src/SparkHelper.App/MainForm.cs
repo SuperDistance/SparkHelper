@@ -285,10 +285,17 @@ internal sealed class MainForm : Form
         finally { _planning = false; }
     }
 
+    /// <summary>Brings a window of ours that is already open to the front, also when it was minimized.</summary>
+    static void Restore(Form form)
+    {
+        if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+        form.Activate();
+    }
+
     void OpenAdvanced()
     {
         Cfg = AppConfig.Load();
-        if (_advanced is { IsDisposed: false }) { _advanced.Reload(); _advanced.Activate(); return; }
+        if (_advanced is { IsDisposed: false }) { _advanced.Reload(); Restore(_advanced); return; }
         _advanced = new AdvancedForm(this);
         _advanced.Show(this);
     }
@@ -296,7 +303,7 @@ internal sealed class MainForm : Form
     internal void OpenSustained()
     {
         if (_sustained is null) { Status("Sustained performance: telemetry not started yet."); return; }
-        if (_sustainedForm is { IsDisposed: false }) { SyncSustainedOwner(); _sustainedForm.Activate(); return; }
+        if (_sustainedForm is { IsDisposed: false }) { SyncSustainedOwner(); Restore(_sustainedForm); return; }
         _sustainedForm = new SustainedForm(this, _sustained);
         SyncSustainedOwner();
         _sustainedForm.Show();
@@ -351,6 +358,7 @@ internal sealed class MainForm : Form
         // The menu shows what is active: the current profile and whether the hover ball is on.
         menu.Opening += (_, _) =>
         {
+            Interactive();
             foreach (var item in profiles)
                 item.Checked = !Cfg.Suspended && string.Equals(item.Tag as string, Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
             ball.Checked = _ball is not null;
@@ -365,7 +373,7 @@ internal sealed class MainForm : Form
     internal void UpdateTrayIcon()
     {
         int px = Math.Max(16, (int)Math.Round(16 * DeviceDpi / 96f));
-        using var bmp = Branding.RenderTrayGlyph(px, Branding.ProfileColor(Cfg.CurrentMode));
+        using var bmp = Branding.RenderTrayGlyph(px, Branding.ProfileColor(ActiveProfile));
         var next = Branding.ToIcon(bmp);
         _tray.Icon = next.Icon;
         _trayIcon?.Dispose();
@@ -376,8 +384,11 @@ internal sealed class MainForm : Form
             _windowIcon = Branding.ToIcon(app);
             Icon = _windowIcon.Icon;
         }
-        _ball?.SetProfile(Cfg.CurrentMode);
+        _ball?.SetProfile(ActiveProfile);
     }
+
+    /// <summary>The profile whose colour the tray icon and the hover ball carry: none while Windows defaults are restored.</summary>
+    string? ActiveProfile => Cfg.Suspended ? null : Cfg.CurrentMode;
 
     /// <summary>
     /// Tray Exit (and <c>--exit</c>): undo SparkHelper's effects (Windows power settings, lid action, GPU cap and firmware fan
@@ -457,6 +468,7 @@ internal sealed class MainForm : Form
     internal void ShowWindow()
     {
         if (_exiting) return;
+        Interactive();
         _suppressInitialShow = false;
         _placingDashboard = true;
         try
@@ -844,7 +856,7 @@ internal sealed class MainForm : Form
                 LoadControls();
             };
             _ball.Show();
-            _ball.SetProfile(Cfg.CurrentMode);
+            _ball.SetProfile(ActiveProfile);
             if (_last is not null) _ball.Update(_last);
         }
         else if (!Cfg.HoverBall) _ball?.Close();
@@ -990,6 +1002,7 @@ internal sealed class MainForm : Form
         catch (Exception e) { Status($"Sleep guard: {e.Message}"); }
         try { _sustained?.Observe(s); } catch (Exception e) { Status($"Sustained: {e.Message}"); }
         KeepBackgroundEfficient();
+        UpdateSelfEfficiency();
         if (_clamp.Observe(g, Cfg.Suspended ? null : Cfg.Find(Cfg.CurrentMode), DateTime.Now) is string clamp)
         {
             Status(clamp);
@@ -1064,6 +1077,28 @@ internal sealed class MainForm : Form
     }
 
     DateTime _efficiencyApplied = DateTime.MinValue;
+    DateTime _interactiveUntil = DateTime.MinValue;
+
+    /// <summary>The user is about to look at something of ours (a click, a menu, a window): be a normal process for it.</summary>
+    internal void Interactive()
+    {
+        _interactiveUntil = DateTime.Now.AddSeconds(8);
+        Core.Power.SelfEfficiency.Set(false);
+    }
+
+    /// <summary>
+    /// Efficiency mode for SparkHelper itself while it only sits in the tray (the hover ball and the OSD do not count
+    /// as open windows). When the last window has closed, memory is given back once.
+    /// </summary>
+    void UpdateSelfEfficiency()
+    {
+        if (!Cfg.EfficiencyModeForSelf) { Core.Power.SelfEfficiency.Set(false); return; }
+        bool open = DateTime.Now < _interactiveUntil
+            || Application.OpenForms.Cast<Form>().Any(f => f.Visible && f is not HoverBall and not OsdForm);
+        bool was = Core.Power.SelfEfficiency.Efficient;
+        Core.Power.SelfEfficiency.Set(!open);
+        if (!open && !was) _ = Task.Run(Core.Power.SelfEfficiency.Trim);
+    }
 
     /// <summary>Re-applies Efficiency mode to the configured background apps every 30 s (Windows drops it on app restart).</summary>
     void KeepBackgroundEfficient()

@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using SparkHelper.Core.Diagnostics;
 using SparkHelper.Core.Config;
 using SparkHelper.Core.Sensors;
 using SparkHelper.Core.Sustained;
@@ -21,6 +22,12 @@ internal sealed class SustainedForm : Form
           _lastRec = null!, _status = null!;
     Button _monitor = null!, _oem = null!, _experimental = null!, _approve = null!, _start = null!;
     PillToggle _dryRun = null!;
+    readonly Dictionary<LoadKind, FlatButton> _loadButtons = new();
+    readonly ComboBox _loadTime = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, AccessibleName = "Load test duration" };
+    Label _loadLbl = null!;
+    static readonly (string Text, int Seconds)[] LoadTimes = [("1 min", 60), ("5 min", 300), ("10 min", 600), ("30 min", 1800)];
+    const string LoadHelp = "Full load on every CPU core, the GPU, or both for the chosen time, to test cooling and tuning. Expect fan noise and heat.";
+    const string LoadTip = LoadHelp + " The firmware's own power and temperature limits stay in charge. The load ends by itself, with Stop, or when SparkHelper exits.";
     Label _guards = null!;
     HistoryChart _chart = null!;
     bool _loading;
@@ -36,7 +43,7 @@ internal sealed class SustainedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(840, 850);
+        ClientSize = new Size(840, 880);
         MinimumSize = new Size(700, 460);
         Icon = main.Icon;
         BuildUi();
@@ -245,7 +252,32 @@ internal sealed class SustainedForm : Form
         Line(controller, "Recovery activity", size: 11);
         _counts = Line(controller, tip: "Writes requested, verified recoveries, failures and dry-run decisions since the app started.");
         _lastRec = Line(controller, tip: "Last recovery attempt and verification using the provider’s telemetry before and after the write.", dim: true);
-        _guards = Line(controller, dim: true, space: 6);
+        _guards = Line(controller, dim: true, space: 10);
+
+        Line(controller, "Load test", size: 11);
+        var load = Columns(28, 24, 24, 24);
+        load.RowStyles[0] = new RowStyle(SizeType.Absolute, 36);
+        load.Margin = new Padding(0, 0, 0, 6);
+        int column = 0;
+        foreach (var kind in new[] { LoadKind.Both, LoadKind.Cpu, LoadKind.Gpu })
+        {
+            var button = (FlatButton)ActionButton(LoadTest.Name(kind), () => ToggleLoad(kind), LoadTip);
+            button.Margin = new Padding(0, 0, 8, 0);
+            _loadButtons[kind] = button;
+            load.Controls.Add(button, column++, 0);
+        }
+        foreach (var (text, _) in LoadTimes) _loadTime.Items.Add(text);
+        _loadTime.SelectedIndex = 1;
+        _loadTime.BackColor = Theme.Card;
+        _loadTime.ForeColor = Theme.Fg;
+        _loadTime.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _loadTime.Margin = Padding.Empty;
+        _tips.SetToolTip(_loadTime, "How long the load runs before it stops by itself.");
+        load.Controls.Add(_loadTime, column, 0);
+        AddRow(controller, load);
+        _loadLbl = Line(controller, LoadHelp, dim: true, space: 6);
+        _loadLbl.AccessibleName = "Load test status";
+        _loadLbl.MinimumSize = new Size(0, 36);   // two lines, so the chart below does not jump when the text changes
 
         Line(body, "History · last 30 minutes", size: 11);
         const string legend = "Green shows GPU power. Purple shows CPU+GPU+NPU power (memory and the rest of the laptop have no meter). The red strip along the bottom marks when the driver reported the platform limit (NVML reason 0x400). Vertical marks show writes (white), dry-run decisions (grey), recoveries (green), or failures (red).";
@@ -360,6 +392,7 @@ internal sealed class SustainedForm : Form
             _chart.Invalidate();
         }
         finally { _loading = false; }
+        UpdateLoad();
     }
 
     static (string State, string Detail, Color Color) WriteSummary(SustainedSettings settings, Compatibility compat, SustainedController ctl)
@@ -416,6 +449,32 @@ internal sealed class SustainedForm : Form
         }
         else if (state == "On · Armed") color = Theme.Accent;   // the healthy state: watching, nothing wrong
         return (state, Theme.Sentence(detail), color);
+    }
+
+    /// <summary>Starts a load of this kind, or stops the one in progress (its button then reads "Stop").</summary>
+    void ToggleLoad(LoadKind kind)
+    {
+        if (LoadTestRunner.Running) LoadTestRunner.Stop();
+        else if (LoadTestRunner.Start(kind, LoadTimes[Math.Max(0, _loadTime.SelectedIndex)].Seconds) is string problem) Status(problem);
+        UpdateLoad();
+    }
+
+    void UpdateLoad()
+    {
+        var current = LoadTestRunner.Current;
+        foreach (var (kind, button) in _loadButtons)
+        {
+            bool mine = current?.Kind == kind;
+            button.Text = mine ? "Stop" : LoadTest.Name(kind);
+            button.Selected = mine;
+            button.Enabled = current is null || mine;
+        }
+        _loadTime.Enabled = current is null;
+        string text = current is { } run
+            ? $"{LoadTest.Name(run.Kind)} load running · {(int)run.Left.TotalMinutes}:{run.Left.Seconds:00} left."
+            : LoadTestRunner.LastOutcome ?? LoadHelp;
+        if (_loadLbl.Text != text) _loadLbl.Text = text;
+        _loadLbl.ForeColor = current is not null ? Theme.Fg : Theme.Dim;
     }
 
     void SetMode(SustainedMode m)

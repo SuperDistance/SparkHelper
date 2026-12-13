@@ -275,6 +275,13 @@ public sealed class AppConfig
     /// </summary>
     public List<string> EfficiencyApps { get; set; } = new();
 
+    /// <summary>
+    /// SparkHelper puts itself in Windows Efficiency mode (efficiency cores, low clocks, low memory priority) while
+    /// none of its windows is open, and releases memory when the last one closes. Set to false in config.json to keep
+    /// it a normal process.
+    /// </summary>
+    public bool EfficiencyModeForSelf { get; set; } = true;
+
     /// <summary>HP sustained-performance feature (monitor only by default; see docs/SUSTAINED.md).</summary>
     public Sustained.SustainedSettings Sustained { get; set; } = new();
 

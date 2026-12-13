@@ -20,6 +20,7 @@ From the repository root, `dotnet run --project src/SparkHelper.Cli -- status` r
 | `.\spark.exe tune` | GPU clock, offset, power-limit and voltage capabilities, plus Windows CPU settings. |
 | `.\spark.exe fan status` | Windows and profile cooling policy and, on compatible HP firmware, fan mode. Live HP fan-mode readback requires elevation. |
 | `.\spark.exe fan trace --seconds 30 --csv fan-rpm.csv` | Trace Windows ACPI fan RPM events, where available. Live capture requires elevation. |
+| `.\spark.exe load both --seconds 300` | Full load on every CPU core and the GPU for five minutes, with power, clocks, temperature and throughput every 5 s and averages at the end. `cpu` or `gpu` loads one of them, `idle` takes the readings without a load, and `--cool-to 65` waits for the SoC to cool first. |
 | `.\spark.exe events --hours 24` | Recent display-driver stalls and preceding power or standby events. |
 | `.\spark.exe memory` | Current RAM/VRAM split, firmware allocation info and a what-if table. |
 | `.\spark.exe memory plan --preset gaming` | Recommend a split for a workload preset, sized for the installed memory. Without arguments it lists the presets. |

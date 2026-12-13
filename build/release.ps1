@@ -61,7 +61,7 @@ try {
         'assets/brand/logo.svg'
         'docs/ARCHITECTURE.md', 'docs/CLI.md', 'docs/COMPATIBILITY.md', 'docs/FAQ.md', 'docs/FAN.md'
         'docs/RESEARCH.md', 'docs/SUSTAINED.md', 'docs/THERMAL-PROVIDERS.md', 'docs/UNDERVOLT.md'
-        'docs/images/screenshot.png', 'docs/images/sustained.png'
+        'docs/images/screenshot.png', 'docs/images/sustained.png', 'docs/images/load-test.png'
         'tools/gpu_load.py', 'tools/gpu_verify.py'
     )
     $publishProperties = @(

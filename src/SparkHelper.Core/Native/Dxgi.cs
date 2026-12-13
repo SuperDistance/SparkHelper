@@ -32,6 +32,40 @@ internal static unsafe class Dxgi
     static void** Vtbl(IntPtr obj) => *(void***)obj;
     static void Release(IntPtr obj) { if (obj != IntPtr.Zero) ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Vtbl(obj)[2])(obj); }
 
+    /// <summary>
+    /// The adapter to put a GPU load on: the NVIDIA one, else the hardware adapter with the most dedicated memory.
+    /// The caller owns the returned pointer (Release it); zero when there is no hardware adapter.
+    /// </summary>
+    public static IntPtr OpenGpuAdapter(out string name)
+    {
+        name = "";
+        var iid = IID_IDXGIFactory1;
+        if (CreateDXGIFactory1(ref iid, out var factory) < 0) return IntPtr.Zero;
+        IntPtr best = IntPtr.Zero;
+        (bool Nvidia, nuint Memory) bestRank = default;
+        try
+        {
+            var enumAdapters1 = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)Vtbl(factory)[12];
+            for (uint i = 0; i < 16; i++)
+            {
+                IntPtr adapter;
+                if (enumAdapters1(factory, i, &adapter) < 0) break;
+                AdapterDesc1 d;
+                var getDesc1 = (delegate* unmanaged[Stdcall]<IntPtr, AdapterDesc1*, int>)Vtbl(adapter)[10];
+                if (getDesc1(adapter, &d) < 0 || (d.Flags & FlagSoftware) != 0) { Release(adapter); continue; }
+                var rank = (d.VendorId == 0x10DE, d.DedicatedVideoMemory);
+                if (best == IntPtr.Zero || rank.CompareTo(bestRank) > 0)
+                {
+                    Release(best);
+                    best = adapter; bestRank = rank; name = new string(d.Description);
+                }
+                else Release(adapter);
+            }
+        }
+        finally { Release(factory); }
+        return best;
+    }
+
     public static List<DxgiAdapterInfo> GetAdapters()
     {
         var result = new List<DxgiAdapterInfo>();

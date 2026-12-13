@@ -4,6 +4,35 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Load test.** Sustained performance has a **Load test** section: **CPU + GPU**, **CPU only** or **GPU only** at
+  full load for 1, 5, 10 or 30 minutes, to test cooling, power limits and tuning with a load that is the same every
+  time. The button of the running load reads **Stop**; when the load ends, the line below shows its averages (CPU and
+  GPU watts, GPU clock, SoC peak, throughput). The load runs as a separate low-priority process and ends by itself,
+  with Stop, or when SparkHelper exits. The GPU load is a Direct3D compute shader: nothing else has to be installed,
+  and it holds 16 MB of GPU memory.
+- `spark load [cpu|gpu|both|idle] [--seconds N] [--cool-to C]` is the same load from the command line, with readings
+  every 5 s and a `Result:` line of averages. `idle` takes the readings without a load, and `--cool-to` waits until
+  the SoC has cooled to a temperature first, so that runs can be compared.
+- SparkHelper puts itself in Windows Efficiency mode (efficiency cores, low clocks, low memory priority) while none
+  of its windows is open, and gives memory back when the last one closes. On the development laptop the tray app's
+  working set went from 103 MB to 26 MB. `EfficiencyModeForSelf: false` in config.json turns this off.
+
+### Changed
+
+- The hover ball's ring is always the active profile's colour, as on the profile cards and the tray icon, and grey
+  while Windows defaults are restored. It used to turn amber at 90 °C, which looked like another profile; the
+  temperature number still turns amber.
+- The tray app runs without a background garbage-collection thread and without profile-guided re-compilation, and
+  redraws the hover ball only when its picture changes.
+- The README shows what the three profiles did on battery on the development laptop (draw at light load, CPU, GPU
+  and local LLM speed); docs/RESEARCH.md has the full table. The profiles themselves are unchanged.
+
+### Fixed
+
+- Opening Sustained performance or Tuning & settings while that window was minimized left it minimized.
+
 ## [0.3.0-preview.5] - 2026-12-13
 
 ### Changed
