@@ -280,7 +280,7 @@ internal sealed class SustainedForm : Form
             _nvpcf.Text = $"NVPCF: {_host.Nvpcf.State} — {_host.Nvpcf.Summary}";
             _nvpcf.ForeColor = _host.Nvpcf.State == NvpcfState.Healthy ? Theme.Fg : Theme.Warn;
             _ac.Text = last?.OnAc switch { true => "AC adapter: connected", false => "AC adapter: on battery (no automatic writes)", _ => "AC adapter: unknown (no automatic writes)" };
-            _pl.Text = "SoC power limits (PL1 / PL2) · unavailable on Windows";
+            _pl.Text = "SoC power limits (PL1 / PL2) · not exposed to apps on this platform";
             _soc.Text = $"Metered CPU+GPU+NPU: {F(last?.MeasuredSocW)} W (memory, screen and the rest unmetered)   ·   CPU cores {F(last?.CpuW)} W";
             _gpu.Text = last is null ? "GPU: –" : $"GPU: {F(last.GpuW)} W · {last.GpuMhz?.ToString() ?? "–"} MHz · {F(last.GpuCoreMv, "0")} mV · {last.GpuUtil?.ToString() ?? "–"} % · P{last.PState?.ToString() ?? "–"} · {ClockEvents.Describe(last.Reasons)}";
             string battery = last?.BatteryTempC is double bt
@@ -288,7 +288,7 @@ internal sealed class SustainedForm : Form
                 : "battery –";
             _temps.Text = $"SoC {F(last?.SocTempC, "0")} °C ({last?.SocTempSource ?? "unavailable"}) · GPU {last?.GpuTempC?.ToString() ?? "–"} °C · {battery}";
             _temps.ForeColor = last?.SocTempC >= s.WarnC || last?.BatteryTempC >= s.BatteryMaxC - 3 ? Theme.Warn : Theme.Fg;
-            _fan.Text = "Fan RPM · unavailable on Windows";
+            _fan.Text = "Fan RPM · not exposed to apps on this platform";
             _class.Text = ctl.LastClassification is { } c ? Label(c.Kind) : "Collecting samples…";
             _classDetail.Text = ctl.LastClassification?.Explanation ?? "";
             _class.ForeColor = ctl.LastClassification?.Kind is Bottleneck.PlatformLimit or Bottleneck.PolicyDecline or Bottleneck.Thermal ? Theme.Warn : Theme.Fg;

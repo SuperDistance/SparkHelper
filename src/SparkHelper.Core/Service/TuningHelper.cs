@@ -133,6 +133,7 @@ public static class TuningHelper
             if (File.Exists(Sustained.ReassertGate.RequestPath) && Sustained.ReassertGate.HandlePending(ac) is string sustained)
                 Log($"{sustained} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
             else Sustained.ReassertGate.RecordBattery();   // read-only; lets the app show the battery temperature
+            Sustained.ReassertGate.RemoveLegacyRequest();
             var cfg = AppConfig.Load();
             if (cfg.Suspended)
             {
@@ -156,10 +157,14 @@ public static class TuningHelper
                     return WaitForPendingGpu(sw) ?? result;
                 }
             }
-            string r = Log($"{ApplyGpuCap(cfg)} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
+            string cap = ApplyGpuCap(cfg);
             // Firmware may reset its active thermal preset across hibernate.
-            if (ModeManager.ApplyThermalPreset(cfg.Find(cfg.CurrentMode)?.ThermalPreset) is { } applied)
-                r = Log($"profile '{cfg.CurrentMode}': {applied.Message}");
+            var applied = ModeManager.ApplyThermalPreset(cfg.Find(cfg.CurrentMode)?.ThermalPreset);
+            // A run that changed nothing is logged at most once an hour (see LogUnchanged).
+            bool unchanged = cap.EndsWith(AlreadyActive, StringComparison.Ordinal) && applied is null or { Unchanged: true };
+            Func<string, string> log = unchanged ? LogUnchanged : Log;
+            string r = log($"{cap} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
+            if (applied is not null) r = log($"profile '{cfg.CurrentMode}': {applied.Message}");
             return WaitForPendingGpu(sw) ?? r;
         }
         catch (Exception e)
@@ -180,15 +185,33 @@ public static class TuningHelper
                         : $"  GPU clock call still blocked after {sw.Elapsed.TotalSeconds:0} s; it will complete when the GPU wakes");
     }
 
+    public static string LogPath => Path.Combine(AppConfig.LogFolder, "tuning-helper.log");
+    /// <summary>The log is moved to tuning-helper.log.1 (replacing the previous one) when it passes this size.</summary>
+    public const long MaxLogBytes = 1024 * 1024;
+    const string AlreadyActive = "already active, skipped";
+
     static string Log(string result)
     {
         try
         {
             Directory.CreateDirectory(AppConfig.LogFolder);
-            File.AppendAllText(Path.Combine(AppConfig.LogFolder, "tuning-helper.log"), $"{DateTime.Now:o} {result}{Environment.NewLine}");
+            if (new FileInfo(LogPath) is { Exists: true, Length: > MaxLogBytes }) File.Move(LogPath, LogPath + ".1", overwrite: true);
+            File.AppendAllText(LogPath, $"{DateTime.Now:o} {result}{Environment.NewLine}");
         }
         catch { }
         return result;
+    }
+
+    /// <summary>
+    /// For runs that changed nothing: written only when the log has been quiet for an hour. Under load the app starts a
+    /// run every 2 minutes just to read the battery temperature, and each one logged two "already active" lines (97 % of
+    /// a 1 MB log by 2026-12-09), burying the lines that record a change.
+    /// </summary>
+    static string LogUnchanged(string result)
+    {
+        try { if (DateTime.Now - File.GetLastWriteTime(LogPath) < TimeSpan.FromHours(1)) return result; }
+        catch { }
+        return Log(result);
     }
 
     public static readonly TimeSpan BatteryDebounce = TimeSpan.FromSeconds(45);
@@ -226,7 +249,7 @@ public static class TuningHelper
         var mode0 = cfg.Suspended ? null : cfg.Find(cfg.CurrentMode);
         uint want = mode0 is null ? 0 : mode0.GpuMaxClockMHz ?? uint.MaxValue;
         if (want != uint.MaxValue && AlreadyApplied(want))
-            return $"profile '{cfg.CurrentMode}': GPU cap {(want == 0 ? "none" : $"{want} MHz")} already active, skipped";
+            return $"profile '{cfg.CurrentMode}': GPU cap {(want == 0 ? "none" : $"{want} MHz")} {AlreadyActive}";
         string res = ApplyGpuCapCore(cfg);
         if (want != uint.MaxValue && res.EndsWith("OK")) HelperState.Set(new GpuCapState(want, DateTime.Now));
         return res;

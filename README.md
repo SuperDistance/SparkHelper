@@ -4,7 +4,9 @@
 
 SparkHelper is a Windows 11 tray app for **NVIDIA RTX Spark (N1X) laptops**. Switch power profiles, see where your laptop's power goes, and plan how much unified memory to reserve for the GPU. It runs natively on Arm64 and uses Windows and NVIDIA interfaces, with optional HP firmware controls.
 
-Tested on the HP OmniBook X 14-ks000 (128 GB). Available features depend on your laptop, its firmware and its NVIDIA driver. [Compatibility and verified features](docs/COMPATIBILITY.md)
+Developed and measured on one laptop, the HP OmniBook X 14-ks000 (128 GB). Features that use only Windows and the NVIDIA driver run on any RTX Spark laptop. Anything tied to one model or firmware is off, or opt-in and labelled experimental, everywhere else. [What runs where](docs/COMPATIBILITY.md)
+
+> **Use at your own risk.** SparkHelper changes Windows power settings and GPU clock limits, and on supported HP firmware it sends the same undocumented thermal-profile command HP's own software uses. It is not made, tested or endorsed by HP or NVIDIA, and it comes with no warranty ([MIT license](LICENSE)). Every change can be undone with **Restore Windows defaults**. Firmware and GPU clock writes happen only through the tuning helper you install with administrator approval, or from an elevated command. The sustained-performance controller stays monitor-only until you approve it on validated firmware.
 
 [Install](#install) · [First launch](#first-launch) · [CLI](docs/CLI.md) · [Get help](#get-help) · [Build from source](#build-from-source)
 
@@ -23,8 +25,8 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 ## First launch
 
 1. The main window opens and SparkHelper saves your current Windows power settings for **Restore Windows defaults**. Efficient is the initial selection. Click a profile card to apply it. The line below the cards shows the result. Open **Details** to see which settings applied, are queued, or need attention.
-2. **Auto-switch** starts enabled, with **Efficient** assigned to AC and **Battery Saver** assigned to battery. Selecting a profile remembers it for your current power source. Battery switching waits for the laptop to stay unplugged for about 45 seconds.
-3. For profile GPU caps and supported HP firmware fan modes, open **Tuning & settings… → GPU → Install helper**. This optional step asks for administrator approval and installs a scheduled task that can apply tuning on profile selection, logon, resume and power-source changes. [Tuning helper permissions](SECURITY.md)
+2. On the HP OmniBook X 14-ks, **Auto-switch** starts enabled, with **Efficient** assigned to AC and **Battery Saver** assigned to battery. On any other laptop it starts off and the profiles carry no clock caps, so nothing changes on unplug until you turn it on. Selecting a profile remembers it for your current power source. Battery switching waits for the laptop to stay unplugged for about 45 seconds.
+3. For profile GPU caps and firmware fan modes, open **Tuning & settings… → GPU → Install helper**. This optional step asks for administrator approval and installs a scheduled task that can apply tuning on profile selection, logon, resume and power-source changes. [Tuning helper permissions](SECURITY.md)
 4. Close the window with **×** to leave SparkHelper running in the notification area. Enable **Tuning & settings… → System → Start with Windows** to start it in the tray at sign-in.
 
 ### Tray icon and floating monitor
@@ -44,13 +46,13 @@ If you already have a release ZIP, start with the checksum or extraction step. T
 | Efficient | Best performance | 25 / 40 | 3000 / 2600 MHz | 1500 MHz | Active |
 | Battery Saver | Best efficiency | 80 / 100 | 2000 / 1800 MHz | 900 MHz | Passive |
 
-Lower numbers for CPU energy preference favor performance. GPU caps depend on driver support and need the tuning helper or elevation. On the development HP OmniBook, the Efficient profile improved GPU work per watt in the project's AC benchmark. [Measurements and test conditions](docs/RESEARCH.md#tuning-power-limit-undervolt-tdp-driver-62124-2026-11-21)
+These are the profiles on the HP OmniBook X 14-ks, where the caps were measured. Other laptops start with the same three profiles without CPU or GPU clock caps (Efficient uses the Balanced power mode there); set your own in **Tuning & settings…**. Lower numbers for CPU energy preference favor performance. GPU caps depend on driver support and need the tuning helper or elevation. On the development HP OmniBook, the Efficient profile improved GPU work per watt in the project's AC benchmark. [Measurements and test conditions](docs/RESEARCH.md#tuning-power-limit-undervolt-tdp-driver-62124-2026-11-21)
 
 ## Features
 
 - **Live sensors and logging.** The dashboard graphs GPU watts, SoC temperature, CPU utilization and system draw when available. CPU watts depend on a readable power source. Use **Tuning & settings… → System → Log sensors to CSV** to record the available measurements, including NPU watts, in `%APPDATA%\SparkHelper\logs`.
 - **Unified memory planner.** Open **Plan split…** to estimate the GPU allocation a workload needs, inspect the current split and check for a pending restart. Apply an allocation change in the NVIDIA app. [Unified memory FAQ](docs/FAQ.md#why-doesnt-it-change-the-ramvram-split-itself)
-- **Cooling and sustained performance.** Compatible HP firmware exposes preset fan tables. Open **Sustained performance…** from the tray menu to inspect power history and the likely bottleneck, export diagnostics, or compare saved benchmark runs. **Monitor only** is the default. The experimental controller requires validated firmware and explicit approval. [Fan modes](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)
+- **Cooling and sustained performance.** Firmware fan modes are available where a built-in provider knows the laptop: validated on the HP OmniBook X 14-ks, experimental and opt-in on other HP models. Open **Sustained performance…** from the tray menu to inspect power history and the likely bottleneck, export diagnostics, or compare saved benchmark runs. **Monitor only** is the default. The experimental controller requires validated firmware and explicit approval. [Fan modes](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)
 - **CPU and GPU tuning.** **Tuning & settings…** exposes Windows CPU controls and a GPU clock cap. A cap limits the maximum clock speed. **Sustained performance… → GPU voltage report…** shows the voltage and frequency data the driver exposes. [GPU voltage capabilities](docs/UNDERVOLT.md)
 - **Alerts and notices.** **On-screen notices** briefly displays the selected profile after a switch. **Driver stall alerts** reports display stalls recorded by Windows. Use `spark events` to inspect their history. [Display-stall FAQ](docs/FAQ.md#the-screen-freezes--goes-black-for-a-moment)
 - **Battery and display.** Check battery health and estimated runtime, use **Lid: keep on** for closed-lid workloads, and set the optional 60 Hz refresh rate in Battery Saver. Battery Boost uses the NVIDIA app integration. Press **Ctrl+Alt+Shift+P** to cycle power profiles.
@@ -71,7 +73,7 @@ Use `probe` and `tune` for a device report. The CLI also supports live monitorin
 
 ## Restore, update or remove
 
-- **Restore:** Click **Restore Windows defaults** in the main window to restore the captured Windows power settings and suspend profile switching until you select a profile again. With the tuning helper installed, SparkHelper queues a GPU clock reset and returns supported HP firmware to Adaptive. Use `spark service status` from the CLI to check the helper's results.
+- **Restore:** Click **Restore Windows defaults** in the main window to restore the captured Windows power settings and suspend profile switching until you select a profile again. With the tuning helper installed, SparkHelper queues a GPU clock reset and returns the firmware thermal preset to its default (Adaptive on HP), where SparkHelper is allowed to set it. Use `spark service status` from the CLI to check the helper's results.
 - **Update:** Choose **Exit** from the tray, replace the extracted files with the new ZIP contents, then open `SparkHelper.exe`. If you use the tuning helper, choose **Install helper** again to update its copied executable.
 - **Remove:** Restore Windows defaults first, and give any queued tuning-helper work time to finish. In **Tuning & settings…**, turn off **System → Start with Windows** and select **GPU → Remove** if you installed the helper. Then choose **Exit** from the tray and delete the extracted folder. Delete `%APPDATA%\SparkHelper` if you also want to remove your preferences and logs.
 
@@ -80,7 +82,7 @@ Use `probe` and `tune` for a device report. The CLI also supports live monitorin
 - Read the [FAQ](docs/FAQ.md) or check [what has been tested on your hardware](docs/COMPATIBILITY.md).
 - Open [Issues](../../issues) on GitHub for bug reports and feature requests. [What to include in a report](CONTRIBUTING.md#reporting-problems)
 - Share diagnostics from another RTX Spark laptop. [How to submit a device report](CONTRIBUTING.md#device-reports)
-- Contribute thermal presets or a sustained-performance provider for your laptop. [Provider guide and test example](docs/THERMAL-PROVIDERS.md)
+- Add support for your laptop: firmware thermal presets, tuned profiles or a sustained-performance provider. [Provider guide with a worked example](docs/THERMAL-PROVIDERS.md)
 - Report vulnerabilities privately. [Security policy](SECURITY.md)
 
 ## Build from source

@@ -91,7 +91,7 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
 
     /// <summary>
     /// The decline in workloads that never show the 0x4 power-cap reason (LLM decode reports 0x1). Measured on 2026-11-26
-    /// (four-chat greedy decode, Basalt): ~51 W / 2,370 MHz for 2–4.5 min, then power and SM clock fall together while the
+    /// (four-chat greedy LLM decode): ~51 W / 2,370 MHz for 2–4.5 min, then power and SM clock fall together while the
     /// SoC cools, and 0x400 shows up only near 42 W, ~1.5 min in. The references are the best 20-s medians of power and of
     /// clock in the window (the controller passes up to 5 min since the last write), leaving out the first 40 s of a load,
     /// whose turbo boost (~64 W) is not the sustained budget. It triggers when the last 20 s are ≥ 8 % below in power and
@@ -137,7 +137,7 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
     }
 
     /// <summary>
-    /// Busy samples whose neighbours are busy too. A bursty load (16K prefill, Basalt ab24, 2026-11-26: ~7 s per prompt,
+    /// Busy samples whose neighbours are busy too. A bursty load (16K LLM prefill benchmark, 2026-11-26: ~7 s per prompt,
     /// ~3 s idle between prompts) gives a 65–72 W turbo spike as the first busy sample of each prompt and a ramp-down as
     /// the last. At 2-s sampling these edges are a third of the busy samples, so medians and averages over all busy
     /// samples alias with the prompt cycle: a "67 W plateau" appeared while every prompt really ran at a flat ~60 W.
@@ -190,12 +190,57 @@ public sealed class HpN1xSustainedProvider : ISustainedProvider
         bool limitCleared = preReliability >= 0.6 && rel <= 0.2;
         bool limitHalved = preReliability >= 0.6 && rel <= preReliability * 0.5 && post >= preGpuW;
         bool recovered = powerUp || limitCleared || limitHalved;
-        // Nothing to recover: no 0x400 limit and the GPU already at a healthy share before the write. Not a failure; on
-        // 2026-12-07/08 six such writes (47–57 W, 0x400 0 % → 0 %) were counted as failures and faulted the controller.
-        if (!recovered && preReliability < 0.2 && preGpuW >= HealthyGpuW && post >= preGpuW - 3)
-            return new(null, $"Nothing to recover: {numbers} (no platform limit before the write); not counted as a failure.",
-                       post, NothingToRecover: true);
+        // Nothing to recover: the GPU already had a healthy share before the write and kept it. Not a failure. On
+        // 2026-12-07/08 six such writes (47–57 W, 0x400 0 % → 0 %) were counted as failures and faulted the controller;
+        // on 2026-12-09 three more did with the 0x400 bit set (46–49 W before and after, 100 % → 100 %): at that power
+        // the bit is not the floor a re-send lifts (the floor is 23–40 W).
+        if (!recovered && preGpuW >= HealthyGpuW && post >= preGpuW - 3)
+            return new(null, $"Nothing to recover: {numbers} ({(preReliability < 0.2 ? "no platform limit before the write"
+                : "0x400 was set, but the GPU already had a full share")}); not counted as a failure.", post, NothingToRecover: true);
         string verdict = recovered ? (powerUp || limitCleared ? "Recovered" : "Recovered (limit halved)") : "no recovery";
         return new(recovered, $"{verdict}: {numbers}.", post);
+    }
+}
+
+/// <summary>
+/// Hardware gate for any firmware write. Only the exact HP OmniBook X 14 (board 8F22) with a BIOS whose
+/// <c>\_SB.WMID.STPS</c> handler was read from its DSDT is validated; everything else stays monitor-only.
+/// </summary>
+public static class HpN1xCompatibility
+{
+    /// <summary>
+    /// Firmware whose DSDT STPS handler (WMI 0x4C write) was read and whose power-policy decline was reproduced on Windows:
+    /// BIOS version → SHA-256 of its DSDT. F.06 (2026-10-15): test unit, decline reproduced 2026-11-22 (docs/SUSTAINED.md).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> ValidatedFirmware = new Dictionary<string, string>
+    {
+        ["F.06"] = "1b7cdbc1c80179f7",   // prefix of the DSDT SHA-256; see DsdtMatches
+    };
+    /// <summary>Reported by others with the same behaviour (NVIDIA/open-gpu-kernel-modules#1521: F.02, F.06; spark-dashboard: F.05), not checked here.</summary>
+    public static readonly string[] ReportedBios = { "F.02", "F.05" };
+
+    static bool DsdtMatches(string? sha, string expectedPrefix) => sha?.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase) == true;
+
+    public static Compatibility Evaluate(PlatformIdentity id)
+    {
+        if (HpOmniBookX14.Mismatch(id) is string mismatch)
+            return new(CompatibilityLevel.Unsupported, mismatch + (mismatch.Contains(';') ? "." : "; monitor only."));
+        if (!id.Has(HpThermalProfile.InterfaceId))
+            return new(CompatibilityLevel.Unsupported, "HP BIOS WMI interface (root\\wmi hpqBIntM) not found; monitor only.");
+        string bios = NormalizeBios(id.BiosVersion);
+        if (ValidatedFirmware.TryGetValue(bios, out var dsdt))
+            return DsdtMatches(id.DsdtSha256, dsdt)
+                ? new(CompatibilityLevel.Validated, $"HP OmniBook X 14 (8F22), BIOS {bios}, DSDT {id.DsdtSha256![..16]}: STPS path verified.")
+                : new(CompatibilityLevel.UnverifiedFirmware, $"BIOS {bios} but a different DSDT ({id.DsdtSha256?[..Math.Min(16, id.DsdtSha256.Length)] ?? "unreadable"}); monitor only.");
+        string note = ReportedBios.Contains(bios) ? " (reported to behave the same on Linux, not verified here)" : "";
+        return new(CompatibilityLevel.UnverifiedFirmware, $"BIOS {id.BiosVersion ?? "unknown"} not verified{note}; monitor only.");
+    }
+
+    /// <summary>"F.05", "F.05 " or "HP F.05 (01/07/2026)" → "F.05".</summary>
+    public static string NormalizeBios(string? bios)
+    {
+        if (string.IsNullOrWhiteSpace(bios)) return "";
+        var m = System.Text.RegularExpressions.Regex.Match(bios, @"\b([A-Z])\.(\d{2})\b");
+        return m.Success ? $"{m.Groups[1].Value}.{m.Groups[2].Value}" : bios.Trim();
     }
 }

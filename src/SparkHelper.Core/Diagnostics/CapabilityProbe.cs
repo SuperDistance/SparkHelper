@@ -75,8 +75,12 @@ public static class CapabilityProbe
 
         // --- Memory
         var m = UnifiedMemory.Read();
-        r.Add(new("Memory", "Unified memory split", m.CarveoutGB is null ? ProbeStatus.Missing : ProbeStatus.Ok,
-            $"installed {m.InstalledGB:0} GB, GPU carve-out {m.CarveoutGB:0.0} GB, OS RAM {m.OsVisibleGB:0.0} GB, shared-to-GPU {m.SharedGpuGB:0.0} GB"));
+        r.Add(m.Unified
+            ? new("Memory", "Unified memory split", ProbeStatus.Ok,
+                $"installed {m.InstalledGB:0} GB, GPU carve-out {m.CarveoutGB:0.0} GB, OS RAM {m.OsVisibleGB:0.0} GB, shared-to-GPU {m.SharedGpuGB:0.0} GB")
+            : new("Memory", "Unified memory split", ProbeStatus.Missing, m.CarveoutGB is double vram
+                ? $"not a unified-memory GPU: {vram:0.0} GB of separate video memory, Windows sees {m.OsVisibleGB:0.0} of {m.InstalledGB:0} GB"
+                : "no NVIDIA GPU memory reported"));
 
         var thermal = ThermalPresetRegistry.BuiltIn.Resolve(null);
         r.Add(thermal.Selection is not null && thermal.Provider is { } provider
@@ -84,9 +88,12 @@ public static class CapabilityProbe
                 $"{provider.Label} [{provider.Id}] · {string.Join(", ", provider.Presets.Select(p => p.Id))} · default {provider.DefaultPresetId}. Changes require the tuning helper or elevation.")
             : new("Firmware", "Thermal presets", thermal.Status == ThermalPresetResolutionStatus.Unavailable ? ProbeStatus.Missing : ProbeStatus.Limited, thermal.Message));
 
-        // --- Additional firmware diagnostics
-        r.Add(ProbeWmi("Firmware", "HP BIOS settings (root\\HP\\InstrumentedBIOS)", @"root\HP\InstrumentedBIOS", "SELECT Name FROM HPBIOS_BIOSEnumeration"));
-        r.Add(ProbeWmi("Firmware", "HP CPS command interface (root\\wmi)", @"root\wmi", "SELECT InstanceName FROM hpCpsPubGetSetCommand"));
+        // --- Additional firmware diagnostics, only for the vendor whose interface is present
+        if (Sustained.PlatformIdentity.Current.Has(HpThermalProfile.InterfaceId))
+        {
+            r.Add(ProbeWmi("Firmware", "HP BIOS settings (root\\HP\\InstrumentedBIOS)", @"root\HP\InstrumentedBIOS", "SELECT Name FROM HPBIOS_BIOSEnumeration"));
+            r.Add(ProbeWmi("Firmware", "HP CPS command interface (root\\wmi)", @"root\wmi", "SELECT InstanceName FROM hpCpsPubGetSetCommand"));
+        }
         r.Add(ProbeWmi("Fan", "ACPI fan (Win32_Fan)", @"root\cimv2", "SELECT Name, DesiredSpeed FROM Win32_Fan", limitedNote: "present, no speed or curve control"));
 
         // --- NVIDIA app

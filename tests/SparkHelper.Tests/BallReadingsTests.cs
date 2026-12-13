@@ -38,7 +38,7 @@ public class BallReadingsTests
     [Fact]
     public void OnBatteryTheGapToCpuGpuNpuIsShownAsNotMetered()
     {
-        // Measured 2026-12-05 while Basalt decoded on battery: gauge 45.3 W, GPU 11.0, CPU cores 0.3, NPU 0.8.
+        // Measured 2026-12-05 during LLM decoding on battery: gauge 45.3 W, GPU 11.0, CPU cores 0.3, NPU 0.8.
         var r = BallReadings.From(Snap(0.3, 11.0, 0.8, new BatteryReading(false, false, true, -45.3, 60, 77)));
         Assert.Equal(12.1, r.MeteredW!.Value, 3);
         Assert.Equal(33.2, r.UnmeteredW!.Value, 3);

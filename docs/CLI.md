@@ -81,7 +81,7 @@ Use `spark fan preset` to list the detected provider and its preset IDs. To save
 '{"thermalPreset":{"providerId":"hp","presetId":"balanced"}}' | .\spark.exe settings set --profile Efficient
 ```
 
-To change the active profile immediately on an HP laptop, use `spark fan preset hp:balanced`. Existing HP commands such as `spark fan mode balanced` and scripts using the `fanMode` setting remain available.
+On an HP laptop other than the OmniBook X 14-ks the presets are experimental: `spark fan experimental` shows why, and `spark fan experimental on` opts in for that laptop model before anything is read or written. To change the active profile immediately on an HP laptop, use `spark fan preset hp:balanced`. Existing HP commands such as `spark fan mode balanced` and scripts using the `fanMode` setting remain available.
 
 Pass a nonempty JSON object to `set` over standard input. Field names are case-sensitive and the patch updates the keys it contains. Saved profile edits take effect the next time the profile is applied. The tuning helper can also pick up a saved GPU cap or fan mode for the current profile on a scheduled run. `apply` applies the whole named profile, remembers it for the current power source and notifies the tray app in the same Windows session.
 

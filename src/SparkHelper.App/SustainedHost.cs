@@ -99,7 +99,14 @@ internal sealed class SustainedHost : IDisposable
     SustainedRecorder Recorder()
     {
         string day = DateTime.Now.ToString("yyyyMMdd");
-        if (_rec is null || day != _recDay) { _rec?.Dispose(); _rec = new SustainedRecorder(stem: day); _recDay = day; }
+        if (_rec is null || day != _recDay)
+        {
+            _rec?.Dispose();
+            _rec = new SustainedRecorder(stem: day);
+            _recDay = day;
+            // Once a day: drop telemetry older than the retention setting.
+            try { SustainedRecorder.Prune(SustainedRecorder.Folder, Cfg.Sustained.Normalized().KeepLogDays, DateTime.Now); } catch { }
+        }
         return _rec;
     }
 

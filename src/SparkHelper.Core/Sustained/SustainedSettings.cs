@@ -84,6 +84,11 @@ public sealed class SustainedSettings
     /// nothing is logged as "held", never as a failure.
     /// </summary>
     public bool KeepAlive { get; set; } = true;
+    /// <summary>
+    /// Days of telemetry and event files kept in %APPDATA%\SparkHelper\sustained (0 = keep everything; otherwise 3..3650).
+    /// A day of 2-s samples is about 5 MB, and nothing removed them before: 20 days had grown to 100 MB.
+    /// </summary>
+    public int KeepLogDays { get; set; } = 30;
 
     public SustainedSettings Normalized()
     {
@@ -101,6 +106,7 @@ public sealed class SustainedSettings
         s.MaxWritesPerHour = Math.Clamp(MaxWritesPerHour, 1, 60);
         s.AutoRearmIdleMin = AutoRearmIdleMin <= 0 ? 0 : Math.Clamp(AutoRearmIdleMin, 2, 120);
         s.AutoRearmBusyMin = AutoRearmBusyMin <= 0 ? 0 : Math.Clamp(AutoRearmBusyMin, 5, 240);
+        s.KeepLogDays = KeepLogDays <= 0 ? 0 : Math.Clamp(KeepLogDays, 3, 3650);
         // Writes need both the explicit approval and dry-run off; without approval dry-run is forced on.
         if (!s.ExperimentalApproved) s.DryRun = true;
         return s;

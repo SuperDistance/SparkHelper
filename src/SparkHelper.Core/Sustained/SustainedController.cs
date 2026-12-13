@@ -64,6 +64,8 @@ public sealed class SustainedController
     /// <see cref="ChargerBusyHold"/> after the last such sample. Writes resume once charging tapers (battery nearly full).
     /// </summary>
     public const double ChargerBusyW = 10;
+    /// <summary>A battery-energy drop faster than this is a gauge re-sync, not a discharge rate (the laptop peaks near 120 W).</summary>
+    public const double GaugeStepW = 150;
     public static readonly TimeSpan ChargerBusyHold = TimeSpan.FromMinutes(3);
     /// <summary>
     /// The charger cutting out under load means the total draw is past what it can deliver; a re-send raises the GPU
@@ -240,7 +242,14 @@ public sealed class SustainedController
                 why = $"the battery is supplying {dis:0} W on AC: the charger is maxed out";
             else if (s.BatteryMwh is double mwh && _history.FirstOrDefault(x => now - x.Time <= TimeSpan.FromSeconds(90) && x.BatteryMwh is not null) is { BatteryMwh: double then } first
                      && then - mwh >= 150 && now - first.Time >= TimeSpan.FromSeconds(30))
-                why = $"the battery lost {then - mwh:0} mWh in {(now - first.Time).TotalSeconds:0} s on AC: the charger is maxed out";
+            {
+                // mWh over seconds → watts. More than the laptop can draw means the gauge re-synced in one step: it holds
+                // its "full" reading until the pack is ~5 % down (2026-12-09: 77,734 → 73,444 mWh between two samples).
+                double sec = (now - first.Time).TotalSeconds, watts = (then - mwh) * 3.6 / sec;
+                why = watts > GaugeStepW
+                    ? $"the battery gauge dropped {then - mwh:0} mWh in one step on AC (it had held its full reading while the pack discharged): the charger is maxed out"
+                    : $"the battery lost {then - mwh:0} mWh in {sec:0} s on AC: the charger is maxed out";
+            }
             if (why is not null) { _chargerBusyUntil = now + ChargerBusyHold; _chargerBusyWhy = why; _keepAliveArmed = false; }
         }
         if (_lastAc == true && s.OnAc == false)

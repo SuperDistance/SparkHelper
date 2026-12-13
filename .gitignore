@@ -5,7 +5,10 @@ TestResults/
 *.user
 *.suo
 .vs/
-*.csv
+# benchmark and sensor outputs written next to the sources (recorded telemetry under tests/ may be committed)
+/perf-*.csv
+/*.csv
+logs/
 publish/
 *.log
 dist/

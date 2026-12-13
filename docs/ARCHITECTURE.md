@@ -26,10 +26,29 @@ SparkHelper.exe (tray, WinForms)      spark.exe (CLI)            Scheduled task 
 | `Tuning/` | GPU capability reports, voltage telemetry and clock cap | NVML `SetGpuLockedClocks`, read-only NVAPI queries |
 | `Memory/` | Unified-memory model, firmware allocation store, planner | DXGI `QueryVideoMemoryInfo`, NVML memory, NVIDIA's published split rule |
 | `NvApp/` | NVIDIA app integration (optional) | local MCP server (Battery Boost), NVIDIA app log (allocation info) |
-| `Platform/`, `Sustained/` | HP firmware fan mode and optional controller, battery temperature and sustained-load diagnostics | HP BIOS WMI on compatible hardware, Windows event data, NVIDIA and Windows sensors |
+| `Platform/` | Built-in firmware providers and their registry: thermal presets, firmware-interface detection, the validated-model check | A vendor interface per provider (today HP BIOS WMI) |
+| `Sustained/` | Platform identity, sustained-performance providers and registry, the guarded controller, telemetry and diagnostics | The provider's firmware call on validated hardware, Windows event data, NVIDIA and Windows sensors |
 | `Service/` | Elevated tuning helper install / apply | Task Scheduler (`schtasks /xml`) |
 | `Diagnostics/` | probe, CPU stress, power and performance tests | WSL + PyTorch for GPU load |
 | `Config/` | `config.json` model, versioned migrations, captured Windows defaults | `%APPDATA%\SparkHelper` |
+
+## Laptop-specific code
+
+Everything tied to one vendor, model or firmware sits behind two registries of built-in providers:
+`ThermalPresetRegistry` (`IThermalPresets`: the firmware's own fan and power modes) and `SustainedProviderRegistry`
+(`ISustainedProvider`: the re-send controller's detection, sensors and recovery rules). The tray app, the CLI and the
+elevated helper resolve the same registries, and the helper resolves again in its own process before any write.
+
+A provider decides from `PlatformIdentity` (maker, model, board, BIOS, architecture, firmware interfaces found), so
+tests can describe any laptop. Three levels follow from it:
+
+| Level | Meaning | What SparkHelper does |
+|---|---|---|
+| Validated | The provider's values were measured on this exact model (and, for sustained performance, this firmware) | Works without extra steps. Sustained-performance writes still need the user's approval. |
+| Experimental | The firmware interface is present, on a model nobody measured | No firmware call until the user opts in for this laptop. |
+| Unavailable | No provider knows this laptop | The control is disabled with the reason. |
+
+Providers are compiled in, never loaded from a file. [Add support for your laptop](THERMAL-PROVIDERS.md) · [What runs where](COMPATIBILITY.md)
 
 ## Design rules
 

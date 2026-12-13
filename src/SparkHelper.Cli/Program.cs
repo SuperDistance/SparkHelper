@@ -162,6 +162,12 @@ static async Task Status()
 static void PrintMemory(MemoryReport m, bool table)
 {
     Console.WriteLine($"Memory   installed {m.InstalledGB:0} GB | GPU dedicated {F(m.CarveoutGB)} GB (used {F(m.CarveoutUsedGB)}) | OS RAM {m.OsVisibleGB:0.0} GB (free {m.OsAvailableGB:0.0}) | GPU may borrow {F(m.SharedGpuGB)} GB | CPU-only {F(m.CpuOnlyGB)} GB");
+    if (!m.Unified)
+    {
+        // The firmware range and the what-if table describe an RTX Spark carve-out; a discrete GPU has neither.
+        Console.WriteLine("Not a unified-memory GPU: the dedicated memory is separate video memory, so there is no RAM split to plan.");
+        return;
+    }
     var view = AllocationStore.Get(AppConfig.Load(), m);
     var fw = view.Info;
     Console.WriteLine($"Firmware active {fw.ActiveMiB} MiB, requested {fw.CurrentMiB} MiB{(fw.RestartPending ? "  ** RESTART PENDING **" : "")} | range {fw.MinMiB}-{fw.MaxMiB} MiB step {fw.StepMiB} | default {fw.DefaultMiB}" +
@@ -277,7 +283,13 @@ async Task BatteryBoost()
     if (a.Count > 2 || state is not (null or "on" or "off")) throw new ArgumentException("Usage: spark battery-boost [on|off]");
     using var nv = new NvAppClient();
     if (!await nv.ConnectAsync()) throw new InvalidOperationException("NVIDIA app MCP server not found. Is the NVIDIA app running?");
-    if (state is not null) Console.WriteLine(await nv.SetBatteryBoostAsync(state == "on"));
+    if (state is not null)
+    {
+        // The NVIDIA app says whether this laptop has the feature; do not send a change it does not offer.
+        if ((await nv.GetBatteryBoostAsync())?.Supported != true)
+            throw new InvalidOperationException("Battery Boost is not supported on this laptop (reported by the NVIDIA app).");
+        Console.WriteLine(await nv.SetBatteryBoostAsync(state == "on"));
+    }
     var st = await nv.GetBatteryBoostAsync();
     Console.WriteLine(st is null ? "Battery Boost: unavailable" : $"Battery Boost: supported={st.Value.Supported} enabled={st.Value.Enabled}");
 }
@@ -325,11 +337,20 @@ async Task<int> Fan()
             SettingsCommand.NotifyTray();
             Console.WriteLine(result.Message);
             return !legacy && (result.Status is ProfileStepStatus.Failed or ProfileStepStatus.Skipped) ? 3 : 0;
+        case "experimental" when a.Count == 2:
+            Console.WriteLine(ThermalPresetRegistry.BuiltIn.Experimental() is { } experimental
+                ? $"Experimental firmware thermal presets: {(experimental.Enabled ? "on" : "off")}. {experimental.Reason}"
+                : "Not experimental here: this laptop has a validated firmware thermal provider, or none.");
+            return 0;
+        case "experimental" when a.Count == 3 && a[2].ToLowerInvariant() is "on" or "off":
+            Console.WriteLine(ModeManager.SetExperimentalThermalPresets(a[2].Equals("on", StringComparison.OrdinalIgnoreCase)));
+            SettingsCommand.NotifyTray();
+            return 0;
         case "trace":
             await FanTrace();
             return 0;
         default:
-            Console.Error.WriteLine("Usage: spark fan status | preset [[<provider-id>:]<preset-id>] | mode performance|balanced|cool|quiet|adaptive | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
+            Console.Error.WriteLine("Usage: spark fan status | preset [[<provider-id>:]<preset-id>] | mode performance|balanced|cool|quiet|adaptive | experimental [on|off] | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
             return 2;
     }
 }
@@ -579,6 +600,7 @@ void GpuClock()
     uint? max = uint.TryParse(Opt("--max"), out var mx) ? mx : null;
     uint min = uint.TryParse(Opt("--min"), out var mn) ? mn : 0;
     if (!reset && max is null) { Console.WriteLine("usage: spark gpu-clock --max MHz [--min MHz] | --reset"); return; }
+    if (Nvml.GpuHandle() is null) { Console.WriteLine("GPU clock cap unavailable: no NVIDIA GPU answers through NVML on this machine."); return; }
     if (!Elevation.IsElevated)
     {
         var args = new List<string> { "gpu-clock" };

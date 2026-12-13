@@ -34,6 +34,28 @@ public sealed class SustainedRecorder : IDisposable
         if (_csv.BaseStream.Length == 0) _csv.WriteLine(CsvHeader);
     }
 
+    /// <summary>
+    /// Deletes this recorder's own files (telemetry-*.csv, events-*.jsonl) last written more than <paramref name="keepDays"/>
+    /// days ago. Returns how many were removed; 0 days keeps everything. Other files in the folder are never touched.
+    /// </summary>
+    public static int Prune(string folder, int keepDays, DateTime now)
+    {
+        if (keepDays <= 0 || !Directory.Exists(folder)) return 0;
+        int removed = 0;
+        foreach (string pattern in new[] { "telemetry-*.csv", "events-*.jsonl" })
+            foreach (string file in Directory.EnumerateFiles(folder, pattern))
+            {
+                try
+                {
+                    if (now - File.GetLastWriteTime(file) <= TimeSpan.FromDays(keepDays)) continue;
+                    File.Delete(file);
+                    removed++;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* In use or protected: try again tomorrow. */ }
+            }
+        return removed;
+    }
+
     static string? FirstLine(string path)
     {
         try

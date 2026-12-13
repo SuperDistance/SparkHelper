@@ -72,7 +72,36 @@ public sealed class ModeProfile
     /// <summary>Names of the pre-v4 built-in modes, replaced by the tuned profiles.</summary>
     public static readonly string[] LegacyNames = { "Silent", "Balanced", "Turbo" };
 
-    /// <summary>Tuned profiles. Cap values come from the AC sweep in docs/RESEARCH.md.</summary>
+    /// <summary>
+    /// Built-in profiles for a laptop. The tuned set is used only on the model its caps were measured on; every other
+    /// laptop gets <see cref="GenericDefaults"/>. To ship tuned profiles for another model, add a case here together
+    /// with the measurements behind the numbers (docs/RESEARCH.md shows the sweep used for this one).
+    /// </summary>
+    public static List<ModeProfile> DefaultsFor(Sustained.PlatformIdentity identity) =>
+        HpOmniBookX14.Mismatch(identity) is null ? Defaults() : GenericDefaults();
+
+    /// <summary>
+    /// The same three profiles using only settings every Windows laptop has: power mode, energy/performance preference,
+    /// boost mode and cooling policy. No CPU or GPU clock caps and no firmware preset, because those numbers are
+    /// specific to one chip and one firmware.
+    /// </summary>
+    public static List<ModeProfile> GenericDefaults() => new()
+    {
+        new() { Name = "Performance", Description = "Maximum boost, fan first",
+                Overlay = "performance", BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
+        new() { Name = DefaultModeName, Description = "Balanced speed, cooler and quieter",
+                Overlay = "balanced", BoostAc = BoostMode.EfficientAggressive, BoostDc = BoostMode.EfficientEnabled,
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Passive, EppAc = 33, EppDc = 50, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
+        new() { Name = "Battery Saver", Description = "Lowest drain, efficiency first",
+                Overlay = "efficiency", BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled,
+                CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive, EppAc = 80, EppDc = 100, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
+    };
+
+    /// <summary>
+    /// Profiles tuned on the HP OmniBook X 14-ks (RTX Spark N1X). Cap values come from the AC sweep in docs/RESEARCH.md.
+    /// Also the reference set for config migrations.
+    /// </summary>
     public static List<ModeProfile> Defaults() => new()
     {
         new() { Name = "Performance", Description = "No caps, maximum boost",
@@ -241,6 +270,13 @@ public sealed class AppConfig
     /// <summary>HP sustained-performance feature (monitor only by default; see docs/SUSTAINED.md).</summary>
     public Sustained.SustainedSettings Sustained { get; set; } = new();
 
+    /// <summary>
+    /// Opt-in for firmware thermal presets on a laptop their provider was not validated on: the approval key of that
+    /// provider and model (<see cref="ThermalPresetRegistry.Experimental"/>). Null = off, so nothing is read or written
+    /// there. Ignored on a validated laptop.
+    /// </summary>
+    public string? ExperimentalThermalPresets { get; set; }
+
     /// <summary>Experimental GPU undervolt (never applied at startup; see docs/UNDERVOLT.md).</summary>
     public Tuning.UndervoltSettings Undervolt { get; set; } = new();
 
@@ -289,7 +325,7 @@ public sealed class AppConfig
         AppConfig cfg;
         try { cfg = File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath)) : new(); }
         catch { cfg = new(); }
-        if (Migrate(cfg, OriginalSettings.Capture))
+        if (Migrate(cfg, OriginalSettings.Capture, tunedForThisLaptop: () => HpOmniBookX14.Mismatch(Core.Sustained.PlatformIdentity.Current) is null))
         {
             if (locked) cfg.SaveUnlocked();
             else
@@ -307,11 +343,29 @@ public sealed class AppConfig
     /// Brings a config of any older version up to <see cref="CurrentConfigVersion"/>. Pure apart from
     /// <paramref name="capture"/> (Windows defaults) and the v3 CPPC capture. Returns true when anything changed.
     /// </summary>
-    public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture, Func<string, (uint Ac, uint Dc)?>? schemeDefault = null)
+    /// <param name="tunedForThisLaptop">
+    /// Asked on the very first run only. False = the built-in caps were not measured on this laptop: start from
+    /// <see cref="ModeProfile.GenericDefaults"/> with auto-switch off. Null (tests, old callers) keeps the tuned set.
+    /// </param>
+    public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture, Func<string, (uint Ac, uint Dc)?>? schemeDefault = null,
+        Func<bool>? tunedForThisLaptop = null)
     {
         if (cfg.Modes.Count == 0) cfg.Modes = ModeProfile.Defaults();
         bool dirty = false;
-        if (cfg.Originals is null) { cfg.Originals = capture(); cfg.ConfigVersion = CurrentConfigVersion; dirty = true; }
+        if (cfg.Originals is null)
+        {
+            // First run. The tuned caps (CPU 1800–3000 MHz, GPU 900–1500 MHz, HP Performance preset) belong to one
+            // laptop. Elsewhere start from the universal profiles and leave auto-switch off, so nothing is applied on
+            // unplug before the user has looked at the profiles.
+            if (cfg.ConfigVersion == 0 && tunedForThisLaptop?.Invoke() == false)
+            {
+                cfg.Modes = ModeProfile.GenericDefaults();
+                cfg.AutoSwitch = false;
+            }
+            cfg.Originals = capture();
+            cfg.ConfigVersion = CurrentConfigVersion;
+            dirty = true;
+        }
         if (cfg.ConfigVersion < 2)
         {
             // v2: cooling policy per mode. Fill it into the built-in modes the user hasn't customised it for.

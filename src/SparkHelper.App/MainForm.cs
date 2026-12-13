@@ -32,6 +32,8 @@ internal sealed class MainForm : Form
     AdvancedForm? _advanced;
     SustainedForm? _sustainedForm;
     SustainedHost? _sustained;
+    Caption _memCaption = null!;
+    FlatButton _plan = null!;
     DateTime _memRefreshed, _lastStallCheck = DateTime.Now, _lastStallSeen = DateTime.Now;
     SensorSnapshot? _last;
     const int HotkeyId = 0x5348;
@@ -167,10 +169,10 @@ internal sealed class MainForm : Form
         _power = Add(new StatTile { Caption = "Battery" }, P + tw + 8, 314, tw, 64);
         _spark = Add(new Sparklines { BackColor = Theme.Bg, ForeColor = Theme.Fg, TabStop = false }, P, 386, W, 52);
 
-        Add(new Caption("Unified memory"), P, 448, 200, 16);
+        _memCaption = Add(new Caption("Unified memory"), P, 448, 200, 16);
         _mem = Add(new StatTile { Caption = "GPU dedicated" }, P, 466, W - 96, 64);
-        var plan = Add(new FlatButton { Text = "Plan split…" }, P + W - 88, 466, 88, 64);
-        plan.Click += (_, _) => { using var f = new MemoryPlannerForm(Cfg); f.ShowDialog(this); };
+        _plan = Add(new FlatButton { Text = "Plan split…" }, P + W - 88, 466, 88, 64);
+        _plan.Click += (_, _) => { using var f = new MemoryPlannerForm(Cfg); f.ShowDialog(this); };
 
         Add(new Caption("Quick"), P, 540, 200, 16);
         int pw = (W - 16) / 3;
@@ -807,6 +809,8 @@ internal sealed class MainForm : Form
         else
             _cpu.Set(F(c.UtilPct), "%", $"P {F(c.PCoreUtilPct)}% · E {F(c.ECoreUtilPct)}% · {F(c.FreqMHz)} MHz");
         _gpu.Set(F(g?.PowerW, "0.0"), "W", g is null ? "n/a" : $"{g.ClockMHz} MHz · {g.UtilPct}% · {g.TempC}°C · P{g.PState}");
+        // "SoC" only where a provider knows which zone that is; elsewhere this is simply the hottest ACPI zone.
+        _soc.Caption = _sustained is { Support.Provider: null } ? "Hottest thermal zone" : "SoC temperature";
         _soc.Set(F(s.MaxThermalC, "0"), "°C", string.Join(" · ", s.ThermalZonesC.Select(z => $"{z.Key.Replace(@"\_TZ.", "")} {z.Value:0}")),
             s.MaxThermalC >= 90 ? Theme.Warn : null);
         if (b?.SystemDrawW is double sys)
@@ -830,10 +834,23 @@ internal sealed class MainForm : Form
         {
             _memRefreshed = DateTime.Now;
             var m = UnifiedMemory.Read(g);
-            var fw = AllocationStore.Get(Cfg, m).Info;
-            _mem.Set(F(m.CarveoutGB, "0.0"), "GB",
-                $"Windows {m.OsVisibleGB:0.0} GB · GPU may borrow {F(m.SharedGpuGB, "0.0")} GB" + (fw.RestartPending ? $" · RESTART → {fw.CurrentMiB / 1024.0:0.#} GB" : ""),
-                fw.RestartPending ? Theme.Warn : null);
+            // The split planner and the firmware range describe an RTX Spark carve-out. With a discrete GPU the tile
+            // shows its video memory and the planner is off.
+            _memCaption.Text = m.Unified ? "Unified memory" : "GPU memory";
+            _mem.Caption = m.Unified ? "GPU dedicated" : "Video memory";
+            if (_plan.Enabled != m.Unified)
+            {
+                _plan.Enabled = m.Unified;
+                _tips.SetToolTip(_plan, m.Unified ? null : "Only for unified-memory (RTX Spark) laptops, where the GPU's memory is carved out of system RAM.");
+            }
+            if (m.Unified)
+            {
+                var fw = AllocationStore.Get(Cfg, m).Info;
+                _mem.Set(F(m.CarveoutGB, "0.0"), "GB",
+                    $"Windows {m.OsVisibleGB:0.0} GB · GPU may borrow {F(m.SharedGpuGB, "0.0")} GB" + (fw.RestartPending ? $" · RESTART → {fw.CurrentMiB / 1024.0:0.#} GB" : ""),
+                    fw.RestartPending ? Theme.Warn : null);
+            }
+            else _mem.Set(F(m.CarveoutGB, "0.0"), "GB", $"Windows {m.OsVisibleGB:0.0} GB · GPU may borrow {F(m.SharedGpuGB, "0.0")} GB");
             UpdateSubtitle();
         }
     }

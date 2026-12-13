@@ -1,4 +1,5 @@
 using SparkHelper.Core.Power;
+using SparkHelper.Core.Sustained;
 
 namespace SparkHelper.Core.Platform;
 
@@ -9,7 +10,18 @@ public sealed record ThermalPreset(string Id, string Label, string? Warning = nu
 
 public sealed record ThermalPresetProvider(string Id, string Label, IReadOnlyList<ThermalPreset> Presets, string DefaultPresetId);
 
-public enum ThermalPresetResolutionStatus { Resolved, Unavailable, Ambiguous, ProviderMismatch, UnknownPreset, DetectionFailed }
+public enum ThermalPresetResolutionStatus
+{
+    Resolved, Unavailable, Ambiguous, ProviderMismatch, UnknownPreset, DetectionFailed,
+    /// <summary>The provider's interface is present, but on a laptop it was not validated on and the user has not opted in.</summary>
+    ExperimentalNotEnabled,
+}
+
+/// <summary>
+/// A provider found on a laptop its preset values were not validated on. Nothing is read or written through it until
+/// the user enables it for this laptop (<see cref="ApprovalKey"/> is what gets stored).
+/// </summary>
+public sealed record ThermalExperimentalState(ThermalPresetProvider Provider, string Reason, string ApprovalKey, bool Enabled);
 
 public sealed record ThermalPresetResolution(
     ThermalPresetResolutionStatus Status, ThermalPresetProvider? Provider, ThermalPreset? Preset, string Message)
@@ -23,7 +35,14 @@ public sealed record ThermalPresetResolution(
 internal interface IThermalPresets
 {
     ThermalPresetProvider Description { get; }
+    /// <summary>The firmware interface exists. Cheap, read-only, no administrator rights.</summary>
     bool IsPresent { get; }
+    /// <summary>
+    /// Null when the preset values were validated on this exact laptop. Otherwise one sentence naming the laptop they
+    /// were validated on: the registry then treats the provider as experimental and calls nothing until the user opts
+    /// in. An interface being present says nothing about what its values do on another model.
+    /// </summary>
+    string? Unvalidated(PlatformIdentity identity);
     string? ParseAlias(string word) => null;
     string? ReadCurrentId();
     ProfileApplyStep Apply(string presetId);
@@ -32,12 +51,23 @@ internal interface IThermalPresets
 /// <summary>Discovers the local firmware provider and validates selections before normal firmware operations.</summary>
 public sealed class ThermalPresetRegistry
 {
-    public static ThermalPresetRegistry BuiltIn { get; } = new(new HpThermalPresets());
+    /// <summary>The providers compiled into SparkHelper. To support another vendor, add its provider to this list.</summary>
+    public static ThermalPresetRegistry BuiltIn { get; } = new(
+        () => PlatformIdentity.Current,
+        key => string.Equals(Config.AppConfig.Load().ExperimentalThermalPresets, key, StringComparison.Ordinal),
+        new HpThermalPresets());
 
     readonly IThermalPresets[] _providers;
+    readonly Func<PlatformIdentity> _identity;
+    readonly Func<string, bool> _experimentalEnabled;
 
-    internal ThermalPresetRegistry(params IThermalPresets[] providers)
+    /// <summary>For tests: an unknown laptop on which nothing experimental is enabled.</summary>
+    internal ThermalPresetRegistry(params IThermalPresets[] providers) : this(() => PlatformIdentity.Unknown, _ => false, providers) { }
+
+    internal ThermalPresetRegistry(Func<PlatformIdentity> identity, Func<string, bool> experimentalEnabled, params IThermalPresets[] providers)
     {
+        _identity = identity;
+        _experimentalEnabled = experimentalEnabled;
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var provider in providers)
         {
@@ -50,6 +80,32 @@ public sealed class ThermalPresetRegistry
         }
         _providers = providers.ToArray();
     }
+
+    /// <summary>
+    /// Non-null when the one provider present here was not validated on this laptop: why, and whether the user enabled
+    /// it. Null on a validated laptop, with no provider, and when detection fails.
+    /// </summary>
+    public ThermalExperimentalState? Experimental()
+    {
+        try
+        {
+            var present = _providers.Where(provider => provider.IsPresent).Take(2).ToArray();
+            return present.Length == 1 ? ExperimentalFor(present[0]) : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    ThermalExperimentalState? ExperimentalFor(IThermalPresets backend)
+    {
+        var identity = _identity();
+        if (backend.Unvalidated(identity) is not string reason) return null;
+        string key = ApprovalKey(backend.Description.Id, identity);
+        return new(backend.Description, reason, key, _experimentalEnabled(key));
+    }
+
+    /// <summary>Ties an opt-in to one provider on one laptop model, so a copied config.json enables nothing elsewhere.</summary>
+    internal static string ApprovalKey(string providerId, PlatformIdentity identity) =>
+        $"{providerId}|{identity.Manufacturer}|{identity.Model}|{identity.Board}";
 
     /// <summary>Resolves a saved selection. A null selection requests the local provider's default.</summary>
     public ThermalPresetResolution Resolve(ThermalPresetSelection? selection) => ResolveLocal(selection).Resolution;
@@ -122,6 +178,15 @@ public sealed class ThermalPresetRegistry
 
         var backend = providers[0];
         var provider = backend.Description;
+        ThermalExperimentalState? experimental;
+        try { experimental = ExperimentalFor(backend); }
+        catch (Exception e)
+        {
+            return (null, new(ThermalPresetResolutionStatus.DetectionFailed, null, null, $"Firmware thermal provider detection failed: {e.Message.Trim()}"));
+        }
+        if (experimental is { Enabled: false })
+            return (null, new(ThermalPresetResolutionStatus.ExperimentalNotEnabled, provider, null,
+                $"{experimental.Reason} Nothing is read or written until you enable experimental firmware presets (Tuning & settings, or 'spark fan experimental on')."));
         if (selection is not null && !Matches(provider.Id, selection.ProviderId))
             return (null, new(ThermalPresetResolutionStatus.ProviderMismatch, provider, null,
                 $"Saved firmware provider '{selection.ProviderId}' does not match this laptop's '{provider.Id}' provider."));

@@ -21,6 +21,8 @@ internal sealed class AdvancedForm : Form
     Label _maxAcLbl = null!, _maxDcLbl = null!, _eppLbl = null!, _gpuProfile = null!, _helperLbl = null!, _coolLbl = null!, _fanProfile = null!, _batLbl = null!, _status = null!;
     ComboBox _boost = null!, _coolAc = null!, _coolDc = null!, _thermalPreset = null!;
     Label _thermalPresetStatus = null!;
+    FlatButton _thermalExperimental = null!;
+    bool _gpuCapAvailable;
     NumericUpDown _freq = null!, _gpuMax = null!;
     PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!, _noSleep = null!;
 
@@ -137,6 +139,9 @@ internal sealed class AdvancedForm : Form
         cap.Click += async (_, _) => await RunTuningAsync(() => SetGpuCapAsync((uint)_gpuMax.Value));
         var uncap = Add(new FlatButton { Text = "Remove clock cap" }, R + 170, 111, 160, 28);
         uncap.Click += async (_, _) => await RunTuningAsync(() => SetGpuCapAsync(0));
+        // The cap is an NVML call: without an NVIDIA GPU there is nothing to cap, so the controls say so instead of failing later.
+        _gpuCapAvailable = caps.GpuPresent;
+        _gpuMax.Enabled = cap.Enabled = uncap.Enabled = _gpuCapAvailable;
         _helperLbl = Text9("", R, 145, 160, 28);
         var inst = Add(new FlatButton { Text = "Install helper" }, R + 170, 143, 80, 28);
         inst.Click += async (_, _) => await RunTuningAsync(() => HelperAsync("install"));
@@ -160,6 +165,22 @@ internal sealed class AdvancedForm : Form
             AccessibleDescription = "Saves to the active profile and requests a firmware change.",
             DisplayMember = nameof(ThermalPreset.Label), DropDownWidth = CW,
             DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, R + 152, 396, CW - 152, 24);
+        // Shown in place of the list on a laptop the firmware provider was not validated on, until the user opts in.
+        _thermalExperimental = Add(new FlatButton { Text = "Enable (experimental)…", Visible = false,
+            AccessibleName = "Enable experimental firmware thermal presets" }, R + 152, 394, CW - 152, 28);
+        _thermalExperimental.Click += (_, _) =>
+        {
+            if (ThermalPresetRegistry.BuiltIn.Experimental() is not { Enabled: false } experimental) { ReloadCooling(); return; }
+            if (MessageBox.Show(this,
+                    experimental.Reason + "\n\nEnabling this lets SparkHelper read and write the firmware thermal preset on this laptop. " +
+                    "A preset can change the fan curve and the power limits, and nobody has checked what each one does on this model. " +
+                    "Turn it off again with 'spark fan experimental off'.\n\nEnable experimental firmware thermal presets?",
+                    "Experimental firmware thermal presets", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+            Status(ModeManager.SetExperimentalThermalPresets(true), warning: true);
+            _main.Cfg = AppConfig.Load();
+            ReloadCooling();
+        };
         _thermalPresetStatus = Text9("", R, 423, CW, 42, dim: true);
         _thermalPresetStatus.AutoEllipsis = true;
         _thermalPreset.SelectionChangeCommitted += async (_, _) =>
@@ -281,11 +302,15 @@ internal sealed class AdvancedForm : Form
     {
         var registry = ThermalPresetRegistry.BuiltIn;
         var local = registry.Resolve(null);
+        var experimental = registry.Experimental();
         int version = ++_thermalReadbackVersion;
         _thermalProviderId = local.Provider?.Id;
         _thermalPreset.Items.Clear();
-        _thermalPreset.Enabled = !_thermalBusy && mode is not null && local.Provider is not null;
-        if (local.Provider is not { } provider)
+        bool needsOptIn = local.Status == ThermalPresetResolutionStatus.ExperimentalNotEnabled;
+        _thermalExperimental.Visible = needsOptIn;
+        _thermalPreset.Visible = !needsOptIn;
+        _thermalPreset.Enabled = !_thermalBusy && mode is not null && local.Provider is not null && !needsOptIn;
+        if (needsOptIn || local.Provider is not { } provider)
         {
             _thermalPresetStatus.Text = local.Message;
             return;
@@ -294,7 +319,7 @@ internal sealed class AdvancedForm : Form
         _thermalPreset.Items.AddRange(provider.Presets.Cast<object>().ToArray());
         var saved = mode is null ? null : registry.Resolve(mode.ThermalPreset);
         _thermalPreset.SelectedItem = saved?.Preset;
-        string suffix = saved is { Preset: null } ? $"\n{saved.Message}" : "";
+        string suffix = (experimental is { Enabled: true } ? " · experimental on this model" : "") + (saved is { Preset: null } ? $"\n{saved.Message}" : "");
         if (!Elevation.IsElevated)
         {
             _thermalPresetStatus.Text = $"{provider.Label} · run elevated to read the live preset{suffix}";
@@ -347,6 +372,7 @@ internal sealed class AdvancedForm : Form
         var profile = Cfg.Find(Cfg.CurrentMode);
         var cap = profile?.GpuMaxClockMHz;
         _gpuMax.Value = cap is uint mhz && mhz > 0 ? Math.Clamp(mhz, _gpuMax.Minimum, _gpuMax.Maximum) : _gpuMax.Maximum;
+        if (!_gpuCapAvailable) { _gpuProfile.Text = "No NVIDIA GPU answers through NVML here, so there is no clock to cap."; return; }
         _gpuProfile.Text = profile is null ? "Select a profile to save a cap. You can also apply a one-time cap."
             : $"{profile.Name} · {(cap is null ? "no saved clock setting" : cap == 0 ? "saved as uncapped" : $"saved cap {cap} MHz")}";
     }

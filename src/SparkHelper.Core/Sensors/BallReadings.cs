@@ -6,7 +6,7 @@ namespace SparkHelper.Core.Sensors;
 /// <remarks>
 /// CPU W is the CPU cores only and GPU W is the GPU rail from NVML. Neither covers the memory, the SoC fabric, the screen,
 /// the SSD, Wi-Fi or conversion losses, so on battery the gauge's whole-laptop draw is well above CPU+GPU+NPU
-/// (about 9 W more at idle, about 33 W more while Basalt decodes, when the memory streams the weights).
+/// (about 9 W more at idle, about 33 W more during LLM decoding, when the memory streams the weights).
 /// </remarks>
 public sealed record BallReadings(double? TotalW, string TotalLabel, double? CpuW, double? GpuW, double? TempC)
 {

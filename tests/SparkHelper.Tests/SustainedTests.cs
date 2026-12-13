@@ -13,7 +13,16 @@ static class Fake
         new(T0.AddSeconds(sec), ac, gpuW, mhz, util, 70, pstate, reasons, 10, 1, soc, soc is null ? null : @"\_TZ.TSOC");
 
     public static PlatformIdentity Omnibook(string bios = "F.06", string? dsdt = "1b7cdbc1c80179f7aa00", string arch = "Arm64", string board = "8F22") =>
-        new("HP", "HP OmniBook X Laptop 14-ks000", board, bios, "Windows 11 build 28000", arch, "621.24", true, dsdt);
+        new("HP", "HP OmniBook X Laptop 14-ks000", board, bios, "Windows 11 build 28000", arch, "621.24", HpInterfaces, dsdt);
+
+    public static readonly IReadOnlySet<string> HpInterfaces = new HashSet<string> { SparkHelper.Core.Platform.HpThermalProfile.InterfaceId };
+
+    /// <summary>Another HP laptop with the same BIOS WMI class: nothing HP-specific was validated on it.</summary>
+    public static PlatformIdentity OtherHp() => Omnibook() with { Model = "HP EliteBook X G1a 14", Board = "8D7C", Architecture = "X64", DsdtSha256 = null };
+
+    /// <summary>A laptop from another maker, with no firmware interface SparkHelper knows.</summary>
+    public static PlatformIdentity OtherMaker() =>
+        new("Micro-Star", "Prestige N16", "MS-15P1", "E15P1.104", "Windows 11 build 28000", "Arm64", "621.24", SparkHelper.Core.Platform.FirmwareInterfaces.None);
 }
 
 sealed class FakeReasserter : IProfileReasserter
@@ -97,7 +106,7 @@ public class CompatibilityTests
         Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook(board: "8F23")).Level);
         Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook(arch: "X64")).Level);
         Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook() with { Manufacturer = "Micro-Star", Model = "Prestige N16" }).Level);
-        Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook() with { HpThermalInterface = false }).Level);
+        Assert.Equal(CompatibilityLevel.Unsupported, HpN1xCompatibility.Evaluate(Fake.Omnibook() with { Interfaces = SparkHelper.Core.Platform.FirmwareInterfaces.None }).Level);
     }
 
     [Theory]
@@ -568,7 +577,7 @@ public class ControllerTests
     }
 
     /// <summary>
-    /// Shape of Basalt ab24 (16K prefill, 2026-11-26): ~7.2 s per prompt, ~3 s idle, a 10.4-s cycle that drifts against the
+    /// Shape of a 16K LLM prefill benchmark (2026-11-26): ~7.2 s per prompt, ~3 s idle, a 10.4-s cycle that drifts against the
     /// 2-s sampling. The first busy sample is a ~70 W spike, the last a ~50 W ramp-down; the prompt itself runs a flat 60 W.
     /// </summary>
     static SustainedSample Prefill(double t, double steadyW = 60)
@@ -600,6 +609,23 @@ public class ControllerTests
         var v = p.Verify(before, after, null);
         Assert.Null(v.Recovered);
         Assert.Contains("Nothing to recover", v.Message);
+    }
+
+    [Fact]
+    public void WriteAtAFullShareWithTheLimitBitSetIsNotAFailure()
+    {
+        // 2026-12-09 08:54–08:59: "no recovery: GPU 47 → 49 W, 0x400 100% → 100%" and two more like it faulted the
+        // controller. At 46–49 W the bit is not the floor a re-send lifts.
+        var p = new HpN1xSustainedProvider();
+        var before = Enumerable.Range(0, 8).Select(i => Fake.S(2 * i, 47, reasons: 0x400, mhz: 2290)).ToList();
+        var after = Enumerable.Range(0, 11).Select(i => Fake.S(20 + 2 * i, 49, reasons: 0x400, mhz: 2290)).ToList();
+        var v = p.Verify(before, after, null);
+        Assert.Null(v.Recovered);
+        Assert.True(v.NothingToRecover);
+        Assert.Contains("already had a full share", v.Message);
+        // Losing power after the write is still a failure, at any starting power.
+        var worse = Enumerable.Range(0, 11).Select(i => Fake.S(20 + 2 * i, 41, reasons: 0x400, mhz: 2290)).ToList();
+        Assert.False(p.Verify(before, worse, null).Recovered);
     }
 
     [Fact]
@@ -721,6 +747,20 @@ public class ControllerTests
         var (c2, w2) = Make();
         Feed(c2, 0, 60, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
         Assert.Equal(0, w2.Starts);
+    }
+
+    [Fact]
+    public void GaugeReSyncIsReportedAsAStepNotAsADischargeRate()
+    {
+        // 2026-12-09 16:48: the gauge held 77,734 mWh all day, then showed 73,444 in the next sample. The log said
+        // "lost 4290 mWh in 88 s" (175 W). The hold is right (the pack had been discharging); the rate was not.
+        var (c, w) = Make();
+        Feed(c, 0, 60, t => Idle(t) with { BatteryChargeW = 0, BatteryDischargeW = 0, BatteryMwh = 77734 });
+        Feed(c, 60, 64, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 0, BatteryMwh = 73444 });
+        Assert.Contains("one step", c.StateReason);
+        Assert.DoesNotContain(" s on AC", c.StateReason);
+        Feed(c, 64, 120, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 0, BatteryMwh = 73444 });
+        Assert.Equal(0, w.Starts);
     }
 
     [Fact]

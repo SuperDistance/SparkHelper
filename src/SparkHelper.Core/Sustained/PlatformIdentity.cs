@@ -4,11 +4,29 @@ using SparkHelper.Core.Sensors;
 
 namespace SparkHelper.Core.Sustained;
 
-/// <summary>Who this machine is, read through Windows CIM/WMI (no admin rights needed).</summary>
+/// <summary>
+/// Who this machine is, read through Windows CIM/WMI (no admin rights needed). Vendor-neutral: a provider that depends
+/// on a firmware interface registers a presence check in <see cref="Platform.FirmwareInterfaces"/> and tests it with
+/// <see cref="Has"/>, so tests can describe any laptop without touching hardware.
+/// </summary>
 public sealed record PlatformIdentity(
     string? Manufacturer, string? Model, string? Board, string? BiosVersion,
-    string OsVersion, string Architecture, string? NvidiaDriver, bool HpThermalInterface, string? DsdtSha256 = null)
+    string OsVersion, string Architecture, string? NvidiaDriver, IReadOnlySet<string> Interfaces, string? DsdtSha256 = null)
 {
+    static readonly Lazy<PlatformIdentity> Cached = new(Read);
+
+    /// <summary>Read once per process: model, board and firmware interfaces do not change while Windows runs.</summary>
+    public static PlatformIdentity Current => Cached.Value;
+
+    /// <summary>Nothing known. Every provider treats it as a laptop it does not support.</summary>
+    public static PlatformIdentity Unknown { get; } = new(null, null, null, null, "", "", null, Platform.FirmwareInterfaces.None);
+
+    /// <summary>True when the firmware interface with this ID (see <see cref="Platform.FirmwareInterfaces"/>) is present.</summary>
+    public bool Has(string firmwareInterface) => Interfaces.Contains(firmwareInterface);
+
+    /// <summary>"HP HP OmniBook X Laptop 14-ks000 (board 8F22)".</summary>
+    public string Describe() => $"{Manufacturer ?? "unknown maker"} {Model ?? "unknown model"} (board {Board ?? "unknown"})";
+
     public static PlatformIdentity Read() => new(
         Wmi.First("Win32_ComputerSystem", "Manufacturer"),
         Wmi.First("Win32_ComputerSystem", "Model"),
@@ -17,7 +35,7 @@ public sealed record PlatformIdentity(
         OsBuild(),
         RuntimeInformation.OSArchitecture.ToString(),
         Nvml.Available ? Nvml.DriverVersion() : null,
-        Platform.HpThermalProfile.IsPresent,
+        Platform.FirmwareInterfaces.Detect(),
         DsdtHash());
 
     /// <summary>
@@ -59,67 +77,17 @@ public sealed record PlatformIdentity(
 
 public enum CompatibilityLevel
 {
-    /// <summary>Not the HP OmniBook X 14 N1X: read-only, controls unavailable.</summary>
+    /// <summary>Not a laptop this provider knows: read-only, controls unavailable.</summary>
     Unsupported,
-    /// <summary>Right model, but a BIOS whose STPS behaviour has not been checked: read-only by default.</summary>
+    /// <summary>The right model, but firmware whose behaviour the provider has not checked: read-only.</summary>
     UnverifiedFirmware,
-    /// <summary>Model, board and BIOS whose DSDT/STPS path and decline were checked.</summary>
+    /// <summary>Model, board and firmware on which the provider's write path and its effect were checked.</summary>
     Validated,
 }
 
 public sealed record Compatibility(CompatibilityLevel Level, string Reason)
 {
     public bool ControlAllowed => Level == CompatibilityLevel.Validated;
-}
-
-/// <summary>
-/// Hardware gate for any firmware write. Only the exact HP OmniBook X 14 (board 8F22) with a BIOS whose
-/// <c>\_SB.WMID.STPS</c> handler was read from its DSDT is validated; everything else stays monitor-only.
-/// </summary>
-public static class HpN1xCompatibility
-{
-    /// <summary>
-    /// Firmware whose DSDT STPS handler (WMI 0x4C write) was read and whose power-policy decline was reproduced on Windows:
-    /// BIOS version → SHA-256 of its DSDT. F.06 (2026-10-15): test unit, decline reproduced 2026-11-22 (docs/SUSTAINED.md).
-    /// </summary>
-    public static readonly IReadOnlyDictionary<string, string> ValidatedFirmware = new Dictionary<string, string>
-    {
-        ["F.06"] = "1b7cdbc1c80179f7",   // prefix of the DSDT SHA-256; see DsdtMatches
-    };
-    /// <summary>Reported by others with the same behaviour (issue #1521: F.02, F.06; spark-dashboard: F.05), not checked here.</summary>
-    public static readonly string[] ReportedBios = { "F.02", "F.05" };
-
-    static bool DsdtMatches(string? sha, string expectedPrefix) => sha?.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase) == true;
-
-    public static Compatibility Evaluate(PlatformIdentity id)
-    {
-        bool hp = id.Manufacturer?.Contains("HP", StringComparison.OrdinalIgnoreCase) == true;
-        bool model = id.Model?.Contains("OmniBook X", StringComparison.OrdinalIgnoreCase) == true &&
-                     id.Model.Contains("14-ks", StringComparison.OrdinalIgnoreCase);
-        if (!hp || !model)
-            return new(CompatibilityLevel.Unsupported, $"Not an HP OmniBook X 14-ks ({id.Manufacturer} {id.Model}); monitor only.");
-        if (!string.Equals(id.Board?.Trim(), "8F22", StringComparison.OrdinalIgnoreCase))
-            return new(CompatibilityLevel.Unsupported, $"Board {id.Board ?? "unknown"} is not 8F22; monitor only.");
-        if (!id.Architecture.Equals("Arm64", StringComparison.OrdinalIgnoreCase))
-            return new(CompatibilityLevel.Unsupported, $"{id.Architecture} OS; the N1X controls need native Windows on Arm.");
-        if (!id.HpThermalInterface)
-            return new(CompatibilityLevel.Unsupported, "HP BIOS WMI interface (root\\wmi hpqBIntM) not found; monitor only.");
-        string bios = NormalizeBios(id.BiosVersion);
-        if (ValidatedFirmware.TryGetValue(bios, out var dsdt))
-            return DsdtMatches(id.DsdtSha256, dsdt)
-                ? new(CompatibilityLevel.Validated, $"HP OmniBook X 14 (8F22), BIOS {bios}, DSDT {id.DsdtSha256![..16]}: STPS path verified.")
-                : new(CompatibilityLevel.UnverifiedFirmware, $"BIOS {bios} but a different DSDT ({id.DsdtSha256?[..Math.Min(16, id.DsdtSha256.Length)] ?? "unreadable"}); monitor only.");
-        string note = ReportedBios.Contains(bios) ? " (reported to behave the same on Linux, not verified here)" : "";
-        return new(CompatibilityLevel.UnverifiedFirmware, $"BIOS {id.BiosVersion ?? "unknown"} not verified{note}; monitor only.");
-    }
-
-    /// <summary>"F.05", "F.05 " or "HP F.05 (01/07/2026)" → "F.05".</summary>
-    public static string NormalizeBios(string? bios)
-    {
-        if (string.IsNullOrWhiteSpace(bios)) return "";
-        var m = System.Text.RegularExpressions.Regex.Match(bios, @"\b([A-Z])\.(\d{2})\b");
-        return m.Success ? $"{m.Groups[1].Value}.{m.Groups[2].Value}" : bios.Trim();
-    }
 }
 
 /// <summary>Small CIM helpers; every failure reads as "unavailable".</summary>

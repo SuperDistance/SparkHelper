@@ -5,6 +5,8 @@ namespace SparkHelper.Core.Tuning;
 
 public sealed record GpuTuningCaps(bool PowerLimit, bool VfOffset, bool ClockLock, uint MinMHz, uint MaxMHz, NvApiPstates? Pstates)
 {
+    /// <summary>An NVIDIA GPU answers through NVML. Without one there is no clock cap to offer.</summary>
+    public bool GpuPresent { get; init; }
     /// <summary>Clock offsets (OC / curve undervolt) become usable only when a driver opens a non-zero range.</summary>
     public bool OffsetsUnlocked => VfOffset || Pstates?.AnyOffsetAllowed == true;
     public bool VoltageControl => Pstates?.VoltageDomains > 0;
@@ -27,7 +29,7 @@ public static class GpuTuning
         bool vf = NvmlApi.nvmlDeviceGetGpcClkMinMaxVfOffset(h, out int vmin, out int vmax) == 0 && (vmin != 0 || vmax != 0);
         uint min = 0, max = 0;
         bool range = NvmlApi.nvmlDeviceGetMinMaxClockOfPState(h, 0, 0, out min, out max) == 0;
-        return new(pl, vf, range, min, max, NvApi.ReadPstates());
+        return new(pl, vf, range, min, max, NvApi.ReadPstates()) { GpuPresent = true };
     }
 
     public const int TimedOut = -2;
@@ -42,6 +44,8 @@ public static class GpuTuning
     public static int LockClocks(uint minMHz, uint maxMHz)
     {
         if (Nvml.GpuHandle() is not IntPtr h) return -1;
+        // The driver's own range when it answers. The fallback is the N1X range (208–3003 MHz), for the moments its
+        // power-gated GPU does not report one; on another GPU the driver still validates what it is given.
         uint lo = 208, hi = 3003;
         if (NvmlApi.nvmlDeviceGetMinMaxClockOfPState(h, 0, 0, out uint mn, out uint mx) == 0 && mx > 0) { lo = mn; hi = mx; }
         maxMHz = Math.Clamp(maxMHz, lo, hi);

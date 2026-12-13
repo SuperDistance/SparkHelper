@@ -11,9 +11,48 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   re-send restores the full budget, but under load the decline restarts ~20 s later; re-sends every 30 s held 53–55 W
   where a single one fell to 41 W within 3 min. A keep-alive write that changes nothing is logged as held, not failed.
 - `spark sustained resend` (one re-send now, same guards) and `spark sustained guard --rate N --keepalive on|off`.
+- Support levels for laptop-specific features: **validated** (measured on this exact model), **experimental** (the
+  firmware interface is present on a model nobody measured: no firmware call until the user opts in for that laptop)
+  and **unavailable**. `spark fan experimental [on|off]` and **Tuning & settings → Display & fan → Enable
+  (experimental)…** give the opt-in, which is stored with the provider, maker, model and board.
+- A worked example of both provider types (`tests/SparkHelper.Tests/Examples/ExampleLaptopProviders.cs`), compiled and
+  tested on every build, and a rewritten provider guide (docs/THERMAL-PROVIDERS.md). `PlatformIdentity` is now
+  vendor-neutral: providers register a firmware-interface check in `FirmwareInterfaces` instead of adding a field.
+- Sustained telemetry retention: files older than 30 days are deleted once a day (`KeepLogDays`, 0 = keep everything).
+
+### Changed
+
+- HP firmware thermal presets are validated only on the HP OmniBook X 14-ks (board 8F22). Until now they were used on
+  any laptop with HP's BIOS WMI class, which most HP laptops have: profile switches, the helper at every logon and
+  resume, Restore and Exit all wrote command 0x4C there. On other HP models they are now experimental and off by
+  default. Nothing changes on the OmniBook.
+- First run on any other laptop starts with generic profiles (Windows power mode, energy preference, boost and cooling
+  policy only: no CPU or GPU clock caps, no firmware preset) and with auto-switch off. The tuned caps were measured on
+  one laptop and were applied everywhere, including automatically on unplug.
+- The GPU clock cap controls are disabled with a reason when no NVIDIA GPU answers through NVML, and `spark gpu-clock`
+  says so instead of asking for elevation first. `spark battery-boost on|off` checks that the NVIDIA app reports the
+  feature as supported.
+- The unified-memory tile and planner are enabled only when the GPU's memory is carved out of system RAM; with a
+  discrete GPU the tile shows video memory. The temperature tile reads "Hottest thermal zone" unless a provider knows
+  which zone is the SoC. `spark probe` lists HP firmware probes only on HP firmware.
+- Battery temperature is read only through the sustained provider that recognizes the laptop (it was an HP firmware
+  call on any HP laptop). When no sustained provider matches, the message keeps each provider's reason.
+- Efficiency-mode suggestions list only OneDrive.
 
 ### Fixed
 
+- Sustained performance, from the logs since the last fix (2026-12-09): three re-sends at 46–49 W with the 0x400 bit
+  set changed nothing ("GPU 47 → 49 W, 0x400 100 % → 100 %") and were counted as failures, which faulted the
+  controller again. A write made at a full share (≥ 45 W) that loses no power is now logged as held whether or not the
+  bit is set. Losing power after a write still counts as a failure.
+- Charger guard: when the battery gauge re-synced in one step (77,734 → 73,444 mWh between two samples, after holding
+  its full reading all day) the log said "the battery lost 4290 mWh in 88 s", which is 175 W. It now says the gauge
+  dropped in one step. The hold itself was right and is unchanged.
+- Tuning helper log: under load the app starts a helper run every 2 minutes to read the battery temperature, and each
+  run logged two "already active" lines: 97 % of a 1 MB log. Runs that change nothing are now logged at most once an
+  hour, and the log rotates to `tuning-helper.log.1` at 1 MB.
+- Sustained telemetry was never deleted (about 5 MB a day, 100 MB after 20 days). See `KeepLogDays` above.
+- A request file left by a version before the provider registry (`sustained-request.json`) is removed.
 - Sustained performance: the controller no longer faults on writes that had nothing to recover, and no longer stays
   faulted for hours under a continuous load. In the logs from 12-07 to 12-09, 68 of the 83 minutes the GPU spent
   power-limited (0x400) in episodes of 30 s or more, at ~23 W, were spent in FAULT. Six of the eight "failures" before
@@ -22,7 +61,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   on 12-07); it now also re-arms after 20 min of load (`AutoRearmBusyMin`), doubling the wait after each repeat.
 - Hover ball and System draw card: the power readout no longer looks like it doesn't add up on battery. The total
   is the battery gauge (the whole laptop), while CPU W covers only the CPU cores and GPU W only the GPU rail. While
-  Basalt decoded on battery the gauge read 45 W against 12 W for CPU+GPU+NPU. The tooltip and card now show the
+  an LLM decoded on battery the gauge read 45 W against 12 W for CPU+GPU+NPU. The tooltip and card now show the
   difference as "not metered" (memory, SoC fabric, screen, SSD, Wi-Fi, losses), and on AC the sum is labelled
   "cpu+gpu" instead of "soc", because it never included the memory or the rest of the SoC. The Sustained window,
   `spark sustained status`, the bench table and the diagnostics notes now call the same sum "CPU+GPU+NPU" instead of
@@ -42,7 +81,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   `battery_mwh`).
 - Sustained performance: bursty loads (16K prefill, ~7 s per prompt with ~3 s idle gaps) no longer trigger false
   re-sends or count as failed recoveries. The plateau and verification medians now use only samples inside a busy
-  stretch, leaving out the prompt-start spike (65–72 W) and the ramp-down. On the recorded ab24 run the old rule saw
+  stretch, leaving out the prompt-start spike (65–72 W) and the ramp-down. On a recorded 24-prompt benchmark run the old rule saw
   a "67 W plateau" while every prompt ran a flat ~60 W; a replay now makes no write there, and the ab23 decode
   decline is still caught at 46 W.
 - Sustained performance: the decline is detected in workloads that never show the 0x4 power-cap reason, such as LLM

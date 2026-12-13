@@ -13,8 +13,9 @@ of this.
 | `allow_write=1` | **fanmode**: replays the BIOS's own fan-table switch (`\_SB.WMID.STPS`: mailbox command 0x0E → EC register 0x95, only the six values the BIOS uses). **poke**: single bytes, only inside `write_ranges` (empty by default); originals restored on `restore` and on unload. |
 
 Built and checked on 2026-11-22 against Ubuntu 26.04's kernel headers (7.0.0-30 and 7.0.0-44, `W=1` clean).
-`prebuilt/hp_ec_ffa-7.0.0-30-generic.ko` matches the kernel on the **ubuntu-26.04.1-desktop-arm64.iso** live session,
-so no network or compiler is needed.
+The repository ships the source only: a kernel module has to match the running kernel, so build it in the live session
+with `make` (the live-session commands below install the compiler and headers, which needs a network connection). The
+result is `hp_ec_ffa.ko`.
 
 ## Risks, and what you do yourself
 
@@ -44,10 +45,12 @@ so no network or compiler is needed.
 
 **In the Ubuntu live session (Terminal):**
 ```sh
-uname -r                                   # expect 7.0.0-30-generic (otherwise: sudo apt install build-essential linux-headers-$(uname -r); make)
+uname -r                                   # tested with 7.0.0-30-generic
 sudo modprobe ffa-core; ls /sys/bus/arm_ffa/devices/
-cd /media/$USER/<stick>/linux-ec
-sudo insmod prebuilt/hp_ec_ffa-7.0.0-30-generic.ko && sudo dmesg | grep hp_ec_ffa
+cp -r /media/$USER/<stick>/linux-ec ~/linux-ec && cd ~/linux-ec    # build on the live session's disk, not on the stick
+sudo apt update && sudo apt install -y build-essential linux-headers-$(uname -r)
+make                                       # builds hp_ec_ffa.ko for the running kernel
+sudo insmod hp_ec_ffa.ko && sudo dmesg | grep hp_ec_ffa
 sudo cat /sys/kernel/debug/hp_ec/rpm       # live fan RPM
 
 # 1) read-only capture (~6 min)
@@ -55,7 +58,7 @@ sudo ./ec_log.sh /media/$USER/<stick>/ec-run-1
 
 # 2) fan-table experiment (~10 min): reload with writes enabled
 sudo rmmod hp_ec_ffa
-sudo insmod prebuilt/hp_ec_ffa-7.0.0-30-generic.ko allow_write=1
+sudo insmod hp_ec_ffa.ko allow_write=1
 sudo ./ec_control.sh /media/$USER/<stick>/ec-control-1
 
 sudo dmesg > /media/$USER/<stick>/dmesg.txt
@@ -73,7 +76,7 @@ it back; the UUID or service exposure is the next thing to fix.
 
 If a fan target/duty byte is identified (for example at 0x5xx), test it with a volatile override:
 ```sh
-sudo insmod prebuilt/hp_ec_ffa-7.0.0-30-generic.ko allow_write=1 write_ranges=0x5b0-0x5b0
+sudo insmod hp_ec_ffa.ko allow_write=1 write_ranges=0x5b0-0x5b0
 echo "0x5b0 0xc0" | sudo tee /sys/kernel/debug/hp_ec/poke     # watch /sys/kernel/debug/hp_ec/rpm
 echo 1 | sudo tee /sys/kernel/debug/hp_ec/restore             # put it back (also happens on rmmod and reboot)
 ```

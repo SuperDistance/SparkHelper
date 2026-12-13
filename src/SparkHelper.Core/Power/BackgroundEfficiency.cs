@@ -19,8 +19,8 @@ public static class BackgroundEfficiency
     const int ProcessPowerThrottling = 4;
     const uint ExecutionSpeed = 1, ProcessSetInformation = 0x0200;
 
-    /// <summary>Apps that are safe to throttle by default suggestions (sync / tracking agents).</summary>
-    public static readonly string[] Suggested = { "OneDrive", "OneDrive.Sync.Service", "ManicTime", "ManicTimeClient", "ManicTimeProcessMonitor" };
+    /// <summary>Apps that are safe to throttle by default suggestions (sync agents).</summary>
+    public static readonly string[] Suggested = { "OneDrive", "OneDrive.Sync.Service" };
 
     /// <summary>Case-insensitive name match without ".exe"; a trailing '*' matches a prefix.</summary>
     public static bool Matches(string processName, IEnumerable<string> rules) => rules.Any(r =>

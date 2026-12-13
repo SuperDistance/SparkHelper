@@ -3,6 +3,11 @@
 Why the GPU on the HP OmniBook X 14 N1X runs at full power for a few minutes and then drops to about half, what
 SparkHelper shows about it, and the guarded, opt-in controller that can keep the full budget.
 
+> **Experimental, and for one laptop.** The controller re-sends an undocumented HP firmware command. It was validated on
+> the HP OmniBook X 14-ks with board 8F22 and BIOS F.06 only, it is off until you approve it, and on every other laptop
+> or firmware this feature only monitors. It keeps the SoC at its full power budget for longer, so the laptop runs hotter
+> (up to the 92–95 °C guard) and louder. SparkHelper is not made or endorsed by HP or NVIDIA and comes with no warranty.
+
 The HP behavior described here is implemented by the built-in `hp-n1x` provider. Other OEMs can supply their own sensors, decline signature and recovery logic. [Contributor guide](THERMAL-PROVIDERS.md#add-a-sustained-performance-provider)
 
 **Short answer:** this is HP's platform power policy, not heat, and it happens on stock Windows too. After any HP
@@ -197,7 +202,7 @@ by Linux `hp-wmi`. Writes need administrator rights.
 `ACPI\NVDA0820\NPCF` "NVIDIA Platform Controllers and Framework" is present, Status OK, problem code 0. Driver
 `nvpcf.sys` 32.0.16.1679 (2026-08-30) is signed and the service is Running (start mode Manual).
 
-On Linux, issue #1521 suspects an NVPCF version mismatch (the HP firmware answers only revision 0x300). On Windows the
+On Linux, NVIDIA/open-gpu-kernel-modules#1521 suspects an NVPCF version mismatch (the HP firmware answers only revision 0x300). On Windows the
 driver is current, and the decline happens anyway. So on this machine it is HP firmware policy, not missing NVPCF.
 
 SparkHelper reports NVPCF health and never disables, replaces or reconfigures it. Windows exposes no PL1 telemetry or
@@ -223,7 +228,7 @@ platform power-mode selection interface through NVPCF.
 
 "CPU+GPU+NPU" (field `measuredSocW`) is CPU cores + GPU + NPU from their meters: **consumption, not the limit**, and
 not the whole SoC either. The memory, the SoC fabric, the screen, the SSD and conversion losses have no meter. On
-battery the gauge shows the gap: 45 W against 12 W for CPU+GPU+NPU while Basalt decoded (2026-12-05), ~9 W at idle.
+battery the gauge shows the gap: 45 W against 12 W for CPU+GPU+NPU during LLM decoding (2026-12-05), ~9 W at idle.
 
 ### Classification (`ThrottleClassifier`)
 
@@ -271,10 +276,12 @@ It writes only when all of these hold:
 Each write is **verified** in telemetry over 20 s. It counts as a success when GPU power rises by at least 4 W, gets back
 to ≥ 95 % of the power the last verified recovery reached, when 0x400 drops from ≥ 60 % to ≤ 20 %, or when 0x400 at
 least halves from ≥ 60 % without GPU power falling. If the GPU went idle during verification, the result is
-inconclusive and isn't counted. A write made while nothing was limited (0x400 under 20 % and the GPU already at
-≥ 45 W) is logged as **held**, not as a failure: on 2026-12-07/08 six such writes (47–57 W, 0x400 0 % → 0 %) and two
-partial wins (0x400 100 % → 29–30 %) were counted as failures and faulted the controller. Three consecutive failures
-put the controller in **FAULT**. After sleep or resume, any in-flight verification is dropped and the controller revalidates for 60 s.
+inconclusive and isn't counted. A write made while the GPU already had a full share (≥ 45 W before the write, and no
+more than 3 W lost after it) is logged as **held**, not as a failure, whether or not 0x400 was set: at that power the
+bit is not the floor a re-send lifts (the floor is 23–40 W). On 2026-12-07/08 six such writes (47–57 W, 0x400
+0 % → 0 %) and two partial wins (0x400 100 % → 29–30 %) were counted as failures and faulted the controller; on
+2026-12-09 three more did with the bit set (46–49 W before and after). Three consecutive failures put the controller
+in **FAULT**. After sleep or resume, any in-flight verification is dropped and the controller revalidates for 60 s.
 
 A fault from re-sends that did not bring power back **re-arms by itself after the GPU has been idle for 5 minutes**
 (`AutoRearmIdleMin`, 2–120, 0 = wait for the user). On 2026-11-24, after a crash and two charger dropouts, the GPU sat
@@ -286,7 +293,7 @@ still waits for acknowledgement.
 The same kind of fault also **re-arms after 20 minutes while the GPU stays loaded** (`AutoRearmBusyMin`, 5–240,
 0 = off). The wait doubles after each busy re-arm that ends in another fault (20, 40, 80, then 160 min) and resets
 after a verified recovery, so a floor that re-sends cannot lift costs at most three writes per wait. On 2026-12-07 an
-agent kept Basalt busy for 8 hours after a fault; the idle re-arm never came, and the GPU spent long stretches at
+agent kept a local LLM server busy for 8 hours after a fault; the idle re-arm never came, and the GPU spent long stretches at
 ~23 W under 0x400 with no re-sends (68 of the 83 minutes of ≥ 30 s limited episodes in 12-07…12-09 were in FAULT).
 
 All thresholds are clamped to validated ranges when loaded, so editing config.json cannot remove a guard. These are
@@ -308,6 +315,8 @@ There is no network interface, no kernel driver, no physical-memory access, and 
 
 ### Recording
 
+- Telemetry and event files older than 30 days are deleted once a day (`KeepLogDays`, 3–3650, 0 = keep everything).
+  A day of 2-s samples is about 5 MB; before this, 20 days had grown to 100 MB. Exported diagnostics are never deleted.
 - `%APPDATA%\SparkHelper\sustained\telemetry-YYYYMMDD.csv`: written while the GPU is busy or the controller is active.
   Empty field = unavailable. New recordings include the sustained provider ID for offline replay.
 - `events-YYYYMMDD.jsonl`: state changes, warnings, writes, dry-run decisions, recoveries, failures.
@@ -405,7 +414,7 @@ Still open:
 3. **Higher thermal guard** (pause 95 °C, resume 90 °C). Tested (run 4, §2.5): GPU 53.3 W against ~49 W, no holds,
    SoC 93 °C on average. The default is still 92/85.
 4. **QFN stages A/B/C, 30 min each.** A = original settings, B = OEM Performance, C = Experimental live. Workloads:
-   C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs the GPU free from the Basalt session.
+   C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs a free GPU.
 4. **CPU EPP A/B** (`--epp 80` vs default) on QFN. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
    80 W PL1. Whether it helps CPU-assisted MoE decode has to be measured, not assumed.
 

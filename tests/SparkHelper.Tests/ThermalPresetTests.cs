@@ -275,6 +275,9 @@ internal sealed class TestThermalPresets : IThermalPresets
         "firmware-managed");
 
     public bool IsPresent { get; set; } = true;
+    /// <summary>Set to a sentence to make the fixture behave like a provider on a laptop it was not validated on.</summary>
+    public string? UnvalidatedReason { get; set; }
+    public string? Unvalidated(SparkHelper.Core.Sustained.PlatformIdentity identity) => UnvalidatedReason;
     public string? CurrentPresetId { get; set; }
     public ProfileStepStatus WriteStatus { get; set; } = ProfileStepStatus.Applied;
     public List<string> Writes { get; } = [];
