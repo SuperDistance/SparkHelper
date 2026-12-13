@@ -4,6 +4,21 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Memory planner: the recommended split is sized for the workload, not for what is set now. Before, an allocation
+  that was large enough was always the recommendation, so a machine set to 96 GB was told to keep 96 GB for every
+  workload. The notes now say how the current allocation compares: how much of it would sit unused and what Windows
+  would get back, or how far it falls short.
+- Memory planner: games and desktop work are sized for the installed memory. Gaming plans 16 GB on a 32 GB machine,
+  24 GB on 64 GB and 32 GB on 128 GB; desktop plans 4 GB up to 32 GB installed and 8 GB above. Model workloads keep
+  their fixed sizes. The workload list shows each size, and the **GPU memory** field follows the selected workload.
+- Memory planner: the memory kept for Windows defaults to 3/8 of the installed memory, between 6 and 16 GB (it was
+  16 GB on every machine, which no 32 GB machine could meet with a 16 GB GPU allocation).
+- Memory planner: the recommended row in the table is in the accent colour and scrolled into view; no row is
+  selected when the window opens.
+- `spark memory plan` without arguments lists the presets with their sizes on this machine.
+
 ## [0.3.0-preview.4] - 2026-12-13
 
 ### Added

@@ -120,7 +120,7 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark lid [nothing|sleep|hibernate|shutdown] [--ac-only]
   spark battery-boost [on|off]         NVIDIA Battery Boost (via the NVIDIA app MCP server)
   spark memory                         unified memory split + what-if table
-  spark memory plan --preset llm-70b | --llm 70 --bits 4 --ctx 32 | --gpu-gb 40 [--os-gb 16]
+  spark memory plan --preset gaming | --llm 70 --bits 4 --ctx 32 | --gpu-gb 40 [--os-gb N]
                                        recommend a GPU/RAM split for a workload
   spark probe                          which hardware interfaces this machine exposes
   spark fan [status]                   Windows cooling policy and firmware thermal preset readback
@@ -586,7 +586,8 @@ void MemoryPlanCmd()
 {
     var m = UnifiedMemory.Read();
     var fw = AllocationStore.Get(AppConfig.Load(), m).Info;
-    double osGB = double.TryParse(Opt("--os-gb"), NumberStyles.Float, CultureInfo.InvariantCulture, out var o) ? o : 16;
+    double installedGB = Math.Round(m.InstalledGB);
+    double? osGB = double.TryParse(Opt("--os-gb"), NumberStyles.Float, CultureInfo.InvariantCulture, out var o) ? o : null;
     double need;
     string label;
     if (Opt("--gpu-gb") is string g) { need = double.Parse(g, CultureInfo.InvariantCulture); label = $"{need:0.#} GB GPU"; }
@@ -597,17 +598,23 @@ void MemoryPlanCmd()
         need = MemoryPlanner.EstimateLlmGB(double.Parse(llm, CultureInfo.InvariantCulture), bits, ctx);
         label = $"LLM {llm}B @ {bits}-bit, {ctx}k context ≈ {need:0.#} GB";
     }
-    else if (Opt("--preset") is string id && MemoryPlanner.Presets.FirstOrDefault(p => p.Id == id) is { } preset) { need = preset.GpuGB; label = preset.Name; }
+    else if (Opt("--preset") is string id && MemoryPlanner.Presets.FirstOrDefault(p => p.Id == id) is { } preset)
+    {
+        need = preset.GpuGBFor(installedGB);
+        label = need >= MemoryPlanner.Maximum ? preset.Name
+            : preset.Sized is null ? $"{preset.Name} ({need:0.#} GB)" : $"{preset.Name} ({need:0.#} GB on this {installedGB:0} GB machine)";
+    }
     else
     {
-        Console.WriteLine("usage: spark memory plan --preset <id> | --gpu-gb N | --llm <billions> [--bits 4] [--ctx 8]  [--os-gb 16]");
-        foreach (var p in MemoryPlanner.Presets) Console.WriteLine($"  {p.Id,-9} {p.Name} ({(p.GpuGB >= 999 ? "max" : $"{p.GpuGB:0} GB")}, {p.Note})");
+        Console.WriteLine($"usage: spark memory plan --preset <id> | --gpu-gb N | --llm <billions> [--bits 4] [--ctx 8]  [--os-gb {MemoryPlanner.DefaultOsReserveGB(installedGB):0}]");
+        Console.WriteLine($"Presets, sized for the {installedGB:0} GB installed here:");
+        foreach (var p in MemoryPlanner.Presets) Console.WriteLine($"  {p.Id,-9} {p.Name} ({(p.GpuGB >= MemoryPlanner.Maximum ? "max" : $"{p.GpuGBFor(installedGB):0.#} GB")}, {p.Note})");
         return;
     }
     var plan = MemoryPlanner.Plan(m, fw, need, osGB);
     var s = plan.Split;
     Console.WriteLine($"Workload : {label}");
-    Console.WriteLine($"Plan     : GPU dedicated {plan.RecommendedMiB} MiB ({s.CarveoutGB:0.#} GB) | Windows RAM {s.OsVisibleGB:0.#} GB | GPU may borrow {s.SharedGB:0.#} GB | CPU-only {s.CpuOnlyGB:0.#} GB{(plan.Fits ? "" : "  (does not fully fit)")}");
+    Console.WriteLine($"Plan     : GPU dedicated {plan.RecommendedMiB} MiB ({s.CarveoutGB:0.#} GB) | Windows RAM {s.OsVisibleGB:0.#} GB | GPU may borrow {s.SharedGB:0.#} GB | CPU-only {s.CpuOnlyGB:0.#} GB{(plan.Fits || need >= MemoryPlanner.Maximum ? "" : "  (does not fully fit)")}");
     Console.WriteLine($"Current  : {fw.ActiveMiB} MiB ({fw.ActiveMiB / 1024.0:0.#} GB)");
     foreach (var n in plan.Notes) Console.WriteLine($"  - {n}");
 }
@@ -750,9 +757,11 @@ static int SelfTest()
     var p = UnifiedMemory.Project(128, 62.5, 1.6);
     Check("NVIDIA split rule matches DXGI on this laptop (47.9 GB shared)", Math.Abs(p.SharedGB - 47.9) < 0.05);
 
-    // Planner: keep the current allocation when it already fits; otherwise smallest firmware step that fits.
+    // Planner: the smallest firmware step that holds the workload, whatever is set now.
     var mrep = new MemoryReport(128, 63.9, 40, 62.5, 1, 47.9, null, null, null, null);
-    Check("planner keeps current when it fits (70B Q4, 48 GB)", MemoryPlanner.Plan(mrep, rf!, 48).RecommendedMiB == 64000);
+    Check("planner sizes for the workload, not the current split (70B Q4, 48 GB)", MemoryPlanner.Plan(mrep, rf!, 48) is { RecommendedMiB: 49152, IsCurrent: false });
+    Check("gaming scales with installed memory (16 / 24 / 32 GB)",
+        (MemoryPlanner.GamingGB(32), MemoryPlanner.GamingGB(64), MemoryPlanner.GamingGB(128)) == (16, 24, 32));
     Check("planner picks smallest step that fits (70 GB)", MemoryPlanner.Plan(mrep, rf!, 70).RecommendedMiB == 71680);
     Check("planner caps at OS minimum (max preset)", MemoryPlanner.Plan(mrep, rf!, 1000) is { Fits: false, RecommendedMiB: 98304 });
     var est = AllocationStore.Estimate(mrep);
