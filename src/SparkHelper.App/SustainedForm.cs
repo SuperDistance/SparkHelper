@@ -433,7 +433,7 @@ internal sealed class SustainedForm : Form
 
     /// <summary>
     /// The headline and one-sentence reason shown for automatic writes, here and on the dashboard. While the controller
-    /// waits, the headline names what it waits for ("Paused · Charger busy") instead of "Checking conditions".
+    /// waits, the headline names what it waits for ("Paused · Charger at its limit") instead of "Checking conditions".
     /// </summary>
     internal static (string State, string Detail, Color Color) Summary(SustainedSettings settings, Compatibility compat, SustainedController ctl)
     {
@@ -442,7 +442,7 @@ internal sealed class SustainedForm : Form
         {
             (string Prefix, string Headline)[] waits =
             [
-                ("charger busy", "Paused · Charger busy"), ("charger unstable", "Paused · Charger unstable"),
+                ("charger at its limit", "Paused · Charger at its limit"), ("charger unstable", "Paused · Charger unstable"),
                 ("on battery", "Paused · On battery"), ("AC status unknown", "Paused · AC status unknown"),
                 ("SoC temperature unavailable", "Paused · No SoC temperature"),
             ];

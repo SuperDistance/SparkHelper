@@ -78,7 +78,7 @@ internal static class Theme
         return string.Join(Environment.NewLine, lines);
     }
 
-    /// <summary>Controller reasons start in lower case ("charger busy: …") because the CLI joins them into a line. On their own they are sentences.</summary>
+    /// <summary>Controller reasons start in lower case ("charger at its limit: …") because the CLI joins them into a line. On their own they are sentences.</summary>
     public static string Sentence(string text) => text.Length > 0 && char.IsLower(text[0]) ? char.ToUpperInvariant(text[0]) + text[1..] : text;
 
     /// <summary>Esc closes (or hides) a tool window, like every other dialog.</summary>

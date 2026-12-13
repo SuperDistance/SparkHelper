@@ -26,6 +26,23 @@ On the HP OmniBook X 14-ks the unmetered part is about 9 W at rest and 13 to 18 
 
 So a low GPU wattage during LLM work does not mean a low drain. Judge battery cost by **System draw**, which exists only on battery because it is the battery's discharge rate. [Measurements](RESEARCH.md#where-the-unmetered-watts-go-2026-12-13)
 
+### What does "Paused · Charger at its limit" mean?
+
+The battery is charging at 10 W or more, or it is losing charge while plugged in. Either way the charger has no power
+to spare. In Experimental mode a re-send raises the GPU's power by 30 to 40 W within seconds. On the tested laptop the
+charger cut out when that happened while it was also charging the battery, and the laptop fell back to battery power.
+So automatic re-sends wait.
+
+- Only the automatic re-sends are paused. The profile, its thermal preset, clock caps and monitoring keep working.
+- It ends by itself 3 minutes after charging drops below 10 W. On the tested laptop that is above about 95 % charge,
+  roughly an hour after plugging in with a low battery.
+- `spark sustained resend` sends the preset once, whatever the charger is doing. If the charger cuts out, the laptop
+  runs on battery and the GPU drops to its battery limits.
+- If it shows for long with a full battery, the charger is too small for the load. Use the original charger and
+  cable, directly on the laptop.
+
+Versions up to 0.3.0-preview.6 call this state "Charger busy".
+
 ### Why doesn't it change the RAM/VRAM split itself?
 
 The split is stored in firmware and written only by NVIDIA's signed, elevated component behind the NVIDIA app. SparkHelper

@@ -100,7 +100,7 @@ internal static class SustainedCommand
             Console.WriteLine(flow.DischargeW is >= 1
                 ? $"Charger     maxed out: the battery supplies {flow.DischargeW:0.0} W on AC (no re-sends)"
                 : chg >= SustainedController.ChargerBusyW
-                ? $"Charger     {chg:0.0} W into the battery: no re-sends until charging drops below {SustainedController.ChargerBusyW:0} W (a re-send would push the draw past the charger)"
+                ? $"Charger     {chg:0.0} W into the battery: automatic re-sends wait until charging drops below {SustainedController.ChargerBusyW:0} W, usually above 95 % charge (a re-send would push the draw past the charger)"
                 : $"Charger     {chg:0.0} W into the battery: headroom for re-sends");
         var cls = support.Classify(samples, mode?.GpuMaxClockMHz, mode?.ThermalPreset);
         Console.WriteLine($"Bottleneck  {cls.Kind}: {cls.Explanation}  (3 samples; `spark sustained watch` classifies over 2 min)");

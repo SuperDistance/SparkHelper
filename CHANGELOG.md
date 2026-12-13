@@ -12,6 +12,9 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Sustained performance: "Paused · Charger busy" now reads "Paused · Charger at its limit", and its text says what is
+  paused (automatic re-sends only), why, and when it ends (charging below 10 W, usually above 95 % charge). The FAQ
+  has an entry for it.
 - Load test: the system draw in the result leaves out the first seconds of a run of 20 s or longer, because the
   battery's rate reading follows a change in load about 12 s late.
 

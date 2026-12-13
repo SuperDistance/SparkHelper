@@ -723,7 +723,7 @@ public class ControllerTests
         Feed(c, 0, 300, t => Floor(t) with { BatteryChargeW = 35 });
         Assert.Equal(0, w.Starts);
         Assert.Equal(0, c.TotalFailures);
-        Assert.Contains("charger busy", c.StateReason);
+        Assert.Contains("charger at its limit", c.StateReason);
         // Once charging tapers (and the 3-min hold after the last busy sample ends), the floor handling resumes.
         Feed(c, 300, 600, t => Floor(t) with { BatteryChargeW = 4 });
         Assert.True(w.Starts >= 1);

@@ -223,8 +223,9 @@ public sealed class SustainedController
             return $"charger unstable: it cut out under load, so no re-sends until {hold:HH:mm} (a re-send raises the draw further). " +
                    "Use the original charger and cable directly on the laptop.";
         if (_chargerBusyUntil is DateTime busy && now < busy)
-            return $"charger busy: {_chargerBusyWhy}. A re-send would raise the draw past what the charger delivers " +
-                   "(it cut out under that before); writes resume once charging tapers.";
+            return $"charger at its limit: {_chargerBusyWhy}. Automatic re-sends wait, because a re-send raises GPU power " +
+                   "by 30 to 40 W and the charger cut out under that before. They resume by themselves 3 minutes after the " +
+                   $"charger has power to spare (charging below {ChargerBusyW:0} W, usually above 95 % charge). The profile stays active.";
         if (_revalidateUntil is DateTime until && now < until) return $"revalidating telemetry ({(until - now).TotalSeconds:0} s)";
         _revalidateUntil = null;
         return null;
