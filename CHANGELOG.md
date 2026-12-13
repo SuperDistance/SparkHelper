@@ -4,6 +4,11 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- The **Hover ball** switch on the dashboard read "off" after start although the ball was showing, until the next
+  profile change.
+
 ## [0.3.0-preview.3] - 2026-12-13
 
 ### Added

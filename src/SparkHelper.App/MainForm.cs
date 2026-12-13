@@ -78,6 +78,7 @@ internal sealed class MainForm : Form
         LoadControls();
         BuildTray();
         SyncHoverBall();
+        _ballToggle.SetQuiet(_ball is not null);   // the controls were loaded before the ball existed: the switch read "off"
         StartSustained();
         // A previous run that crashed (or a reset) while the sleep guard was engaged: put the power button / lid back.
         try { if (SleepGuard.RestoreSaved()) Status("Restored the power button and lid actions left by an interrupted run."); } catch { }
