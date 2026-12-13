@@ -19,7 +19,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
   the SoC has cooled to a temperature first, so that runs can be compared.
 - SparkHelper puts itself in Windows Efficiency mode (efficiency cores, low clocks, low memory priority) while none
   of its windows is open, and gives memory back when the last one closes. On the development laptop the tray app's
-  working set went from 103 MB to 26 MB. `EfficiencyModeForSelf: false` in config.json turns this off.
+  working set went from 103 MB to between 26 and 43 MB. `EfficiencyModeForSelf: false` in config.json turns this off.
 
 ### Changed
 
