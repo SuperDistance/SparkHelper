@@ -42,7 +42,7 @@ Developed and measured on one laptop, the HP OmniBook X 14-ks000 (128 GB). Featu
 |---|---|---|
 | Full speed while plugged in | Performance | No caps, maximum boost. In light use on battery it drew 31 W: an estimated 2.6 hours from a full charge. |
 | The same speed for less power | **Efficient** | 100 to 106 % of Performance under full CPU, GPU and LLM loads, 95 % on one core. 16 W in light use: an estimated 4.9 hours. |
-| The longest runtime | Battery Saver | 10 W in light use: an estimated 7.9 hours, and 36 % more CPU work per watt-hour. 56 to 75 % of the speed under load, 39 % on one core. |
+| The longest runtime | Battery Saver | 10 W in light use: an estimated 7.9 hours, and 36 % more CPU work per watt-hour. 56 to 75 % of the speed under load, 39 % on one core, and no gain per watt-hour for GPU or LLM work. |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-speed-dark.svg">
@@ -51,19 +51,20 @@ Developed and measured on one laptop, the HP OmniBook X 14-ks000 (128 GB). Featu
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-draw-dark.svg">
-  <img src="docs/images/chart-draw-light.svg" width="760" alt="Bar chart of system draw by profile on battery. Light use: 31, 16 and 10 watts for Performance, Efficient and Battery Saver. All CPU cores busy: 40, 39 and 17 watts. GPU busy: 36, 36 and 23 watts. CPU and GPU busy: 48, 48 and 31 watts.">
+  <img src="docs/images/chart-draw-light.svg" width="760" alt="Bar chart of system draw by profile on battery. Light use: 31, 16 and 10 watts for Performance, Efficient and Battery Saver. All CPU cores busy: 40, 39 and 17 watts. GPU busy: 36, 36 and 23 watts. CPU and GPU busy: 48, 48 and 31 watts. LLM generation: 64, 64 and 46 watts.">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-efficiency-dark.svg">
-  <img src="docs/images/chart-efficiency-light.svg" width="760" alt="Bar chart of what a charge buys relative to Performance. Estimated runtime in light use: 2.6, 4.9 and 7.9 hours for Performance, Efficient and Battery Saver. CPU work per watt-hour: 1.00, 1.05 and 1.36 times. GPU work per watt-hour: 1.00, 1.05 and 0.99 times.">
+  <img src="docs/images/chart-efficiency-light.svg" width="760" alt="Bar chart of what a charge buys relative to Performance. Estimated runtime in light use: 2.6, 4.9 and 7.9 hours for Performance, Efficient and Battery Saver. CPU work per watt-hour: 1.00, 1.05 and 1.36 times. GPU work per watt-hour: 1.00, 1.05 and 0.99 times. LLM tokens per watt-hour: 1.00, 1.02 and 0.96 times.">
 </picture>
 
 How to read these numbers:
 
 - **Why Efficient costs no speed under load.** On battery the firmware holds the CPU near 22 W and the GPU near 20 W in every profile. Efficient's clock caps sit just above those limits, so they only bite in light use, where Performance keeps the busy cores at top clock.
-- **Battery Saver makes GPU jobs slower, not cheaper.** The three profiles do the same GPU work per watt-hour within 5 %. For CPU work Battery Saver does 36 % more per watt-hour.
-- **Local LLM speed.** Qwen3.8-Flash-Next on a [Basalt](https://github.com/SuperDistance/basalt-rtx-spark) server read a 12.4K-token prompt at 1,812, 1,921 and 1,359 tokens/s and generated at 112, 114 and 76 tokens/s. Tokens per watt-hour are not measured yet: total draw was not recorded during those runs.
+- **Battery Saver makes GPU and LLM jobs slower, not cheaper.** The three profiles do the same GPU work per watt-hour within 5 %, and Battery Saver produced 4 % fewer LLM tokens per watt-hour than Performance. For CPU work it does 36 % more per watt-hour.
+- **Local LLM.** Qwen3.8-Flash-Next on a [Basalt](https://github.com/SuperDistance/basalt-rtx-spark) server read a 12.4K-token prompt at 1,812, 1,921 and 1,359 tokens/s. It generated at 112, 114 and 76 tokens/s while the laptop drew 64, 64 and 46 W: about 6,260, 6,360 and 6,000 tokens per watt-hour.
+- **LLM work draws far more than the CPU and GPU watts show.** During generation the GPU read 20 W and the whole laptop 64 W. A compute-only GPU load at the same GPU watts drew 37 W. The difference follows how much memory the model streams, and no sensor covers it. [Why System draw is higher than CPU and GPU watts](docs/FAQ.md#why-is-system-draw-much-higher-than-cpu-and-gpu-watts-together)
 - **Light use** means no load test running, with one core kept busy by a background sync service. The runtimes are the 79.6 Wh battery divided by that draw, not a rundown test.
 - **Not measured:** the same comparison on AC, where the firmware's limits are much higher.
 

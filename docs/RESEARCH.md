@@ -208,6 +208,7 @@ treat single numbers as ±10 %.
 | Single thread (5M `sqrt` loop) | 0.637 s | 0.668 s | 1.620 s |
 | LLM prompt read / generation, tokens/s | 1,812 / 111.8 | 1,921 / 113.5 | 1,359 / 76.1 |
 | GPU right after the LLM run | 1449 MHz, 21.0 W | 1449 MHz, 20.5 W | 884 MHz, 13.1 W |
+| LLM generation: system W / tokens per Wh | 64.3 / 6,260 | 64.2 / 6,360 | 45.7 / 6,000 |
 
 - "No load" was not an idle machine: a file-sync service kept one core busy the whole time (1.5 cores in total over
   all processes). That is why Performance draws so much there: with energy preference 10 and aggressive boost it runs
@@ -220,14 +221,49 @@ treat single numbers as ±10 %.
   Efficient's caps (2600 MHz, 1500 MHz) sit just above those limits, so full-load speed equals Performance.
 - Battery Saver does 36 % more CPU work per watt-hour than Performance (21.1 against 15.4 M it/s per system watt).
   For GPU work it lowers the rate, not the energy per unit of work (1.82 against 1.84 G it/s per system watt).
-- Open question: system draw was not recorded during the LLM runs, so there is no tokens-per-watt-hour figure. It
-  may differ a lot from the synthetic GPU load: later the same day, with the same server generating in Performance
-  and about 5.7 CPU cores busy, the battery delivered 76 to 77 W while the CPU-core rail read 4 to 5 W and the GPU
-  rail 18 W (in `load gpu` the unmetered part was 13 W). The fuel gauge agrees with the rate (20.3 Wh in 19 min).
-  Whether memory traffic, the rest of the SoC or an undercounting CPU reading explains the 50 W is not known.
+- System draw during LLM generation comes from the sustained telemetry log (a row every 2 s), averaged over the
+  generation phase without its first 14 s, because the battery's rate reading follows a change about 12 s late.
+- For LLM generation Battery Saver is not the efficient choice: the draw that does not scale down with the clock is
+  spread over fewer tokens.
 - Not measured here: the same comparison on AC. The laptop went on battery during the first phase, and the run
   was kept as a battery run. On AC the same loads reach CPU 58 W (`load cpu`) and GPU 48 to 52 W at about 2.2 GHz
   (`load gpu`) in Performance, and the LLM probe 125 tokens/s.
+
+### Where the unmetered watts go (2026-12-13)
+
+System draw (battery discharge) minus the CPU-core, GPU and NPU rails is the "unmetered" part. Same day, on battery:
+
+| Load | System W | CPU rail | GPU rail | Unmetered |
+|---|---|---|---|---|
+| At rest, Battery Saver | 10.5 | 0.4 | 0.6 | 8.7 |
+| At rest, Efficient | 16.4 | 6.8 | 0.7 | 8.1 |
+| `load cpu`, Performance (busy loops) | 38.1 | 21.5 | 0.9 | 14.9 |
+| `load gpu`, Performance (compute shader, 16 MB) | 37.2 | 3.6 | 19.2 | 13.6 |
+| `load both`, Performance | 47.4 | 12.3 | 20.3 | 14.0 |
+| LLM generation, Performance | 64.3 | 3.6 | 20.3 | 39.5 |
+| LLM generation, Efficient | 64.2 | 3.0 | 20.0 | 40.3 |
+| LLM generation, Battery Saver | 45.7 | 1.1 | 12.7 | 31.1 |
+
+- The same GPU-rail watts cost 27 W more at the battery when the work is LLM generation than when it is a shader
+  that only computes. The CPU rail does not explain it (3 to 4 W in both).
+- The extra follows throughput: about 26 W over the compute-only level at 112 tokens/s and about 19 W at 76 tokens/s.
+  Over two weeks of battery telemetry with the GPU busy, the median unmetered part was 32 W at 700 to 1000 MHz,
+  43 W at 1300 to 1550 MHz and about 51 W above 1550 MHz.
+- A CPU load reproduces it without the GPU. Eight processes copying 256 MB buffers (33.5 GB/s copied, so about 67 GB/s
+  of memory traffic) drew 76 W with the CPU rail at 29.5 W. Eight processes copying 64 KB buffers, which stay in the
+  cores' caches, drew 79 W with the CPU rail at 40 W. With the rail-proportional part taken out, the memory traffic
+  accounts for about 10 W, roughly 0.15 W per GB/s. One run at 11 to 17 % battery with an unsteady CPU-rail reading:
+  treat the figure as an order of magnitude.
+- At that rate the LLM's 26 W corresponds to memory traffic near the limit of the memory bus, which fits the Basalt
+  project's own analysis that generation is memory-bound.
+- The second contributor is proportional to the rails themselves: the cache-bound load drew 22 W beyond its 40 W on
+  the CPU rail (conversion losses, the rest of the SoC, fans at full speed), against 6 W beyond 21.5 W in `load cpu`.
+- Conclusion: the unmetered watts in LLM work are the memory system (the memory itself, its interface and the SoC's
+  path to it), which has no sensor. What is not separated: how much of it is the memory chips and how much the SoC.
+  Not tested: a GPU shader that streams a large buffer, which would show the same effect from the GPU side.
+- On AC the same quantity can be seen while the battery is low and the adapter is at its limit: the charge rate falls
+  by what the system takes. That reading was too noisy for more than a rough check (LLM traffic on AC squeezed the
+  charge rate from about 40 W to 8 W).
 
 ### Display stalls ("halts") — 2026-11-21
 

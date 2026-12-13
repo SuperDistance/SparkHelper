@@ -8,7 +8,10 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - The README opens with what the app does and which profile to use, with charts of speed, system draw and work per
   watt-hour for the three profiles on battery. `tools/readme_charts.py` redraws them.
-- FAQ: why System draw is much higher than CPU and GPU watts together.
+- FAQ: why System draw is much higher than CPU and GPU watts together. docs/RESEARCH.md has the measurements: LLM
+  generation draws about 27 W more at the battery than a compute-only GPU load at the same GPU watts, and the extra
+  follows memory traffic. The README and its charts now include system draw and tokens per watt-hour for LLM
+  generation.
 
 ## [0.3.0-preview.6] - 2026-12-13
 

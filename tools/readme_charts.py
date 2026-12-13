@@ -19,6 +19,7 @@ W_LIGHT = [30.9, 16.2, 10.1]         # system W, no load test running (one core 
 W_CPU = [40.4, 39.4, 16.7]
 W_GPU = [36.0, 35.8, 22.8]
 W_BOTH = [47.9, 48.5, 31.4]
+W_LLM = [64.3, 64.2, 45.7]           # system W during LLM generation, from the 2 s telemetry log
 BATTERY_WH = 79.6
 
 THEMES = {
@@ -108,9 +109,10 @@ CHARTS = {
             ("Light use", "one core busy in the background", W_LIGHT, [f"{v:.0f} W" for v in W_LIGHT]),
             ("All CPU cores busy", "", W_CPU, [f"{v:.0f} W" for v in W_CPU]),
             ("GPU busy", "synthetic compute load", W_GPU, [f"{v:.0f} W" for v in W_GPU]),
-            ("CPU and GPU busy", "", W_BOTH, [f"{v:.0f} W" for v in W_BOTH]),
+            ("CPU and GPU busy", "synthetic compute load", W_BOTH, [f"{v:.0f} W" for v in W_BOTH]),
+            ("LLM generation", "memory-bound GPU work", W_LLM, [f"{v:.0f} W" for v in W_LLM]),
         ],
-        domain=58, ticks=[0, 10, 20, 30, 40, 50], tick_text=lambda v: f"{v} W", note=NOTE),
+        domain=74, ticks=[0, 10, 20, 30, 40, 50, 60], tick_text=lambda v: f"{v} W", note=NOTE),
     "efficiency": dict(
         title="What a charge buys, relative to Performance",
         subtitle="Runtime is the 79.6 Wh battery divided by the measured draw. Work per watt-hour is speed divided by draw.",
@@ -120,6 +122,8 @@ CHARTS = {
              [f"{v / 100:.2f}×" for v in relative([s / w for s, w in zip(CPU_ALL, W_CPU)])]),
             ("GPU work per watt-hour", "synthetic compute load", relative([s / w for s, w in zip(GPU, W_GPU)]),
              [f"{v / 100:.2f}×" for v in relative([s / w for s, w in zip(GPU, W_GPU)])]),
+            ("LLM tokens per watt-hour", "generation", relative([s / w for s, w in zip(LLM_WRITE, W_LLM)]),
+             [f"{v / 100:.2f}×" for v in relative([s / w for s, w in zip(LLM_WRITE, W_LLM)])]),
         ],
         domain=350, ticks=[0, 100, 200, 300], tick_text=lambda v: f"{v // 100}×", note=NOTE),
 }

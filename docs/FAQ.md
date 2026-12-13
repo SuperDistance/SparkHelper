@@ -22,7 +22,9 @@ If FrameView is missing or fails, SparkHelper falls back to the **CPU Power** ti
 
 **CPU cores** and **GPU** are the power of two supply rails: the processor cores and the GPU. **System draw** is everything the battery delivers, so it also holds the screen, the memory, storage, Wi-Fi, the fans, the rest of the processor chip and the losses of the voltage converters. None of those has a sensor on the tested laptop. The dashboard shows their sum as **unmetered**.
 
-In the project's tests on the HP OmniBook X 14-ks the unmetered part was 9 W at rest in Battery Saver and 13 to 18 W under synthetic CPU and GPU loads. It can be much higher: about 50 W was seen while a local LLM was generating with several CPU cores busy, and which part drew it is not known yet. System draw exists only on battery, because it is the battery's discharge rate. [Measurements](RESEARCH.md#profiles-on-battery-2026-12-13)
+On the HP OmniBook X 14-ks the unmetered part is about 9 W at rest and 13 to 18 W under CPU and GPU loads that only compute. Work that streams a lot of memory adds much more: while a local LLM generates text, the GPU reads about 20 W and the whole laptop 64 W, so about 40 W is unmetered. The extra follows the amount of data moved through memory, not the CPU or GPU watts. A CPU load that only copies memory shows the same effect. Heavy CPU load adds to it as well: with the CPU cores at 40 W the laptop drew about 22 W more than the cores.
+
+So a low GPU wattage during LLM work does not mean a low drain. Judge battery cost by **System draw**, which exists only on battery because it is the battery's discharge rate. [Measurements](RESEARCH.md#where-the-unmetered-watts-go-2026-12-13)
 
 ### Why doesn't it change the RAM/VRAM split itself?
 
