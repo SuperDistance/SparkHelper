@@ -4,6 +4,8 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0-preview.4] - 2026-12-13
+
 ### Added
 
 - Each profile card's tooltip lists what the profile sets (power mode, energy preference, CPU and GPU caps, firmware
