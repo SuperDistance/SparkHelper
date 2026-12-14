@@ -68,6 +68,24 @@ with the same work still being done.
 - Syncing takes longer in Efficiency mode. Nothing else about the app changes, and removing it from the list
   restores it at once.
 
+Efficiency mode makes the work cheap; it does not remove it. If OneDrive stays busy while nothing is syncing, look
+at what the OneDrive folder holds. On the tested laptop (2026-12-13) it held about 960,000 items, almost half of
+them `node_modules`, and two things kept it busy:
+
+- **Deletes started full rescans.** After a file or folder is deleted or renamed in the folder, OneDrive often walks
+  all items again; that took `OneDrive.exe` 7 to 9 minutes at about 90 % of one core, about 8 times an hour. Git
+  deletes a lock file on almost every command, and a repository inside OneDrive was the largest single trigger.
+- **The sync service was stuck on long paths.** `OneDrive.Sync.Service.exe` used 85 to 95 % of one core and read
+  300 to 350 MB/s from its own 1.4 GB index while it added folders with paths longer than 260 characters, 1,000
+  every 5 minutes.
+
+What helped:
+
+- Move git data out of OneDrive. In an existing checkout, `git init --separate-git-dir C:\Users\you\source\NAME.git`
+  moves `.git` out and leaves the files where they are. After that, git commands caused no rescan.
+- Keep dependency folders (`node_modules`, Python environments) and deep backup trees out of OneDrive, or pack them
+  into one archive. Fewer items make every rescan shorter.
+
 ### Performance looks slower than expected
 
 Check the selected profile and whether Windows Energy Saver is pinning the power mode to efficiency. Sustained GPU throughput varies with workload, temperature and firmware policy. Use `spark perftest --modes performance,efficient` to compare profiles on your laptop. [Benchmarks](CLI.md#benchmarks)
