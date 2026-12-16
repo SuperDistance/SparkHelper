@@ -21,7 +21,15 @@ public sealed record SustainedSample(
     public double? BatteryTempC { get; init; }
     public DateTime? BatteryTempAt { get; init; }
 
-    /// <summary>Measured CPU + GPU + NPU power (the parts with meters), not the SoC power limit.</summary>
+    /// <summary>Power flowing into the battery, W (Windows battery status); 0 when not charging.</summary>
+    public double? BatteryChargeW { get; init; }
+    /// <summary>Power drawn from the battery, W (Windows battery status); on AC this means the charger is maxed out.</summary>
+    public double? BatteryDischargeW { get; init; }
+    /// <summary>Remaining battery capacity, mWh (Windows battery status).</summary>
+    public double? BatteryMwh { get; init; }
+
+    /// <summary>Measured CPU cores + GPU + NPU power (the parts with meters), not the SoC power limit. It leaves out the
+    /// memory, fabric, screen and the rest of the laptop; the name is kept for the CSV/JSON field.</summary>
     public double? MeasuredSocW => CpuW is double c && GpuW is double g ? c + g + (NpuW ?? 0) : null;
     public double? Pl1W => null;
     public double? Pl2W => null;

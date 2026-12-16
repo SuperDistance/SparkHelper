@@ -23,6 +23,68 @@ public static class TuningHelper
 
     public static bool IsInstalled => File.Exists(HelperExe) && Schtasks("/query", "/tn", FullTaskName).Code == 0;
 
+    /// <summary>Product version of the installed helper copy ("0.3.0-preview.2+c1c218c…"), or null when there is none.</summary>
+    public static string? InstalledVersion => ProductVersion(HelperExe);
+
+    /// <summary>
+    /// The helper is a copy of spark.exe made by Install. True when that copy is a different build from the spark.exe
+    /// that ships with this program, so installing again would update it. False when either file is missing.
+    /// </summary>
+    public static bool UpdateAvailable(string? bundledSpark = null) =>
+        ProductVersion(HelperExe) is string installed
+        && ProductVersion(bundledSpark ?? Path.Combine(AppContext.BaseDirectory, "spark.exe")) is string bundled
+        && !string.Equals(installed, bundled, StringComparison.Ordinal);
+
+    /// <summary>
+    /// What the helper did in a run started after <paramref name="since"/>: its log lines (without timestamps), or the
+    /// "nothing to change" record when the run was not logged. Null when no run finished within the timeout. A run
+    /// waits 8 s for the power source to settle (45 s more on battery) before it does anything.
+    /// </summary>
+    public static async Task<string?> WaitForRunAsync(DateTime since, TimeSpan timeout, CancellationToken cancel = default)
+    {
+        var deadline = DateTime.Now + timeout;
+        while (DateTime.Now < deadline && !cancel.IsCancellationRequested)
+        {
+            try { await Task.Delay(1000, cancel); } catch (OperationCanceledException) { return null; }
+            if (RunResult(since) is string result) return result;
+        }
+        return null;
+    }
+
+    /// <summary>Lines the helper logged after <paramref name="since"/> (once it has stopped writing), or its latest quiet run.</summary>
+    internal static string? RunResult(DateTime since, string? logPath = null, QuietRunState? quiet = null, bool readState = true)
+    {
+        try
+        {
+            string path = logPath ?? LogPath;
+            if (File.Exists(path) && File.GetLastWriteTime(path) > since && DateTime.Now - File.GetLastWriteTime(path) > TimeSpan.FromMilliseconds(700))
+            {
+                var lines = File.ReadLines(path).TakeLast(8)
+                    .Select(line => (At: Stamp(line), Text: line))
+                    .Where(line => line.At > since)
+                    .Select(line => line.Text[(line.Text.IndexOf(' ') + 1)..].Trim())
+                    .ToList();
+                if (lines.Count > 0) return string.Join(" · ", lines).Replace(" | ", " · ");
+            }
+            quiet ??= readState ? HelperState.Load().LastQuietRun : null;
+            return quiet is { } q && q.At > since ? q.Result.Replace(" | ", " · ") : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+
+        static DateTime Stamp(string line)
+        {
+            int space = line.IndexOf(' ');
+            return space > 0 && DateTime.TryParse(line[..space], System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeLocal, out var at) ? at : DateTime.MinValue;
+        }
+    }
+
+    static string? ProductVersion(string path)
+    {
+        try { return File.Exists(path) ? FileVersionInfo.GetVersionInfo(path).ProductVersion : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>True when <paramref name="exe"/> is a self-contained single-file build (no loose dlls / no .NET install needed).</summary>
     public static bool IsSingleFile(string exe) => !File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "SparkHelper.Core.dll"));
 
@@ -133,6 +195,7 @@ public static class TuningHelper
             if (File.Exists(Sustained.ReassertGate.RequestPath) && Sustained.ReassertGate.HandlePending(ac) is string sustained)
                 Log($"{sustained} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
             else Sustained.ReassertGate.RecordBattery();   // read-only; lets the app show the battery temperature
+            Sustained.ReassertGate.RemoveLegacyRequest();
             var cfg = AppConfig.Load();
             if (cfg.Suspended)
             {
@@ -156,10 +219,21 @@ public static class TuningHelper
                     return WaitForPendingGpu(sw) ?? result;
                 }
             }
-            string r = Log($"{ApplyGpuCap(cfg)} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]");
+            string cap = ApplyGpuCap(cfg);
             // Firmware may reset its active thermal preset across hibernate.
-            if (ModeManager.ApplyThermalPreset(cfg.Find(cfg.CurrentMode)?.ThermalPreset) is { } applied)
-                r = Log($"profile '{cfg.CurrentMode}': {applied.Message}");
+            var applied = ModeManager.ApplyThermalPreset(cfg.Find(cfg.CurrentMode)?.ThermalPreset);
+            // A run that changed nothing is logged at most once an hour (see LogUnchanged).
+            bool unchanged = (cap.EndsWith(AlreadyActive, StringComparison.Ordinal) || cap.EndsWith(NoCapSetting, StringComparison.Ordinal))
+                             && applied is null or { Unchanged: true };
+            string capLine = $"{cap} [{(ac ? "AC" : "battery")}, {sw.ElapsedMilliseconds} ms]";
+            string? presetLine = applied is null ? null : $"profile '{cfg.CurrentMode}': {applied.Message}";
+            string r;
+            if (unchanged) r = LogUnchanged(presetLine is null ? capLine : $"{capLine} | {presetLine}");
+            else
+            {
+                r = Log(capLine);
+                if (presetLine is not null) r = Log(presetLine);
+            }
             return WaitForPendingGpu(sw) ?? r;
         }
         catch (Exception e)
@@ -180,15 +254,38 @@ public static class TuningHelper
                         : $"  GPU clock call still blocked after {sw.Elapsed.TotalSeconds:0} s; it will complete when the GPU wakes");
     }
 
+    public static string LogPath => Path.Combine(AppConfig.LogFolder, "tuning-helper.log");
+    /// <summary>The log is moved to tuning-helper.log.1 (replacing the previous one) when it passes this size.</summary>
+    public const long MaxLogBytes = 1024 * 1024;
+    const string AlreadyActive = "already active, skipped", NoCapSetting = "no GPU cap setting, left unchanged";
+
     static string Log(string result)
     {
         try
         {
             Directory.CreateDirectory(AppConfig.LogFolder);
-            File.AppendAllText(Path.Combine(AppConfig.LogFolder, "tuning-helper.log"), $"{DateTime.Now:o} {result}{Environment.NewLine}");
+            // Rotation is best effort: a locked .1 file must not stop the line below from being written.
+            try { if (new FileInfo(LogPath) is { Exists: true, Length: > MaxLogBytes }) File.Move(LogPath, LogPath + ".1", overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            File.AppendAllText(LogPath, $"{DateTime.Now:o} {result}{Environment.NewLine}");
         }
         catch { }
         return result;
+    }
+
+    /// <summary>
+    /// For runs that changed nothing: written only when the log has been quiet for an hour. Under load the app starts a
+    /// run every 2 minutes just to read the battery temperature, and each one logged two "already active" lines (97 % of
+    /// a 1 MB log by 2026-12-09), burying the lines that record a change.
+    /// </summary>
+    /// <remarks>The run is still recorded in helper-state.json (<see cref="HelperState.LastQuietRun"/>), which
+    /// `spark service status` prints, so re-applying a setting that is already active still gets a dated answer.</remarks>
+    static string LogUnchanged(string result)
+    {
+        HelperState.Update(s => s.LastQuietRun = new(DateTime.Now, result));
+        try { if (DateTime.Now - File.GetLastWriteTime(LogPath) < TimeSpan.FromHours(1)) return result; }
+        catch { }
+        return Log(result);
     }
 
     public static readonly TimeSpan BatteryDebounce = TimeSpan.FromSeconds(45);
@@ -226,7 +323,7 @@ public static class TuningHelper
         var mode0 = cfg.Suspended ? null : cfg.Find(cfg.CurrentMode);
         uint want = mode0 is null ? 0 : mode0.GpuMaxClockMHz ?? uint.MaxValue;
         if (want != uint.MaxValue && AlreadyApplied(want))
-            return $"profile '{cfg.CurrentMode}': GPU cap {(want == 0 ? "none" : $"{want} MHz")} already active, skipped";
+            return $"profile '{cfg.CurrentMode}': GPU cap {(want == 0 ? "none" : $"{want} MHz")} {AlreadyActive}";
         string res = ApplyGpuCapCore(cfg);
         if (want != uint.MaxValue && res.EndsWith("OK")) HelperState.Set(new GpuCapState(want, DateTime.Now));
         return res;
@@ -239,7 +336,7 @@ public static class TuningHelper
         uint? cap = mode is null ? 0 : mode.GpuMaxClockMHz;
         string result = cap switch
         {
-            null => $"profile '{cfg.CurrentMode}': no GPU cap setting, left unchanged",
+            null => $"profile '{cfg.CurrentMode}': {NoCapSetting}",
             0 => $"profile '{cfg.CurrentMode}': GPU uncapped -> {GpuTuning.Describe(GpuTuning.ResetClocks())}",
             _ => $"profile '{cfg.CurrentMode}': GPU cap {cap} MHz -> {GpuTuning.Describe(GpuTuning.LockClocks(0, cap.Value))}",
         };

@@ -20,11 +20,11 @@ From the extracted folder, run these commands in PowerShell. Paste the version a
 
 If you are comparing profiles, include `spark perftest` results and record your power source, charger wattage and benchmark flags. `spark powertest` uses the battery gauge to measure system draw on battery. GPU benchmark phases use WSL Ubuntu with CUDA PyTorch at `/opt/bench/bin/python`. Pass `--no-gpu` to `perftest` for a CPU-only run. [CLI examples](docs/CLI.md)
 
-## Add thermal preset support for a laptop
+## Add support for your laptop
 
-SparkHelper ships OEM thermal controls as built-in providers. Start with the HP adapter and the hardware-free test provider. The contributor guide walks through probing a machine, describing its presets, registering the adapter and testing its behavior. [Thermal preset providers](docs/THERMAL-PROVIDERS.md)
+Laptop-specific code lives in built-in providers: one class for the firmware's thermal presets, and optionally one for sustained performance. Adding a laptop means adding those classes and one line per registry. Start from the worked example in `tests/SparkHelper.Tests/Examples/ExampleLaptopProviders.cs`, which compiles and is tested on every build. [Provider guide](docs/THERMAL-PROVIDERS.md)
 
-For sustained performance, add a provider for the validated hardware, sensors and recovery policy. [Sustained provider contract and test example](docs/THERMAL-PROVIDERS.md#add-a-sustained-performance-provider)
+A provider's values count as validated only on the exact model you measured. On any other model the same interface is experimental and stays off until the user opts in. Please keep it that way: say in the PR which model, board and firmware you tested on. [Sustained provider steps](docs/THERMAL-PROVIDERS.md#add-a-sustained-performance-provider)
 
 ## Development
 
@@ -38,11 +38,11 @@ dotnet run --project src/SparkHelper.Cli -c Release --no-build -- selftest
 
 On a Windows Arm64 RTX Spark machine, use `dotnet run --project src/SparkHelper.App` for the tray app and `dotnet run --project src/SparkHelper.Cli -- status` for live diagnostics. Use `./build/release.ps1` on Arm64 to build the portable ZIPs. The tuning helper installs from the packaged single-file `spark.exe`.
 
-If long paths are disabled, set `$env:SPARKHELPER_ARTIFACTS = 'C:\shb'` to use a short build output directory. Native calls live in `src/SparkHelper.Core/Native`. Keep the Arm64 ABI in mind when editing interop, especially the `ref Guid` parameter to `PowerSetActiveOverlayScheme`. [Architecture](docs/ARCHITECTURE.md)
+Build outputs go to `./artifacts`, or to `%LOCALAPPDATA%\SparkHelper-dev\artifacts` when the checkout is inside OneDrive (so builds are not uploaded); releases likewise go to `dist/` or `%LOCALAPPDATA%\SparkHelper-dev\dist`. Prefer a checkout outside OneDrive: git deletes a lock file on almost every command, and OneDrive rescans its whole folder after each delete. For a checkout that has to stay there, `git init --separate-git-dir C:\Users\you\source\SparkHelper.git` moves the git data out. If long paths are disabled, set `$env:SPARKHELPER_ARTIFACTS = 'C:\shb'` to use a short build output directory. Native calls live in `src/SparkHelper.Core/Native`. Keep the Arm64 ABI in mind when editing interop, especially the `ref Guid` parameter to `PowerSetActiveOverlayScheme`. [Architecture](docs/ARCHITECTURE.md)
 
 ## Pull requests
 
-- Probe hardware capabilities before using them. Keep shared controls on NVIDIA and Windows interfaces, and isolate optional OEM features behind capability checks.
+- Probe hardware capabilities before using them. Keep shared controls on NVIDIA and Windows interfaces, and put anything tied to one vendor, model or firmware in a built-in provider. A firmware interface being present is not enough to write to it: values measured on one model are experimental on every other. [What runs where](docs/COMPATIBILITY.md)
 - Use reversible settings changes and keep privileged actions behind the tuning helper or a specific UAC action. Add a config migration in `AppConfig.Load` when the saved shape or defaults require it.
 - Add coverage for new parsing or planning behavior. Include the device, driver version and what you ran. For changes to profile defaults, include comparable `spark perftest` measurements.
 - Keep pull requests focused. Contributions to MIT-licensed parts of SparkHelper are under the project's [MIT license](LICENSE). Follow the [Code of Conduct](CODE_OF_CONDUCT.md).

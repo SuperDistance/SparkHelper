@@ -4,7 +4,11 @@
 
 Run `spark fan preset` to see which built-in provider matches your laptop, its available presets, and their IDs. This section documents the HP provider. [Contribute support for another laptop](THERMAL-PROVIDERS.md)
 
-Windows on Arm has no generic way to set a fan curve. Laptops run their own fan tables in the embedded controller (EC). On HP laptops, the OEM's software chooses one of those tables through the HP BIOS WMI **thermal profile** (command `0x4C`). SparkHelper uses the same call when the HP interface is present. It is an optional platform extension; on other laptops the setting is hidden and nothing is called.
+Windows on Arm has no generic way to set a fan curve. Laptops run their own fan tables in the embedded controller (EC). On HP laptops, the OEM's software chooses one of those tables through the HP BIOS WMI **thermal profile** (command `0x4C`). SparkHelper uses the same call. It is an optional platform extension:
+
+- On the **HP OmniBook X 14-ks (board 8F22)**, where the values below were measured, it works as described here.
+- On **another HP laptop** that has the interface, the presets are **experimental**. The same value may select a different fan or power table there, so SparkHelper shows **Enable (experimental)…** instead of the list and makes no firmware call until you confirm (or run `spark fan experimental on`).
+- On a laptop **without the interface**, the control is disabled and nothing is called.
 
 | Fan mode | HP code | EC register 0x95 | Used by |
 |---|---|---|---|
@@ -46,7 +50,7 @@ spark fan mode performance
 spark fan mode adaptive
 ```
 
-Writing the mode needs administrator rights, so the tuning helper applies it on every profile switch and again at logon and after resume. The firmware resets the mode to Adaptive after hibernate. **Restore Windows defaults** and **Remove helper** set Adaptive again. In the app, choose a mode per profile in **Tuning & settings → Display & fan → Fan mode**.
+Writing the mode needs administrator rights, so the tuning helper applies it on every profile switch and again at logon and after resume. The firmware resets the mode to Adaptive after hibernate. **Restore Windows defaults** and **Remove helper** set Adaptive again. In the app, choose a mode per profile in **Tuning & settings → Display & fan → Saved thermal preset**.
 
 **Measured on the HP OmniBook X N1X** (BIOS F.05, on AC, 20-thread CPU load for 120 s per run, about 1 minute cool-down between runs). The SoC reached about 98 °C in every run, so this load is thermally limited:
 
@@ -71,7 +75,7 @@ spark fan policy battery passive
 spark fan policy battery default
 ```
 
-Where the platform supports it, Active asks Windows to prefer active cooling before processor throttling. Passive asks it to throttle first. **Captured default** uses the value SparkHelper saved when it first read Windows settings for that power source. SparkHelper saves the setting with the profile and applies it again when it selects that profile. On the HP OmniBook X F.05, the embedded controller independently manages fan RPM. [Windows thermal management](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/global-thermal-mgmt)
+Where the platform supports it, Active asks Windows to prefer active cooling before processor throttling. Passive asks it to throttle first. **Windows default** uses the value SparkHelper saved when it first read Windows settings for that power source. SparkHelper saves the setting with the profile and applies it again when it selects that profile. On the HP OmniBook X F.05, the embedded controller independently manages fan RPM. [Windows thermal management](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/global-thermal-mgmt)
 
 ## HP OmniBook X 14-ks000, RTX Spark N1X, BIOS F.05
 

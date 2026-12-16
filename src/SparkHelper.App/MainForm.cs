@@ -32,10 +32,12 @@ internal sealed class MainForm : Form
     AdvancedForm? _advanced;
     SustainedForm? _sustainedForm;
     SustainedHost? _sustained;
+    Caption _memCaption = null!;
+    FlatButton _plan = null!;
     DateTime _memRefreshed, _lastStallCheck = DateTime.Now, _lastStallSeen = DateTime.Now;
     SensorSnapshot? _last;
     const int HotkeyId = 0x5348;
-    const int DashboardWidth = 452, DashboardHeight = 654;
+    const int DashboardWidth = 452, DashboardHeight = 692;
     const string ProfilePrompt = "Select a profile to apply its settings.";
 
     readonly Dictionary<string, ProfileCard> _cards = new();
@@ -47,6 +49,8 @@ internal sealed class MainForm : Form
     PillToggle _pin = null!, _auto = null!, _boost = null!, _lid = null!, _ballToggle = null!;
     StatTile _cpu = null!, _gpu = null!, _soc = null!, _power = null!, _mem = null!;
     Sparklines _spark = null!;
+    NavRow _sustainedRow = null!;
+    string? _sustainedTip;
     bool _loading;
 
     public MainForm(bool startHidden)
@@ -74,7 +78,10 @@ internal sealed class MainForm : Form
         LoadControls();
         BuildTray();
         SyncHoverBall();
+        _ballToggle.SetQuiet(_ball is not null);   // the controls were loaded before the ball existed: the switch read "off"
         StartSustained();
+        // A previous run that crashed (or a reset) while the sleep guard was engaged: put the power button / lid back.
+        try { if (SleepGuard.RestoreSaved()) Status("Restored the power button and lid actions left by an interrupted run."); } catch { }
 
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _timer.Interval = Math.Max(500, Cfg.RefreshMs);
@@ -84,13 +91,15 @@ internal sealed class MainForm : Form
 
         // Once the message loop runs (also when started hidden in the tray): re-apply the profile after a cleanup exit.
         var resume = new System.Windows.Forms.Timer { Interval = 1500 };
-        resume.Tick += async (_, _) => { resume.Stop(); resume.Dispose(); await ResumeAfterExitAsync(); };
+        resume.Tick += async (_, _) => { resume.Stop(); resume.Dispose(); await ResumeAfterExitAsync(); await CheckHelperBuildAsync(); };
         resume.Start();
         ListenForSecondInstance();
     }
 
     internal const string WindowTitle = "SparkHelper";
-    internal const string ShowEvent = @"Local\SparkHelper.Show", ExitEvent = @"Local\SparkHelper.Exit";
+    internal const string ShowEvent = @"Local\SparkHelper.Show", ExitEvent = @"Local\SparkHelper.Exit",
+        SettingsEvent = @"Local\SparkHelper.OpenSettings", SustainedEvent = @"Local\SparkHelper.OpenSustained",
+        MemoryEvent = @"Local\SparkHelper.OpenMemory";
     readonly List<(EventWaitHandle Event, RegisteredWaitHandle Wait)> _signals = new();
 
     /// <summary>A second launch shows this window; <c>SparkHelper.exe --exit</c> quits cleanly (closes the FrameView session).</summary>
@@ -99,6 +108,8 @@ internal sealed class MainForm : Form
         foreach (var (name, action) in new (string, Action)[]
         {
             (ShowEvent, ShowWindow), (ExitEvent, ExitWithCleanup), (AppConfig.SettingsChangedEvent, ReloadSettings),
+            (SettingsEvent, () => { ShowWindow(); OpenAdvanced(); }), (SustainedEvent, OpenSustained),
+            (MemoryEvent, () => { ShowWindow(); OpenMemoryPlanner(); }),
         })
         {
             var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
@@ -135,6 +146,7 @@ internal sealed class MainForm : Form
         _subtitle = Add(new Label { Font = new Font("Segoe UI", 8f), ForeColor = Theme.Dim, BackColor = Theme.Bg, AutoSize = false }, 53, 36, 380, 16);
         _pin = Add(new PillToggle { Text = "Always on top" }, P + W - 136, 9, 136, 26);
         _pin.CheckedChanged += (_, _) => SetAlwaysOnTop(_pin.Checked);
+        Tip(_pin, "Keeps this window above other windows, so you can watch the readings next to a workload.");
 
         Add(new Caption("Profile"), P, 58, 200, 16);
         int cw = (W - 16) / 3;
@@ -156,26 +168,39 @@ internal sealed class MainForm : Form
 
         _auto = Add(new PillToggle(), P, 182, W, 30);
         _auto.CheckedChanged += (_, _) => { if (_loading) return; bool on = _auto.Checked; Cfg = AppConfig.Update(c => c.AutoSwitch = on); Status($"Auto-switch {(on ? "on" : "off")}"); LoadControls(); };
+        Tip(_auto, "Switches profile when the charger is plugged in or unplugged. Going to battery waits about 45 seconds, so a brief unplug does not slow a running job. " +
+                   "Selecting a profile assigns it to the power source you are on.");
 
         Add(new Caption("Live"), P, 224, 200, 16);
         int tw = (W - 8) / 2;
         _cpu = Add(new StatTile { Caption = "CPU" }, P, 242, tw, 64);
         _tips.SetToolTip(_cpu, "CPU power (P and E cores) comes from a Windows energy meter or NVIDIA FrameView, read only while this window, the hover ball or CSV logging shows it.");
         _gpu = Add(new StatTile { Caption = "GPU" }, P + tw + 8, 242, tw, 64);
+        Tip(_gpu, "GPU power, clock, load and temperature from the NVIDIA driver. The last value is the driver's power state: P0 is the fastest, higher numbers are slower states (P8 when idle).");
         _soc = Add(new StatTile { Caption = "SoC temperature" }, P, 314, tw, 64);
+        Tip(_soc, "Windows thermal zones. The large number is the hottest one; the line below lists each zone in °C.");
         _power = Add(new StatTile { Caption = "Battery" }, P + tw + 8, 314, tw, 64);
-        _spark = Add(new Sparklines { BackColor = Theme.Bg, ForeColor = Theme.Fg, TabStop = false }, P, 386, W, 52);
+        _spark = Add(new Sparklines { BackColor = Theme.Bg, ForeColor = Theme.Fg, TabStop = false,
+            AccessibleName = "Graphs of the last 2 minutes", AccessibleRole = AccessibleRole.Graphic }, P, 386, W, 52);
+        Tip(_spark, "The last 2 minutes. On battery the fourth graph is the whole laptop's draw from the battery gauge. On AC there is no such meter, so it shows the metered parts: CPU cores, GPU and NPU.");
 
-        Add(new Caption("Unified memory"), P, 448, 200, 16);
-        _mem = Add(new StatTile { Caption = "GPU dedicated" }, P, 466, W - 96, 64);
-        var plan = Add(new FlatButton { Text = "Plan split…" }, P + W - 88, 466, 88, 64);
-        plan.Click += (_, _) => { using var f = new MemoryPlannerForm(Cfg); f.ShowDialog(this); };
+        // What the sustained-performance controller is doing, one click from its window (it used to be reachable only
+        // from the tray menu and from Tuning & settings).
+        _sustainedRow = Add(new NavRow { Text = "Sustained performance" }, P, 446, W, 30);
+        _sustainedRow.Click += (_, _) => OpenSustained();
 
-        Add(new Caption("Quick"), P, 540, 200, 16);
+        _memCaption = Add(new Caption("Unified memory"), P, 486, 200, 16);
+        _mem = Add(new StatTile { Caption = "GPU dedicated" }, P, 504, W - 96, 64);
+        _plan = Add(new FlatButton { Text = "Plan split…" }, P + W - 88, 504, 88, 64);
+        _plan.Click += (_, _) => OpenMemoryPlanner();
+        Tip(_plan, "Works out how much memory to give the GPU for a workload (for example a 70B language model) and how much that leaves Windows. The split itself is changed in the NVIDIA app.");
+
+        Add(new Caption("Quick"), P, 578, 200, 16);
         int pw = (W - 16) / 3;
-        _boost = Add(new PillToggle { Text = "Battery Boost" }, P, 558, pw, 30);
+        _boost = Add(new PillToggle { Text = "Battery Boost" }, P, 596, pw, 30);
         _boost.CheckedChanged += async (_, _) => { if (!_loading) await SetBatteryBoostAsync(_boost.Checked); };
-        _lid = Add(new PillToggle { Text = "Lid: keep on" }, P + pw + 8, 558, pw, 30);
+        _lid = Add(new PillToggle { Text = "Lid: keep on" }, P + pw + 8, 596, pw, 30);
+        Tip(_lid, "While this is on, closing the lid does nothing, so a job keeps running with the lid closed. Turning it off puts your previous lid action back.");
         _lid.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
@@ -183,20 +208,95 @@ internal sealed class MainForm : Form
             Status(ApplyLid(keep));
             Cfg = AppConfig.Update(c => c.LidKeepOn = keep);
         };
-        _ballToggle = Add(new PillToggle { Text = "Hover ball" }, P + 2 * (pw + 8), 558, pw, 30);
+        _ballToggle = Add(new PillToggle { Text = "Hover ball" }, P + 2 * (pw + 8), 596, pw, 30);
         _ballToggle.CheckedChanged += (_, _) => { if (!_loading) ShowBall(_ballToggle.Checked); };
+        Tip(_ballToggle, "A small floating monitor that stays on top of other windows. Click it to open this window, drag it to move it, right-click it for profiles and readings.");
 
-        var adv = Add(new FlatButton { Text = "Tuning & settings…", Primary = true }, P, 598, (W - 8) / 2, 32);
+        var adv = Add(new FlatButton { Text = "Tuning & settings…", Primary = true }, P, 636, (W - 8) / 2, 32);
         adv.Click += (_, _) => OpenAdvanced();
-        var restore = Add(new FlatButton { Text = "Restore Windows defaults" }, P + (W - 8) / 2 + 8, 598, (W - 8) / 2, 32);
+        var restore = Add(new FlatButton { Text = "Restore Windows defaults" }, P + (W - 8) / 2 + 8, 636, (W - 8) / 2, 32);
         restore.Click += async (_, _) => await RestoreDefaultsAsync();
-        _status = Add(new Label { ForeColor = Theme.Faint, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true }, P, 634, W, 16);
+        Tip(restore, "Puts back the Windows power settings saved when SparkHelper first ran. With the tuning helper it also removes the GPU clock cap and returns the firmware thermal preset to its default. " +
+                     "Profile switching then stays off until you select a profile again.");
+        // Dim, not Faint: the status line carries results and errors and has to be readable (Faint is 3:1 on this background).
+        _status = Add(new Label { ForeColor = Theme.Dim, BackColor = Theme.Bg, Font = new Font("Segoe UI", 7.75f), AutoSize = false, AutoEllipsis = true,
+            UseMnemonic = false, AccessibleName = "Status" }, P, 672, W, 16);
+    }
+
+    void Tip(Control control, string text)
+    {
+        _tips.SetToolTip(control, Theme.Wrap(text));
+        if (string.IsNullOrEmpty(control.AccessibleDescription)) control.AccessibleDescription = text;
+    }
+
+    /// <summary>Esc sends the dashboard back to the tray, like its × button.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (Theme.IsEscape(keyData)) { Close(); return true; }
+        // Ctrl+1, Ctrl+2, Ctrl+3 select the profile cards.
+        int card = keyData switch { Keys.Control | Keys.D1 => 0, Keys.Control | Keys.D2 => 1, Keys.Control | Keys.D3 => 2, _ => -1 };
+        if (card >= 0 && card < Math.Min(3, Cfg.Modes.Count)) { _ = ApplyModeAsync(Cfg.Modes[card]); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <summary>What a profile sets, for its card's tooltip. Values a profile leaves alone are not listed.</summary>
+    static string ProfileTip(ModeProfile m, int index)
+    {
+        static string Cap(uint? mhz) => mhz is null or 0 ? "none" : $"{mhz} MHz";
+        static string Pair(string ac, string battery) => ac == battery ? ac : $"{ac} plugged in, {battery} on battery";
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(m.Description)) lines.Add(m.Description + Environment.NewLine);
+        lines.Add($"Windows power mode: {m.Overlay}");
+        if (m.EppAc is not null || m.EppDc is not null)
+            lines.Add($"Energy preference (0 fastest, 100 most saving): {Pair(m.EppAc?.ToString() ?? "unchanged", m.EppDc?.ToString() ?? "unchanged")}");
+        if (m.CpuMaxAc != 100 || m.CpuMaxDc != 100) lines.Add($"Max processor state: {Pair($"{m.CpuMaxAc}%", $"{m.CpuMaxDc}%")}");
+        if (m.CpuFreqMaxAc is not null || m.CpuFreqMaxDc is not null) lines.Add($"CPU frequency cap: {Pair(Cap(m.CpuFreqMaxAc), Cap(m.CpuFreqMaxDc))}");
+        if (m.GpuMaxClockMHz is not null) lines.Add($"GPU clock cap: {Cap(m.GpuMaxClockMHz)}");
+        if (m.ThermalPreset is { } preset) lines.Add($"Firmware thermal preset: {preset.PresetId}");
+        if (index < 3) lines.Add($"{Environment.NewLine}Click or press Ctrl+{index + 1} to apply.");
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    /// <summary>The Sustained performance row: the same headline its window shows, coloured by whether writes are on.</summary>
+    void UpdateSustainedRow()
+    {
+        if (_sustained is not { } host) { _sustainedRow.SetState("Not available"); return; }
+        var settings = host.Cfg.Sustained.ForProvider(host.Support.Provider?.Id);
+        var (state, detail, _) = SustainedForm.Summary(settings, host.Compat, host.Controller);
+        bool fault = host.Controller.State == Core.Sustained.ControllerState.Fault;
+        _sustainedRow.SetState(state, fault || state.StartsWith("Paused", StringComparison.Ordinal) ? Theme.Warn
+            : state.StartsWith("On", StringComparison.Ordinal) ? Theme.Accent : Theme.Dim);
+        string limit = host.Controller.LastClassification is { } c ? $"GPU bottleneck: {SustainedForm.Label(c.Kind)}\n" : "";
+        string tip = Theme.Wrap($"{limit}Automatic firmware writes: {state}\n{detail}\nClick to open Sustained performance.");
+        // An open tooltip closes when it is set again, so it is set only when the text changes, ignoring numbers:
+        // reasons carry countdowns and watts ("next write allowed in 41 s") that change every second.
+        string key = System.Text.RegularExpressions.Regex.Replace(tip, @"\d+", "#");
+        if (key == _sustainedTip) return;
+        _sustainedTip = key;
+        _tips.SetToolTip(_sustainedRow, tip);
+    }
+
+    bool _planning;
+
+    void OpenMemoryPlanner()
+    {
+        if (_planning || !_plan.Enabled) return;   // it is a dialog: one at a time
+        _planning = true;
+        try { using var planner = new MemoryPlannerForm(Cfg); planner.ShowDialog(this); }
+        finally { _planning = false; }
+    }
+
+    /// <summary>Brings a window of ours that is already open to the front, also when it was minimized.</summary>
+    static void Restore(Form form)
+    {
+        if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+        form.Activate();
     }
 
     void OpenAdvanced()
     {
         Cfg = AppConfig.Load();
-        if (_advanced is { IsDisposed: false }) { _advanced.Reload(); _advanced.Activate(); return; }
+        if (_advanced is { IsDisposed: false }) { _advanced.Reload(); Restore(_advanced); return; }
         _advanced = new AdvancedForm(this);
         _advanced.Show(this);
     }
@@ -204,7 +304,7 @@ internal sealed class MainForm : Form
     internal void OpenSustained()
     {
         if (_sustained is null) { Status("Sustained performance: telemetry not started yet."); return; }
-        if (_sustainedForm is { IsDisposed: false }) { SyncSustainedOwner(); _sustainedForm.Activate(); return; }
+        if (_sustainedForm is { IsDisposed: false }) { SyncSustainedOwner(); Restore(_sustainedForm); return; }
         _sustainedForm = new SustainedForm(this, _sustained);
         SyncSustainedOwner();
         _sustainedForm.Show();
@@ -235,12 +335,29 @@ internal sealed class MainForm : Form
     void BuildTray()
     {
         var menu = new ContextMenuStrip();
+        // Left-click does the same as the first item, so it is the bold one.
+        var open = new ToolStripMenuItem("Open SparkHelper", null, (_, _) => ShowWindow());
+        open.Font = new Font(open.Font, FontStyle.Bold);
+        menu.Items.Add(open);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Hover ball", null, (_, _) => ShowBall(_ball is null));
+        // The profile entries go here: RefreshTrayProfiles puts them in, and again after every settings change.
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Tuning && settings…", null, (_, _) => { ShowWindow(); OpenAdvanced(); });
         menu.Items.Add("Sustained performance…", null, (_, _) => OpenSustained());
-        menu.Items.Add("Open SparkHelper", null, (_, _) => ShowWindow());
-        menu.Items.Add("Exit", null, (_, _) => ExitWithCleanup());
+        var ball = new ToolStripMenuItem("Hover ball", null, (_, _) => ShowBall(_ball is null));
+        menu.Items.Add(ball);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Restore Windows defaults", null, async (_, _) => await RestoreDefaultsAsync());
+        var exit = menu.Items.Add("Exit", null, (_, _) => ExitWithCleanup());
+        exit.ToolTipText = "Closes SparkHelper and puts the Windows power settings back. Profiles return the next time it starts.";
+        // The menu shows what is active: the current profile and whether the hover ball is on.
+        menu.Opening += (_, _) =>
+        {
+            Interactive();
+            foreach (var item in _trayProfiles)
+                item.Checked = !Cfg.Suspended && string.Equals(item.Tag as string, Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
+            ball.Checked = _ball is not null;
+        };
         _tray.ContextMenuStrip = menu;
         RefreshTrayProfiles();
         _tray.Text = "SparkHelper";
@@ -249,27 +366,31 @@ internal sealed class MainForm : Form
         UpdateTrayIcon();
     }
 
-    /// <summary>Profile entries above the tray menu's first separator, rebuilt when settings change so added and deleted profiles show.</summary>
+    readonly List<ToolStripMenuItem> _trayProfiles = [];
+
+    /// <summary>Profile entries below "Open SparkHelper" in the tray menu, rebuilt when settings change so added and deleted profiles show.</summary>
     void RefreshTrayProfiles()
     {
-        var items = _tray.ContextMenuStrip!.Items;
-        while (items.Count > 0 && items[0] is not ToolStripSeparator)
+        if (_tray.ContextMenuStrip is not { } menu) return;
+        foreach (var old in _trayProfiles)
         {
-            var old = items[0];
-            items.RemoveAt(0);
+            menu.Items.Remove(old);
             old.Dispose();
         }
-        for (int i = 0; i < Cfg.Modes.Count; i++)
+        _trayProfiles.Clear();
+        int at = 2;   // after "Open SparkHelper" and its separator
+        foreach (var m in Cfg.Modes)
         {
-            var m = Cfg.Modes[i];
-            items.Insert(i, new ToolStripMenuItem(m.Name, null, async (_, _) => await ApplyModeAsync(m)));
+            var item = new ToolStripMenuItem(m.Name.Replace("&", "&&"), null, async (_, _) => await ApplyModeAsync(m)) { Tag = m.Name };
+            _trayProfiles.Add(item);
+            menu.Items.Insert(at++, item);
         }
     }
 
     internal void UpdateTrayIcon()
     {
         int px = Math.Max(16, (int)Math.Round(16 * DeviceDpi / 96f));
-        using var bmp = Branding.RenderTrayGlyph(px, Branding.ProfileColor(Cfg.CurrentMode));
+        using var bmp = Branding.RenderTrayGlyph(px, Branding.ProfileColor(ActiveProfile));
         var next = Branding.ToIcon(bmp);
         _tray.Icon = next.Icon;
         _trayIcon?.Dispose();
@@ -280,8 +401,11 @@ internal sealed class MainForm : Form
             _windowIcon = Branding.ToIcon(app);
             Icon = _windowIcon.Icon;
         }
-        _ball?.SetProfile(Cfg.CurrentMode);
+        _ball?.SetProfile(ActiveProfile);
     }
+
+    /// <summary>The profile whose colour the tray icon and the hover ball carry: none while Windows defaults are restored.</summary>
+    string? ActiveProfile => Cfg.Suspended ? null : Cfg.CurrentMode;
 
     /// <summary>
     /// Tray Exit (and <c>--exit</c>): undo SparkHelper's effects (Windows power settings, lid action, GPU cap and firmware fan
@@ -319,16 +443,49 @@ internal sealed class MainForm : Form
         LoadControls();
     }
 
+    /// <summary>
+    /// The tuning helper is a copy of spark.exe made when it was installed. After an update of SparkHelper it stays the
+    /// old build until "Install helper" is run again, and nothing said so.
+    /// </summary>
+    async Task CheckHelperBuildAsync()
+    {
+        try
+        {
+            if (await Task.Run(() => Core.Service.TuningHelper.UpdateAvailable()) && !_exiting && !IsDisposed)
+                Status("Tuning helper is an older build: update it in Tuning & settings.",
+                    Theme.Wrap("The tuning helper is a copy made when it was installed, so it is still the previous build. Open Tuning & settings and select Update helper (asks for administrator approval once)."));
+        }
+        catch (Exception e) { System.Diagnostics.Debug.WriteLine($"helper check: {e.Message}"); }
+    }
+
+    /// <summary>
+    /// The first time the window is closed, say that SparkHelper is still running and where: a new user otherwise
+    /// cannot tell that × did not exit, or where the window went.
+    /// </summary>
+    void ShowTrayHintOnce()
+    {
+        if (Cfg.TrayHintShown || _exiting) return;
+        try
+        {
+            Cfg = AppConfig.Update(c => c.TrayHintShown = true);
+            _tray.ShowBalloonTip(8000, "SparkHelper is still running",
+                "Profiles and auto-switch stay active. Click the tray icon to open the window again; right-click it for profiles and Exit.", ToolTipIcon.Info);
+        }
+        catch (Exception e) { System.Diagnostics.Debug.WriteLine($"tray hint: {e.Message}"); }
+    }
+
     string ApplyLid(bool keepOn)
     {
         var o = Cfg.Originals;
-        LidAction ac = keepOn ? LidAction.DoNothing : o?.LidAc ?? LidAction.Sleep, dc = keepOn ? LidAction.DoNothing : o?.LidDc ?? LidAction.Sleep;
+        LidAction ac = keepOn ? LidAction.DoNothing : OriginalSettings.LidWhenNotKeptOn(o?.LidAc),
+                  dc = keepOn ? LidAction.DoNothing : OriginalSettings.LidWhenNotKeptOn(o?.LidDc);
         return PowerControl.SetLid(true, ac) == 0 && PowerControl.SetLid(false, dc) == 0 ? $"Lid action -> {ac}/{dc}" : "Lid change failed";
     }
 
     internal void ShowWindow()
     {
         if (_exiting) return;
+        Interactive();
         _suppressInitialShow = false;
         _placingDashboard = true;
         try
@@ -465,13 +622,20 @@ internal sealed class MainForm : Form
         var args = Environment.GetCommandLineArgs();
         if (args.Contains("--settings")) OpenAdvanced();
         if (args.Contains("--sustained")) OpenSustained();
+        if (args.Contains("--memory")) BeginInvoke(OpenMemoryPlanner);
         if (args.Contains("--ball") && _ball is null) ShowBall(true);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         SaveDashboardPosition();
-        if (!_allowClose && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
+        if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            ShowTrayHintOnce();
+            return;
+        }
         _exiting = true;
         _timer.Stop();
         _positionTimer.Dispose();
@@ -488,6 +652,7 @@ internal sealed class MainForm : Form
         _tray.Dispose();
         _hub.Dispose();
         _displayGuard.Dispose();
+        try { SleepGuard.RestoreSaved(); } catch { }
         _sustained?.Dispose();
         base.OnFormClosing(e);
     }
@@ -498,12 +663,22 @@ internal sealed class MainForm : Form
         _loading = true;
         try
         {
-            foreach (var (name, card) in _cards) card.Selected = name.Equals(Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
+            foreach (var (name, card) in _cards)
+            {
+                card.Selected = !Cfg.Suspended && name.Equals(Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
+                // The card says what the profile is for; its tooltip says what it sets (kept current when profiles are edited).
+                int index = Cfg.Modes.FindIndex(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                string tip = index >= 0 ? ProfileTip(Cfg.Modes[index], index) : "";
+                if (_tips.GetToolTip(card) != tip) _tips.SetToolTip(card, tip);
+            }
+            if (_resultProfile is null) _profileResult.Text = IdleProfileLine;
             _pin.SetQuiet(Cfg.AlwaysOnTop);
             TopMost = Cfg.AlwaysOnTop;
             SyncSustainedOwner();
             _auto.SetQuiet(Cfg.AutoSwitch);
-            _auto.Text = $"Auto-switch  ·  AC → {Cfg.AcProfile}  ·  battery → {Cfg.BatteryProfile}";
+            // After "Restore Windows defaults" switching is paused although the toggle is on: say so on the toggle.
+            _auto.Text = Cfg.AutoSwitch && Cfg.Suspended ? "Auto-switch  ·  paused until you select a profile"
+                : $"Auto-switch  ·  AC → {Cfg.AcProfile}  ·  battery → {Cfg.BatteryProfile}";
             _auto.Invalidate();
             _lid.SetQuiet(PowerControl.GetLid(true) == LidAction.DoNothing && PowerControl.GetLid(false) == LidAction.DoNothing);
             _ballToggle.SetQuiet(_ball is not null);
@@ -545,6 +720,10 @@ internal sealed class MainForm : Form
             if (Cfg.Find(m.Name) is not { } latest) return;
             IReadOnlyList<ProfileApplyStep> steps;
             bool applyFailed = false;
+            // Applying takes a second or two: say so at once, so a click is not repeated because nothing seemed to happen.
+            _profileResult.ForeColor = Theme.Dim;
+            _profileResult.Text = $"Applying {latest.Name}…";
+            _profileDetails.Visible = false;
             try { steps = await ModeManager.ApplyWithResultsAsync(Cfg, latest, remember); }
             catch (Exception e)
             {
@@ -565,14 +744,40 @@ internal sealed class MainForm : Form
         finally { _profileActions.Release(); }
     }
 
+    bool _restoreAsking;
+
     async Task RestoreDefaultsAsync()
     {
+        if (_exiting || IsDisposed || _restoreAsking) return;
+        // It undoes the active profile and pauses profile switching: say so first (it used to run on one click).
+        string lid = AppConfig.Load().LidKeepOn ? "\n•  \"Lid: keep on\" is turned off and your previous lid action returns" : "";
+        _restoreAsking = true;
+        try
+        {
+            if (MessageBox.Show(Visible ? this : null,
+                    "Restore the Windows power settings saved when SparkHelper first ran?\n\n" +
+                    "•  Power mode, processor limits, boost and cooling policy go back to those values\n" +
+                    "•  The GPU clock cap is removed and the firmware thermal preset returns to its default (through the tuning helper)" + lid + "\n" +
+                    "•  Profile switching stays off until you select a profile again",
+                    "Restore Windows defaults", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        }
+        finally { _restoreAsking = false; }
         await _profileActions.WaitAsync();
         try
         {
             if (_exiting || IsDisposed) return;
-            try { Status(string.Join(" | ", ModeManager.RestoreWindowsDefaults(AppConfig.Load()))); }
+            try
+            {
+                var steps = await Task.Run(() => ModeManager.RestoreWindowsDefaults(AppConfig.Load()));
+                var problems = steps.Where(step => step.Contains("failed", StringComparison.OrdinalIgnoreCase) || step.Contains("skipped", StringComparison.OrdinalIgnoreCase)
+                    || step.Contains("could not", StringComparison.OrdinalIgnoreCase)).ToList();
+                // One line cannot hold ten steps: the summary goes on the line, every step in its tooltip.
+                Status(problems.Count == 0 ? "Windows defaults restored. Select a profile to turn profile switching back on."
+                    : $"Windows defaults restored with {problems.Count} problem{(problems.Count == 1 ? "" : "s")}: {problems[0]}",
+                    string.Join(Environment.NewLine, steps.Select(step => Theme.Wrap(step, 90))));
+            }
             catch (Exception e) { Status($"Restore Windows defaults failed. {e.Message}"); }
+            if (_exiting || IsDisposed) return;
             Cfg = AppConfig.Load();
             ClearProfileResult();
             LoadControls();
@@ -631,10 +836,15 @@ internal sealed class MainForm : Form
         _resultProfile = null;
         _profileSteps = [];
         _profileResult.ForeColor = Theme.Dim;
-        _profileResult.Text = ProfilePrompt;
+        _profileResult.Text = IdleProfileLine;
         _tips.SetToolTip(_profileResult, null);
         _profileDetails.Visible = false;
     }
+
+    /// <summary>The line under the cards while there is no apply result to show: what is in effect, and what a click does.</summary>
+    string IdleProfileLine => Cfg.Suspended ? "Windows defaults are active. Select a profile to apply its settings."
+        : Cfg.Find(Cfg.CurrentMode) is { } current ? $"{current.Name} is selected. Select a profile to apply its settings."
+        : ProfilePrompt;
 
     void ShowOsd(string title, string subtitle)
     {
@@ -663,7 +873,7 @@ internal sealed class MainForm : Form
                 LoadControls();
             };
             _ball.Show();
-            _ball.SetProfile(Cfg.CurrentMode);
+            _ball.SetProfile(ActiveProfile);
             if (_last is not null) _ball.Update(_last);
         }
         else if (!Cfg.HoverBall) _ball?.Close();
@@ -743,7 +953,7 @@ internal sealed class MainForm : Form
     }
 
     // ---- NVIDIA Battery Boost
-    readonly ToolTip _tips = new();
+    readonly ToolTip _tips = Theme.NewToolTip();
     DateTime _boostChecked;
 
     async Task RefreshBatteryBoostAsync()
@@ -785,6 +995,7 @@ internal sealed class MainForm : Form
 
     readonly GpuClampCheck _clamp = new();
     readonly DisplayGuard _displayGuard = new();
+    readonly SleepGuard _sleepGuard = new();
 
     void Tick()
     {
@@ -793,14 +1004,22 @@ internal sealed class MainForm : Form
         try { s = _hub.Sample(); } catch (Exception e) { Status(e.Message); return; }
         _last = s;
         var c = s.Cpu; var g = s.Gpu; var b = s.Battery;
-        _spark.Add(g?.PowerW, s.MaxThermalC, c.UtilPct, b?.SystemDrawW);
+        // On AC the battery gauge says nothing about the laptop's draw: graph the metered parts instead of an empty box.
+        // Chosen by power source, not by whether the gauge reports a draw: a charger that tops up in bursts would
+        // otherwise relabel the graph (and clear it) at every change.
+        if (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline) _spark.Add(g?.PowerW, s.MaxThermalC, c.UtilPct, b?.SystemDrawW);
+        else _spark.Add(g?.PowerW, s.MaxThermalC, c.UtilPct, BallReadings.From(s).MeteredW, "CPU+GPU");
         _ball?.Update(s);
         var tip = $"SparkHelper · {Cfg.CurrentMode}\nGPU {F(g?.PowerW, "0.0")} W · SoC {F(s.MaxThermalC)}°C" + (b?.SystemDrawW is double w ? $"\nSystem {w:0.0} W" : "");
         _tray.Text = tip.Length > 127 ? tip[..127] : tip;
         WriteCsv(s);
         CheckStalls();
         if (_displayGuard.Observe(g, DateTime.Now, Cfg.KeepDisplayOnGpuBusy) is string held) Status(held);
+        try { if (_sleepGuard.Observe(g, s.Battery?.AcOnline, DateTime.Now, Cfg.NoSleepOnGpuBusy) is string sg) Status(sg); }
+        catch (Exception e) { Status($"Sleep guard: {e.Message}"); }
         try { _sustained?.Observe(s); } catch (Exception e) { Status($"Sustained: {e.Message}"); }
+        KeepBackgroundEfficient();
+        UpdateSelfEfficiency();
         if (_clamp.Observe(g, Cfg.Suspended ? null : Cfg.Find(Cfg.CurrentMode), DateTime.Now) is string clamp)
         {
             Status(clamp);
@@ -808,6 +1027,7 @@ internal sealed class MainForm : Form
         }
         if (!Visible) return;
         if (!_boost.Enabled && DateTime.Now - _boostChecked > TimeSpan.FromSeconds(60)) _ = RefreshBatteryBoostAsync();
+        try { UpdateSustainedRow(); } catch (Exception e) { _sustainedRow.SetState("Not available"); System.Diagnostics.Debug.WriteLine(e.Message); }
 
         _cpu.Caption = c.Power?.Scope ?? "CPU load · watts unavailable";
         if (c.Power is { } cpuPower)
@@ -817,16 +1037,23 @@ internal sealed class MainForm : Form
         else
             _cpu.Set(F(c.UtilPct), "%", $"P {F(c.PCoreUtilPct)}% · E {F(c.ECoreUtilPct)}% · {F(c.FreqMHz)} MHz");
         _gpu.Set(F(g?.PowerW, "0.0"), "W", g is null ? "n/a" : $"{g.ClockMHz} MHz · {g.UtilPct}% · {g.TempC}°C · P{g.PState}");
+        // "SoC" only where a provider knows which zone that is; elsewhere this is simply the hottest ACPI zone.
+        _soc.Caption = _sustained is { Support.Provider: null } ? "Hottest thermal zone" : "SoC temperature";
         _soc.Set(F(s.MaxThermalC, "0"), "°C", string.Join(" · ", s.ThermalZonesC.Select(z => $"{z.Key.Replace(@"\_TZ.", "")} {z.Value:0}")),
             s.MaxThermalC >= 90 ? Theme.Warn : null);
         if (b?.SystemDrawW is double sys)
         {
             _power.Caption = "System draw";
-            _power.Set(F(sys, "0.0"), "W", $"Battery {b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left");
+            // The card is narrow: the short split here, the full breakdown in its tooltip.
+            var r = BallReadings.From(s);
+            _power.Set(F(sys, "0.0"), "W", $"{b.Percent:0}% · {b.RemainingWh / Math.Max(1, sys):0.0} h left" +
+                (r.UnmeteredW is double rest ? $" · {BallReadings.Format(rest)} W unmetered" : ""));
+            PowerTip(r.Describe());
         }
         else
         {
             _power.Caption = "Battery";
+            PowerTip(null);
             if (b is null) _power.Set("–", "", "No battery reported");
             else _power.Set(F(b.Percent), "%", b.Charging ? $"Charging {b.RateW:0.0} W" : b.AcOnline ? "On AC" : "On battery");
         }
@@ -835,12 +1062,70 @@ internal sealed class MainForm : Form
         {
             _memRefreshed = DateTime.Now;
             var m = UnifiedMemory.Read(g);
-            var fw = AllocationStore.Get(Cfg, m).Info;
-            _mem.Set(F(m.CarveoutGB, "0.0"), "GB",
-                $"Windows {m.OsVisibleGB:0.0} GB · GPU may borrow {F(m.SharedGpuGB, "0.0")} GB" + (fw.RestartPending ? $" · RESTART → {fw.CurrentMiB / 1024.0:0.#} GB" : ""),
-                fw.RestartPending ? Theme.Warn : null);
+            // The split planner and the firmware range describe an RTX Spark carve-out. With a discrete GPU the tile
+            // shows its video memory and the planner is off.
+            _memCaption.Text = m.Unified ? "Unified memory" : "GPU memory";
+            _mem.Caption = m.Unified ? "GPU dedicated" : "Video memory";
+            if (_plan.Enabled != m.Unified)
+            {
+                _plan.Enabled = m.Unified;
+                _tips.SetToolTip(_plan, m.Unified ? null : "Only for unified-memory (RTX Spark) laptops, where the GPU's memory is carved out of system RAM.");
+            }
+            if (m.Unified)
+            {
+                var fw = AllocationStore.Get(Cfg, m).Info;
+                _mem.Set(F(m.CarveoutGB, "0.0"), "GB",
+                    $"Windows {m.OsVisibleGB:0.0} GB · GPU may borrow {F(m.SharedGpuGB, "0.0")} GB" + (fw.RestartPending ? $" · RESTART → {fw.CurrentMiB / 1024.0:0.#} GB" : ""),
+                    fw.RestartPending ? Theme.Warn : null);
+            }
+            else _mem.Set(F(m.CarveoutGB, "0.0"), "GB", $"Windows {m.OsVisibleGB:0.0} GB · GPU may borrow {F(m.SharedGpuGB, "0.0")} GB");
             UpdateSubtitle();
         }
+    }
+
+    string? _powerTip;
+
+    /// <summary>Sets the System draw card's tooltip only when its text changes, so an open tooltip doesn't flicker every tick.</summary>
+    void PowerTip(string? text)
+    {
+        if (text == _powerTip) return;
+        _powerTip = text;
+        _tips.SetToolTip(_power, text);
+    }
+
+    DateTime _efficiencyApplied = DateTime.MinValue;
+    DateTime _interactiveUntil = DateTime.MinValue;
+
+    /// <summary>The user is about to look at something of ours (a click, a menu, a window): be a normal process for it.</summary>
+    internal void Interactive()
+    {
+        _interactiveUntil = DateTime.Now.AddSeconds(8);
+        Core.Power.SelfEfficiency.Set(false);
+    }
+
+    /// <summary>
+    /// Efficiency mode for SparkHelper itself while it only sits in the tray (the hover ball and the OSD do not count
+    /// as open windows). When the last window has closed, memory is given back once.
+    /// </summary>
+    void UpdateSelfEfficiency()
+    {
+        if (!Cfg.EfficiencyModeForSelf) { Core.Power.SelfEfficiency.Set(false); return; }
+        bool open = DateTime.Now < _interactiveUntil
+            || Application.OpenForms.Cast<Form>().Any(f => f.Visible && f is not HoverBall and not OsdForm);
+        bool was = Core.Power.SelfEfficiency.Efficient;
+        Core.Power.SelfEfficiency.Set(!open);
+        if (!open && !was) _ = Task.Run(Core.Power.SelfEfficiency.Trim);
+    }
+
+    /// <summary>Re-applies Efficiency mode to the configured background apps every 30 s (Windows drops it on app restart).</summary>
+    void KeepBackgroundEfficient()
+    {
+        if (DateTime.Now - _efficiencyApplied < TimeSpan.FromSeconds(30)) return;
+        _efficiencyApplied = DateTime.Now;
+        var apps = Cfg.EfficiencyApps;
+        if (apps is not { Count: > 0 }) return;
+        var list = apps.ToList();
+        _ = Task.Run(() => { try { Core.Power.BackgroundEfficiency.Apply(list); } catch { } });
     }
 
     /// <summary>Alert when Windows records a display-driver stall, so it is not mistaken for SparkHelper misbehaving.</summary>
@@ -900,5 +1185,10 @@ internal sealed class MainForm : Form
         if (Visible) { _memRefreshed = DateTime.MinValue; Tick(); }
     }
 
-    internal void Status(string text) => _status.Text = $"{DateTime.Now:HH:mm:ss}  {text}";
+    /// <param name="detail">Longer text for the tooltip (the line itself is one row high and cuts off).</param>
+    internal void Status(string text, string? detail = null)
+    {
+        _status.Text = $"{DateTime.Now:HH:mm:ss}  {text}";
+        _tips.SetToolTip(_status, detail ?? Theme.Wrap(_status.Text));
+    }
 }

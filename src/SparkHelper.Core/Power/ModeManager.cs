@@ -6,7 +6,8 @@ namespace SparkHelper.Core.Power;
 
 public enum ProfileStepStatus { Applied, Queued, Skipped, Failed }
 
-public sealed record ProfileApplyStep(string Setting, ProfileStepStatus Status, string Message);
+/// <param name="Unchanged">Applied, and the value was already in effect: nothing was written.</param>
+public sealed record ProfileApplyStep(string Setting, ProfileStepStatus Status, string Message, bool Unchanged = false);
 
 public static class ModeManager
 {
@@ -137,7 +138,8 @@ public static class ModeManager
     {
         var resolved = registry.Resolve(selection);
         // A machine with no provider and no saved preset has no thermal setting to apply.
-        if (selection is null && resolved.Status == ThermalPresetResolutionStatus.Unavailable) return null;
+        // The same holds where the provider is experimental and the user has not enabled it: nothing is called.
+        if (selection is null && resolved.Status is ThermalPresetResolutionStatus.Unavailable or ThermalPresetResolutionStatus.ExperimentalNotEnabled) return null;
         if (resolved.Selection is not { } canonical) return UnresolvedThermalPreset(resolved);
         if (elevated) return registry.Apply(canonical);
         string action = HpThermalPresets.ToLegacy(canonical) is { } hpMode
@@ -151,6 +153,21 @@ public static class ModeManager
     static ProfileApplyStep UnresolvedThermalPreset(ThermalPresetResolution resolution) =>
         new("fanMode", resolution.Status == ThermalPresetResolutionStatus.DetectionFailed
             ? ProfileStepStatus.Failed : ProfileStepStatus.Skipped, resolution.Message);
+
+    /// <summary>
+    /// Turns firmware thermal presets on or off on a laptop their provider was not validated on. The opt-in is stored
+    /// with the provider and model it was given for, so it enables nothing on another machine.
+    /// </summary>
+    public static string SetExperimentalThermalPresets(bool enable)
+    {
+        if (ThermalPresetRegistry.BuiltIn.Experimental() is not { } state)
+            return "Nothing to change: this laptop has a validated firmware thermal provider, or none.";
+        if (enable && state.ApprovalKey.Length == 0) return "Not enabled. " + state.Reason;
+        AppConfig.Update(c => c.ExperimentalThermalPresets = enable ? state.ApprovalKey : null);
+        return enable
+            ? $"Experimental firmware thermal presets enabled for {state.Provider.Label}. {state.Reason}"
+            : "Experimental firmware thermal presets disabled: SparkHelper no longer reads or writes the firmware thermal preset.";
+    }
 
     /// <summary>Saves and applies the current profile's HP fan mode.</summary>
     public static string SaveFanMode(AppConfig cfg, FirmwareThermal? fan) => SaveFanModeWithResult(cfg, fan).Message;
@@ -251,6 +268,10 @@ public static class ModeManager
     public static List<string> RestoreWindowsDefaults(AppConfig cfg, bool forExit = false)
     {
         var o = cfg.Originals ?? throw new InvalidOperationException("No captured originals.");
+        // SparkHelper changes the lid only through "Lid: keep on" (the sleep guard restores its own change). With the
+        // toggle off the lid is the user's setting: leave it alone rather than write back a stale first-run capture.
+        bool lidWasKeptOn = cfg.LidKeepOn;
+        LidAction lidAc = OriginalSettings.LidWhenNotKeptOn(o.LidAc), lidDc = OriginalSettings.LidWhenNotKeptOn(o.LidDc);
         // Suspended stops the tuning helper (and the app) from auto-switching straight back to a profile: the helper run
         // triggered below would otherwise see "no profile" on AC and re-apply the AC profile within seconds.
         var saved = AppConfig.Update(c =>
@@ -279,7 +300,7 @@ public static class ModeManager
             Step($"Power mode -> {o.Overlay}", PowerControl.SetOverlay(PowerControl.ParseOverlay(o.Overlay))),
             Step($"CPU max -> {o.CpuMaxAc}/{o.CpuMaxDc}%", PowerControl.SetCpuMax(true, o.CpuMaxAc) | PowerControl.SetCpuMax(false, o.CpuMaxDc)),
             Step($"CPU boost -> {o.BoostAc}/{o.BoostDc}", PowerControl.SetBoost(true, o.BoostAc) | PowerControl.SetBoost(false, o.BoostDc)),
-            Step($"Lid action -> {o.LidAc}/{o.LidDc}", PowerControl.SetLid(true, o.LidAc) | PowerControl.SetLid(false, o.LidDc)),
+            lidWasKeptOn ? Step($"Lid action -> {lidAc}/{lidDc}", PowerControl.SetLid(true, lidAc) | PowerControl.SetLid(false, lidDc)) : null,
             Step($"Cooling policy -> {ResolveCooling(true, null, o)}/{ResolveCooling(false, null, o)}",
                 PowerControl.SetCooling(true, ResolveCooling(true, null, o)) | PowerControl.SetCooling(false, ResolveCooling(false, null, o))),
             Step($"EPP -> E {o.EppEAc}/{o.EppEDc}, P {o.EppPAc}/{o.EppPDc}",

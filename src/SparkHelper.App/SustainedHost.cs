@@ -19,7 +19,8 @@ internal sealed class SustainedHost : IDisposable
 
     SustainedRecorder? _rec;
     string _recDay = "";
-    DateTime _lastSample = DateTime.MinValue, _cfgRead = DateTime.MinValue, _platformRead, _batteryAsked = DateTime.MinValue, _stateRead = DateTime.MinValue;
+    DateTime _lastSample = DateTime.MinValue, _cfgRead = DateTime.MinValue, _platformRead, _batteryAsked = DateTime.MinValue, _stateRead = DateTime.MinValue, _chargeRead = DateTime.MinValue;
+    Core.Platform.BatteryFlow _flow = new(null, null, null);
     BatteryTempState? _battery;
 
     /// <summary>Readings older than this are not used (the helper reads the battery on each of its runs).</summary>
@@ -61,6 +62,8 @@ internal sealed class SustainedHost : IDisposable
         if (DateTime.Now - _platformRead > TimeSpan.FromMinutes(10)) RefreshPlatform();
         var sample = SustainedSample.From(snap, Support.Provider) with { GpuCoreMv = Core.Tuning.UndervoltProbe.ReadCoreMv() };
         if (DateTime.Now - _stateRead > TimeSpan.FromSeconds(10)) { _battery = HelperState.Load().Battery; _stateRead = DateTime.Now; }
+        if (DateTime.Now - _chargeRead > TimeSpan.FromSeconds(10)) { _flow = Core.Platform.BatteryCharge.Read(); _chargeRead = DateTime.Now; }
+        sample = sample with { BatteryChargeW = sample.OnAc == true ? _flow.ChargeW : 0, BatteryDischargeW = _flow.DischargeW, BatteryMwh = _flow.RemainingMwh };
         if (_battery is { TempC: double bt } b && DateTime.Now - b.At <= BatteryMaxAge)
             sample = sample with { BatteryTempC = bt, BatteryTempAt = b.At };
         RefreshBattery(sample, s);
@@ -96,7 +99,14 @@ internal sealed class SustainedHost : IDisposable
     SustainedRecorder Recorder()
     {
         string day = DateTime.Now.ToString("yyyyMMdd");
-        if (_rec is null || day != _recDay) { _rec?.Dispose(); _rec = new SustainedRecorder(stem: day); _recDay = day; }
+        if (_rec is null || day != _recDay)
+        {
+            _rec?.Dispose();
+            _rec = new SustainedRecorder(stem: day);
+            _recDay = day;
+            // Once a day: drop telemetry older than the retention setting.
+            try { SustainedRecorder.Prune(SustainedRecorder.Folder, Cfg.Sustained.Normalized().KeepLogDays, DateTime.Now); } catch { }
+        }
         return _rec;
     }
 

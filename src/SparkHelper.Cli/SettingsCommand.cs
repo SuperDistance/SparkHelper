@@ -37,6 +37,8 @@ internal static class SettingsCommand
         Boolean<AppConfig>("showOsd", c => c.ShowOsd, (c, v) => c.ShowOsd = v, "Show on-screen profile notices."),
         Boolean<AppConfig>("keepDisplayOnGpuBusy", c => c.KeepDisplayOnGpuBusy, (c, v) => c.KeepDisplayOnGpuBusy = v,
             "Keep the display on while the GPU is busy (the tray app holds a display-required request). Waking the screen under full CUDA load can hang the NVIDIA display driver (bug check 0x19C)."),
+        Boolean<AppConfig>("noSleepOnGpuBusy", c => c.NoSleepOnGpuBusy, (c, v) => c.NoSleepOnGpuBusy = v,
+            "On AC while the GPU is busy, make the power button and lid do nothing (AC values only; restored when the GPU is idle, on exit, or after a crash). A standby under CUDA load hung Windows (bug check 0x14F)."),
     ];
 
     static readonly Field<ModeProfile>[] ProfileFields =

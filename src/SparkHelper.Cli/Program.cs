@@ -16,12 +16,12 @@ using SparkHelper.Core.Sensors;
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 var a = args.Select(x => x.Trim()).ToList();
 string cmd = a.Count > 0 ? a[0].ToLowerInvariant() : "status";
+if (cmd == "profile") cmd = "mode";   // the app calls them profiles; "mode" stays for existing scripts
 if (a.Contains("-h", StringComparer.OrdinalIgnoreCase) || a.Contains("--help", StringComparer.OrdinalIgnoreCase))
 {
     if (cmd == "settings") return await SettingsCommand.RunAsync(["schema"]);
-    if (cmd == "sustained") Console.WriteLine(SustainedCommand.Help);
-    else if (cmd == "undervolt") Console.WriteLine(UndervoltCommand.Help);
-    else Help();
+    // "spark fan --help" shows the fan commands, not all ninety lines.
+    if (cmd.StartsWith('-') || !HelpFor(cmd)) Help();
     return 0;
 }
 if (a.Contains("--version", StringComparer.OrdinalIgnoreCase))
@@ -32,6 +32,7 @@ if (a.Contains("--version", StringComparer.OrdinalIgnoreCase))
 if (cmd == "settings") return await SettingsCommand.RunAsync(args.Skip(1).ToArray());
 if (cmd == "sustained") return await SustainedCommand.RunAsync(args.Skip(1).ToArray());
 if (cmd == "undervolt") return UndervoltCommand.Run(args.Skip(1).ToArray());
+if (cmd == "efficiency") return EfficiencyCommand.Run(args.Skip(1).ToArray());
 string? Opt(string name) { int i = a.IndexOf(name); return i >= 0 && i + 1 < a.Count ? a[i + 1] : null; }
 bool Flag(string name) => a.Contains(name);
 
@@ -49,6 +50,7 @@ try
         case "probe": await Probe(); break;
         case "fan": return await Fan();
         case "stress": await Stress(); break;
+        case "load": return await Load();
         case "powertest": await RunPowerTest(); break;
         case "perftest": await RunPerfTest(); break;
         case "draintest": await RunDrainTest(); break;
@@ -60,10 +62,21 @@ try
         case "gpu-clock": GpuClock(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
         case "selftest": return SelfTest();
-        case "help": Help(); break;
-        default: Console.Error.WriteLine($"Unknown command '{cmd}'."); Help(); return 2;
+        case "help":
+            if (a.Count < 2) { Help(); break; }
+            string topic = a[1].ToLowerInvariant() == "profile" ? "mode" : a[1].ToLowerInvariant();
+            if (HelpFor(topic)) break;
+            Console.Error.WriteLine(UnknownCommand(topic));
+            return 2;
+        // The whole help used to follow, pushing the message off the screen.
+        default: Console.Error.WriteLine(UnknownCommand(cmd)); return 2;
     }
     return 0;
+}
+catch (UsageException e)
+{
+    Console.Error.WriteLine(e.Message);
+    return 2;
 }
 catch (Exception e)
 {
@@ -71,10 +84,30 @@ catch (Exception e)
     return 1;
 }
 
-static void Help() => Console.WriteLine("""
+static string UnknownCommand(string name)
+{
+    string[] commands = ["status", "monitor", "mode", "profile", "cpu", "lid", "battery-boost", "memory", "probe", "fan", "stress", "powertest", "perftest",
+        "draintest", "events", "tune", "service", "auto", "gpu-clock", "restore", "selftest", "help", "settings", "sustained", "undervolt", "efficiency"];
+    string hint = CliText.Suggest(name, commands) is string near ? $" Did you mean 'spark {near}'?" : "";
+    return $"Unknown command '{name}'.{hint} Run 'spark help' for the list of commands.";
+}
+
+/// <summary>Prints the help lines of one command. False when the help has none for it.</summary>
+static bool HelpFor(string command)
+{
+    var lines = CliText.Section(HelpText(), command);
+    if (lines.Count == 0) return false;
+    foreach (string line in lines) Console.WriteLine(line);
+    return true;
+}
+
+static void Help() => Console.WriteLine(HelpText());
+
+static string HelpText() => ("""
 SparkHelper CLI (RTX Spark / Windows on ARM)
 
   spark --version                      show the build version for a device or bug report
+  spark help [command]                 this list, or only one command's lines (also: spark <command> --help)
   spark selftest                       run built-in checks without touching hardware
   spark status                         one-shot sensors, power settings and memory split
   spark settings schema|get            JSON settings contract or saved profiles and live Windows values
@@ -84,14 +117,14 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        copy a profile (the current one by default) under a new name
   spark settings delete NAME           delete a custom profile; built-ins and the profile in effect stay
   spark monitor [--interval ms] [--csv file] [--duration s]
-  spark mode [performance|efficient|"battery saver"|<custom>]   list profiles or apply one
+  spark mode [performance|efficient|"battery saver"|<custom>]   list profiles or apply one (alias: spark profile)
   spark cpu [--max N] [--dc N] [--boost <mode>] [--freq-max MHz] [--freq-max-dc MHz] [--epp 0-100] [--epp-dc 0-100]
             CPU max state %, boost, frequency cap (0 = none), energy/performance preference (0 = perf)
             boost modes: Disabled Enabled Aggressive EfficientEnabled EfficientAggressive
   spark lid [nothing|sleep|hibernate|shutdown] [--ac-only]
   spark battery-boost [on|off]         NVIDIA Battery Boost (via the NVIDIA app MCP server)
   spark memory                         unified memory split + what-if table
-  spark memory plan --preset llm-70b | --llm 70 --bits 4 --ctx 32 | --gpu-gb 40 [--os-gb 16]
+  spark memory plan --preset gaming | --llm 70 --bits 4 --ctx 32 | --gpu-gb 40 [--os-gb N]
                                        recommend a GPU/RAM split for a workload
   spark probe                          which hardware interfaces this machine exposes
   spark fan [status]                   Windows cooling policy and firmware thermal preset readback
@@ -100,10 +133,18 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        save and apply a firmware thermal preset to the current profile
   spark fan mode performance|balanced|cool|quiet|adaptive
                                        legacy aliases for the HP firmware thermal presets
+  spark fan experimental [on|off]      firmware presets on a laptop model they were not validated on (off by default)
   spark fan policy ac|battery active|passive|default
                                        set cooling policy for the current SparkHelper profile
   spark fan trace [--seconds N | --etl file] [--csv file]
                                        capture ACPI fan RPM events (elevated) or read an existing trace
+  spark load [cpu|gpu|gpumem|both|idle] [--seconds N] [--cool-to C]
+                                       full load on all CPU cores, the GPU, or both (default both, 60 s), with power,
+                                       clocks, temperature and throughput every 5 s and averages at the end;
+                                       gpumem makes the GPU copy 2 GB of buffers instead of computing: a load limited
+                                       by memory traffic, like text generation with a local model;
+                                       idle takes the same readings without a load, --cool-to waits (up to 3 min)
+                                       until the SoC is at or below C before it starts
   spark stress [--target all|p|e] [--seconds N]
   spark powertest [--seconds N]        on battery: idle / E / P / all-core system watts
   spark tune                           what can be tuned on this GPU/driver/CPU (NVML + NVAPI + CPPC)
@@ -115,23 +156,40 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
                                        profile switch without UAC (one-time UAC to install)
   spark gpu-clock --max MHz [--min MHz] | --reset
                                        lock GPU clock range (power/undervolt-like cap; UAC; until reboot)
-  spark perftest [--modes performance,efficient] [--seconds N] [--no-gpu] [--csv file]
+  spark perftest [--profiles performance,efficient] [--seconds N] [--no-gpu] [--csv file]
                                        measure the current settings by default, or compare named profiles
                                        CPU-only, GPU-only (WSL PyTorch), and combined throughput
   spark draintest [--seconds 60] [--profiles "battery saver,efficient,performance"]
                                        on battery: idle drain and estimated runtime per profile
   spark events [--hours 24]            display-driver stalls (live kernel dumps) and what preceded them
   spark restore                        restore the Windows settings captured on first run
-""" + Environment.NewLine + SustainedCommand.Help + Environment.NewLine + UndervoltCommand.Help);
+""" + Environment.NewLine + SustainedCommand.Help + Environment.NewLine + UndervoltCommand.Help + Environment.NewLine + EfficiencyCommand.Help);
+
+/// <summary>Clears the "Sampling…" note written while a command waits for its first sensor readings.</summary>
+static void ClearProgress(bool shown) { if (shown) Console.Error.Write("\r" + new string(' ', 40) + "\r"); }
+
+/// <summary>On a console, says that sensors are being sampled (the first CPU power reading takes up to 6 s). Nothing when output is redirected.</summary>
+static bool ShowProgress()
+{
+    if (Console.IsOutputRedirected || Console.IsErrorRedirected) return false;
+    Console.Error.Write("Sampling sensors…");
+    return true;
+}
 
 static string F(double? v, string fmt = "0.0") => v is double d ? d.ToString(fmt) : "-";
 
 static async Task Status()
 {
     using var hub = new SensorHub();
+    bool progress = ShowProgress();
     await Task.WhenAll(Task.Delay(1000), hub.WaitForCpuPowerAsync(TimeSpan.FromSeconds(6)));
     var s = hub.Sample();
+    ClearProgress(progress);
     var c = s.Cpu;
+    // Which SparkHelper profile is in effect comes first: the lines below are what Windows and the hardware report.
+    var saved = AppConfig.Load();
+    Console.WriteLine($"Profile  {(saved.Suspended ? "none (Windows defaults restored; select a profile to resume)" : saved.CurrentMode)}" +
+        $"  auto-switch {(saved.AutoSwitch ? $"on (AC {saved.AcProfile}, battery {saved.BatteryProfile})" : "off")}");
     Console.WriteLine($"CPU      util {F(c.UtilPct, "0")}%  (P {F(c.PCoreUtilPct, "0")}% / E {F(c.ECoreUtilPct, "0")}%)  freq {F(c.FreqMHz, "0")} MHz  perf {F(c.PerfPct, "0")}%");
     Console.WriteLine(c.Power is { } cpuPower
         ? $"CPU W    {cpuPower.Watts:0.###} W ({cpuPower.Scope}, {cpuPower.Source})" +
@@ -163,6 +221,12 @@ static async Task Status()
 static void PrintMemory(MemoryReport m, bool table)
 {
     Console.WriteLine($"Memory   installed {m.InstalledGB:0} GB | GPU dedicated {F(m.CarveoutGB)} GB (used {F(m.CarveoutUsedGB)}) | OS RAM {m.OsVisibleGB:0.0} GB (free {m.OsAvailableGB:0.0}) | GPU may borrow {F(m.SharedGpuGB)} GB | CPU-only {F(m.CpuOnlyGB)} GB");
+    if (!m.Unified)
+    {
+        // The firmware range and the what-if table describe an RTX Spark carve-out; a discrete GPU has neither.
+        Console.WriteLine("Not a unified-memory GPU: the dedicated memory is separate video memory, so there is no RAM split to plan.");
+        return;
+    }
     var view = AllocationStore.Get(AppConfig.Load(), m);
     var fw = view.Info;
     Console.WriteLine($"Firmware active {fw.ActiveMiB} MiB, requested {fw.CurrentMiB} MiB{(fw.RestartPending ? "  ** RESTART PENDING **" : "")} | range {fw.MinMiB}-{fw.MaxMiB} MiB step {fw.StepMiB} | default {fw.DefaultMiB}" +
@@ -237,7 +301,7 @@ async Task Mode()
         Console.WriteLine("Add a profile with spark settings new NAME, then tune it with spark settings set --profile NAME.");
         return;
     }
-    var mode = cfg.Find(a[1]) ?? throw new ArgumentException($"No mode named '{a[1]}'.");
+    var mode = cfg.Find(a[1]) ?? throw new ArgumentException($"No profile named '{a[1]}'. Profiles: {string.Join(", ", cfg.Modes.Select(m => m.Name))}.");
     foreach (var l in await ModeManager.ApplyAsync(cfg, mode)) Console.WriteLine(l);
 }
 
@@ -275,10 +339,16 @@ void Lid()
 async Task BatteryBoost()
 {
     string? state = a.ElementAtOrDefault(1)?.ToLowerInvariant();
-    if (a.Count > 2 || state is not (null or "on" or "off")) throw new ArgumentException("Usage: spark battery-boost [on|off]");
+    if (a.Count > 2 || state is not (null or "on" or "off")) throw new UsageException("usage: spark battery-boost [on|off]");
     using var nv = new NvAppClient();
     if (!await nv.ConnectAsync()) throw new InvalidOperationException("NVIDIA app MCP server not found. Is the NVIDIA app running?");
-    if (state is not null) Console.WriteLine(await nv.SetBatteryBoostAsync(state == "on"));
+    if (state is not null)
+    {
+        // The NVIDIA app says whether this laptop has the feature; do not send a change it does not offer.
+        if ((await nv.GetBatteryBoostAsync())?.Supported != true)
+            throw new InvalidOperationException("Battery Boost is not supported on this laptop (reported by the NVIDIA app).");
+        Console.WriteLine(await nv.SetBatteryBoostAsync(state == "on"));
+    }
     var st = await nv.GetBatteryBoostAsync();
     Console.WriteLine(st is null ? "Battery Boost: unavailable" : $"Battery Boost: supported={st.Value.Supported} enabled={st.Value.Enabled}");
 }
@@ -326,11 +396,20 @@ async Task<int> Fan()
             SettingsCommand.NotifyTray();
             Console.WriteLine(result.Message);
             return !legacy && (result.Status is ProfileStepStatus.Failed or ProfileStepStatus.Skipped) ? 3 : 0;
+        case "experimental" when a.Count == 2:
+            Console.WriteLine(ThermalPresetRegistry.BuiltIn.Experimental() is { } experimental
+                ? $"Experimental firmware thermal presets: {(experimental.Enabled ? "on" : "off")}. {experimental.Reason}"
+                : "Not experimental here: this laptop has a validated firmware thermal provider, or none.");
+            return 0;
+        case "experimental" when a.Count == 3 && a[2].ToLowerInvariant() is "on" or "off":
+            Console.WriteLine(ModeManager.SetExperimentalThermalPresets(a[2].Equals("on", StringComparison.OrdinalIgnoreCase)));
+            SettingsCommand.NotifyTray();
+            return 0;
         case "trace":
             await FanTrace();
             return 0;
         default:
-            Console.Error.WriteLine("Usage: spark fan status | preset [[<provider-id>:]<preset-id>] | mode performance|balanced|cool|quiet|adaptive | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
+            Console.Error.WriteLine("Usage: spark fan status | preset [[<provider-id>:]<preset-id>] | mode performance|balanced|cool|quiet|adaptive | experimental [on|off] | policy ac|battery active|passive|default | trace [--seconds N | --etl file] [--csv file]");
             return 2;
     }
 }
@@ -341,7 +420,9 @@ static void ShowFanStatus()
     var mode = cfg.Find(cfg.CurrentMode);
     var registry = ThermalPresetRegistry.BuiltIn;
     var local = registry.Resolve(null);
-    if (local.Provider is { } provider)
+    if (local.Status == ThermalPresetResolutionStatus.ExperimentalNotEnabled)
+        Console.WriteLine($"Firmware thermal preset: experimental on this laptop and not enabled. {local.Message}");
+    else if (local.Provider is { } provider)
     {
         bool hp = provider.Id == HpThermalPresets.ProviderId;
         string live = "run elevated to read";
@@ -375,7 +456,7 @@ static void ShowFanStatus()
 static void ShowThermalPresets()
 {
     var local = ThermalPresetRegistry.BuiltIn.Resolve(null);
-    if (local.Provider is not { } provider)
+    if (local.Provider is not { } provider || local.Status == ThermalPresetResolutionStatus.ExperimentalNotEnabled)
     {
         Console.WriteLine(local.Message);
         return;
@@ -399,7 +480,7 @@ async Task FanTrace()
         string key = a[i].ToLowerInvariant();
         if (key is not ("--seconds" or "--etl" or "--csv") || i + 1 == a.Count ||
             string.IsNullOrWhiteSpace(a[i + 1]) || a[i + 1].StartsWith("--") || !options.TryAdd(key, a[i + 1]))
-            throw new ArgumentException("Usage: spark fan trace [--seconds N | --etl file] [--csv file]");
+            throw new UsageException("usage: spark fan trace [--seconds N | --etl file] [--csv file]");
     }
 
     var source = options.GetValueOrDefault("--etl");
@@ -433,6 +514,100 @@ async Task FanTrace()
     foreach (var reading in readings)
         writer.WriteLine($"{reading.Time:O},\"{reading.Fan.Replace("\"", "\"\"")}\",{reading.Rpm}");
     Console.WriteLine($"Saved {readings.Count} samples to {csv}.");
+}
+
+async Task<int> Load()
+{
+    const string usage = "usage: spark load [cpu|gpu|gpumem|both|idle] [--seconds N] [--cool-to C]";
+    string word = a.Count >= 2 && !a[1].StartsWith("--") ? a[1] : "both";
+    var kind = LoadTest.Parse(word) ?? throw new UsageException(usage);
+    int secs = LoadTest.DefaultSeconds;
+    if (Opt("--seconds") is string given) secs = int.TryParse(given, out var s) ? LoadTest.ClampSeconds(s) : throw new UsageException(usage);
+    // The app starts the load with --parent so that it ends with the app, however the app ends.
+    System.Diagnostics.Process? parent = null;
+    if (int.TryParse(Opt("--parent"), out var pid))
+        try { parent = System.Diagnostics.Process.GetProcessById(pid); }
+        catch (ArgumentException) { Console.Error.WriteLine($"error: the process that started this load ({pid}) is gone"); return 1; }
+
+    // A load test has to run at full speed wherever it was started from: Windows may otherwise treat a hidden or
+    // low-priority process as background work and keep it on the efficiency cores.
+    SparkHelper.Core.Power.SelfEfficiency.Set(false);
+    double? coolTo = null;
+    if (Opt("--cool-to") is string cool)
+        coolTo = double.TryParse(cool, NumberStyles.Float, CultureInfo.InvariantCulture, out var c) && c is >= 30 and <= 95 ? c : throw new UsageException(usage);
+
+    var inv = CultureInfo.InvariantCulture;
+    using var cts = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; cts.Cancel(); };
+    Console.CancelKeyPress += cancel;
+    // Started by the app: a line on stdin, or the app closing its end of the pipe, ends the load early with its result.
+    if (parent is not null)
+        _ = Task.Run(() => { try { Console.In.ReadLine(); } catch (IOException) { } try { cts.Cancel(); } catch (ObjectDisposedException) { } });
+    using var cpu = new CpuStress();
+    bool gpuLoad = LoadTest.UsesGpu(kind);
+    using var gpu = new GpuStress(streamMemory: kind == LoadKind.GpuMemory);
+    using var hub = new SensorHub();
+    var samples = new List<SensorSnapshot>();
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    double measuredFrom = 0, measured = 0;
+    bool failed = false;
+    try
+    {
+        // Runs that start at the same temperature can be compared: a heat-soaked SoC is slower from the first second.
+        if (coolTo is double target)
+        {
+            var waiting = System.Diagnostics.Stopwatch.StartNew();
+            double? soc = hub.Sample().MaxThermalC;
+            while (soc > target && waiting.Elapsed.TotalSeconds < 180 && !cts.IsCancellationRequested)
+            {
+                try { await Task.Delay(2000, cts.Token); } catch (OperationCanceledException) { break; }
+                soc = hub.Sample().MaxThermalC;
+            }
+            Console.WriteLine(soc <= target ? $"Start at {F(soc, "0")} C after {waiting.Elapsed.TotalSeconds:0} s of cooling."
+                : $"Start at {F(soc, "0")} C: still above {target:0} C after {waiting.Elapsed.TotalSeconds:0} s.");
+            if (cts.IsCancellationRequested) return 0;
+        }
+        if (gpuLoad)
+        {
+            try { gpu.Start(); }
+            catch (InvalidOperationException ex) { Console.Error.WriteLine($"error: GPU load: {ex.Message}"); return 1; }
+            Console.WriteLine($"GPU load on {gpu.Adapter}" + (gpu.StreamsMemory ? $", copying between two buffers ({gpu.MemoryMB} MB of GPU memory)" : ""));
+        }
+        if (kind.HasFlag(LoadKind.Cpu)) cpu.Start(StressTarget.All);
+        Console.WriteLine(kind == LoadKind.Idle ? $"No load for {secs} s (baseline readings). Ctrl+C stops it." : $"{LoadTest.Name(kind)} load for {secs} s. Ctrl+C stops it.");
+        Console.WriteLine($"    s   CPU W   GPU W  GPU MHz  GPU %   SoC C  CPU M it/s  {(gpu.StreamsMemory ? "  GPU GB/s" : "GPU G it/s")}  GPU limit");
+        clock.Restart();
+        double lineAt = 0, cpuAt = 0, gpuAt = 0;
+        while (clock.Elapsed.TotalSeconds < secs)
+        {
+            try { await Task.Delay(1000, cts.Token); } catch (OperationCanceledException) { break; }
+            if (parent is { HasExited: true }) break;
+            if (gpuLoad && gpu.Error is string lost) { Console.Error.WriteLine($"error: GPU load stopped: {lost}"); failed = true; break; }
+            var snap = hub.Sample();
+            double t = clock.Elapsed.TotalSeconds;
+            if (t < LoadTest.RampSeconds) continue;
+            if (samples.Count == 0) { cpu.ResetCount(); gpu.ResetCount(); measuredFrom = lineAt = t; cpuAt = gpuAt = 0; }
+            samples.Add(snap);
+            measured = t - measuredFrom;
+            if (t - lineAt < 5) continue;
+            double cpuNow = cpu.Blocks * 0.2, gpuNow = gpu.Work, span = Math.Max(t - lineAt, 0.001);
+            string cpuRate = kind.HasFlag(LoadKind.Cpu) ? ((cpuNow - cpuAt) / span).ToString("0", inv) : "-";
+            string gpuRate = gpuLoad ? ((gpuNow - gpuAt) / span).ToString("0.0", inv) : "-";
+            Console.WriteLine($"{t,5:0} {F(snap.Cpu.Power?.Watts, "0.0"),7} {F(snap.Gpu?.PowerW, "0.0"),7} {F(snap.Gpu?.ClockMHz, "0"),8} {F(snap.Gpu?.UtilPct, "0"),6} " +
+                $"{F(snap.MaxThermalC, "0"),7} {cpuRate,11} {gpuRate,11}  {snap.Gpu?.ReasonsText ?? "-"}");
+            lineAt = t; cpuAt = cpuNow; gpuAt = gpuNow;
+        }
+    }
+    finally
+    {
+        double cpuDone = cpu.Blocks * 0.2, gpuDone = gpu.Work;
+        cpu.Stop(); gpu.Stop();
+        Console.CancelKeyPress -= cancel;
+        if (samples.Count > 0 && measured > 0)
+            Console.WriteLine("Result: " + LoadTest.Result(kind, measured, samples,
+                kind.HasFlag(LoadKind.Cpu) ? cpuDone / measured : null, gpuLoad ? gpuDone / measured : null));
+    }
+    return failed ? 1 : 0;
 }
 
 async Task Stress()
@@ -482,7 +657,7 @@ async Task RunDrainTest()
 {
     var cfg = AppConfig.Load();
     int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 60;
-    var profiles = (Opt("--profiles") ?? "battery saver,efficient,performance").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    var profiles = (Opt("--profiles") ?? Opt("--modes") ?? "battery saver,efficient,performance").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
     var res = await DrainTest.RunAsync(cfg, profiles, secs, Console.WriteLine);
     Console.WriteLine();
     Console.WriteLine("profile          samples   avg W   median W   est. runtime at this drain");
@@ -516,7 +691,8 @@ void MemoryPlanCmd()
 {
     var m = UnifiedMemory.Read();
     var fw = AllocationStore.Get(AppConfig.Load(), m).Info;
-    double osGB = double.TryParse(Opt("--os-gb"), NumberStyles.Float, CultureInfo.InvariantCulture, out var o) ? o : 16;
+    double installedGB = Math.Round(m.InstalledGB);
+    double? osGB = double.TryParse(Opt("--os-gb"), NumberStyles.Float, CultureInfo.InvariantCulture, out var o) ? o : null;
     double need;
     string label;
     if (Opt("--gpu-gb") is string g) { need = double.Parse(g, CultureInfo.InvariantCulture); label = $"{need:0.#} GB GPU"; }
@@ -527,17 +703,23 @@ void MemoryPlanCmd()
         need = MemoryPlanner.EstimateLlmGB(double.Parse(llm, CultureInfo.InvariantCulture), bits, ctx);
         label = $"LLM {llm}B @ {bits}-bit, {ctx}k context ≈ {need:0.#} GB";
     }
-    else if (Opt("--preset") is string id && MemoryPlanner.Presets.FirstOrDefault(p => p.Id == id) is { } preset) { need = preset.GpuGB; label = preset.Name; }
+    else if (Opt("--preset") is string id && MemoryPlanner.Presets.FirstOrDefault(p => p.Id == id) is { } preset)
+    {
+        need = preset.GpuGBFor(installedGB);
+        label = need >= MemoryPlanner.Maximum ? preset.Name
+            : preset.Sized is null ? $"{preset.Name} ({need:0.#} GB)" : $"{preset.Name} ({need:0.#} GB on this {installedGB:0} GB machine)";
+    }
     else
     {
-        Console.WriteLine("usage: spark memory plan --preset <id> | --gpu-gb N | --llm <billions> [--bits 4] [--ctx 8]  [--os-gb 16]");
-        foreach (var p in MemoryPlanner.Presets) Console.WriteLine($"  {p.Id,-9} {p.Name} ({(p.GpuGB >= 999 ? "max" : $"{p.GpuGB:0} GB")}, {p.Note})");
+        Console.WriteLine($"usage: spark memory plan --preset <id> | --gpu-gb N | --llm <billions> [--bits 4] [--ctx 8]  [--os-gb {MemoryPlanner.DefaultOsReserveGB(installedGB):0}]");
+        Console.WriteLine($"Presets, sized for the {installedGB:0} GB installed here:");
+        foreach (var p in MemoryPlanner.Presets) Console.WriteLine($"  {p.Id,-9} {p.Name} ({(p.GpuGB >= MemoryPlanner.Maximum ? "max" : $"{p.GpuGBFor(installedGB):0.#} GB")}, {p.Note})");
         return;
     }
     var plan = MemoryPlanner.Plan(m, fw, need, osGB);
     var s = plan.Split;
     Console.WriteLine($"Workload : {label}");
-    Console.WriteLine($"Plan     : GPU dedicated {plan.RecommendedMiB} MiB ({s.CarveoutGB:0.#} GB) | Windows RAM {s.OsVisibleGB:0.#} GB | GPU may borrow {s.SharedGB:0.#} GB | CPU-only {s.CpuOnlyGB:0.#} GB{(plan.Fits ? "" : "  (does not fully fit)")}");
+    Console.WriteLine($"Plan     : GPU dedicated {plan.RecommendedMiB} MiB ({s.CarveoutGB:0.#} GB) | Windows RAM {s.OsVisibleGB:0.#} GB | GPU may borrow {s.SharedGB:0.#} GB | CPU-only {s.CpuOnlyGB:0.#} GB{(plan.Fits || need >= MemoryPlanner.Maximum ? "" : "  (does not fully fit)")}");
     Console.WriteLine($"Current  : {fw.ActiveMiB} MiB ({fw.ActiveMiB / 1024.0:0.#} GB)");
     foreach (var n in plan.Notes) Console.WriteLine($"  - {n}");
 }
@@ -562,12 +744,19 @@ void Service()
     string sub = a.Count >= 2 ? a[1].ToLowerInvariant() : "status";
     if (sub == "status")
     {
-        Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? $"installed ({TuningHelper.HelperExe}, task {TuningHelper.FullTaskName})" : "not installed")}");
+        Console.WriteLine($"Tuning helper: {(TuningHelper.IsInstalled ? $"installed ({TuningHelper.HelperExe}, task {TuningHelper.FullTaskName})" : "not installed (spark service install)")}");
+        // The helper is a copy made at install time: after an update of SparkHelper it is still the old build.
+        if (TuningHelper.InstalledVersion is string helperBuild)
+            Console.WriteLine($"  build {helperBuild}" + (TuningHelper.UpdateAvailable(Environment.ProcessPath)
+                ? "  (older than this spark.exe: run 'spark service install' to update it)" : "  (same as this spark.exe)"));
         var log = Path.Combine(AppConfig.LogFolder, "tuning-helper.log");
         if (File.Exists(log)) foreach (var l in File.ReadLines(log).TakeLast(5)) Console.WriteLine($"  {l}");
+        // Runs that change nothing are logged at most once an hour; the latest one is kept in helper-state.json.
+        if (HelperState.Load().LastQuietRun is { } quiet && (!File.Exists(log) || quiet.At > File.GetLastWriteTime(log)))
+            Console.WriteLine($"  {quiet.At:o} (nothing to change, not logged) {quiet.Result}");
         return;
     }
-    if (sub is not ("install" or "uninstall")) { Console.WriteLine("usage: spark service install|uninstall|status"); return; }
+    if (sub is not ("install" or "uninstall")) throw new UsageException("usage: spark service install|uninstall|status");
     if (!Elevation.IsElevated) { Console.WriteLine(Elevation.RunElevated(Environment.ProcessPath!, new[] { "service", sub })); return; }
     string output = sub == "install" ? TuningHelper.Install(Environment.ProcessPath!) : TuningHelper.Uninstall();
     if (sub == "install" && output.StartsWith("Installed")) output += Environment.NewLine + TuningHelper.ApplyFromConfig();
@@ -579,7 +768,8 @@ void GpuClock()
     bool reset = Flag("--reset");
     uint? max = uint.TryParse(Opt("--max"), out var mx) ? mx : null;
     uint min = uint.TryParse(Opt("--min"), out var mn) ? mn : 0;
-    if (!reset && max is null) { Console.WriteLine("usage: spark gpu-clock --max MHz [--min MHz] | --reset"); return; }
+    if (!reset && max is null) throw new UsageException("usage: spark gpu-clock --max MHz [--min MHz] | --reset");
+    if (Nvml.GpuHandle() is null) { Console.WriteLine("GPU clock cap unavailable: no NVIDIA GPU answers through NVML on this machine."); return; }
     if (!Elevation.IsElevated)
     {
         var args = new List<string> { "gpu-clock" };
@@ -598,7 +788,7 @@ void GpuClock()
 async Task RunPerfTest()
 {
     var cfg = AppConfig.Load();
-    var modes = (Opt("--modes") ?? "current").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var modes = (Opt("--profiles") ?? Opt("--modes") ?? "current").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     int secs = int.TryParse(Opt("--seconds"), out var s) ? s : 40;
     if (double.TryParse(Opt("--cool-to"), NumberStyles.Float, CultureInfo.InvariantCulture, out var cool)) PerfTest.CoolToC = cool;
     if (Opt("--phases") is string ph) PerfTest.PhaseFilter = ph.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet();
@@ -672,9 +862,11 @@ static int SelfTest()
     var p = UnifiedMemory.Project(128, 62.5, 1.6);
     Check("NVIDIA split rule matches DXGI on this laptop (47.9 GB shared)", Math.Abs(p.SharedGB - 47.9) < 0.05);
 
-    // Planner: keep the current allocation when it already fits; otherwise smallest firmware step that fits.
+    // Planner: the smallest firmware step that holds the workload, whatever is set now.
     var mrep = new MemoryReport(128, 63.9, 40, 62.5, 1, 47.9, null, null, null, null);
-    Check("planner keeps current when it fits (70B Q4, 48 GB)", MemoryPlanner.Plan(mrep, rf!, 48).RecommendedMiB == 64000);
+    Check("planner sizes for the workload, not the current split (70B Q4, 48 GB)", MemoryPlanner.Plan(mrep, rf!, 48) is { RecommendedMiB: 49152, IsCurrent: false });
+    Check("gaming scales with installed memory (16 / 24 / 32 GB)",
+        (MemoryPlanner.GamingGB(32), MemoryPlanner.GamingGB(64), MemoryPlanner.GamingGB(128)) == (16, 24, 32));
     Check("planner picks smallest step that fits (70 GB)", MemoryPlanner.Plan(mrep, rf!, 70).RecommendedMiB == 71680);
     Check("planner caps at OS minimum (max preset)", MemoryPlanner.Plan(mrep, rf!, 1000) is { Fits: false, RecommendedMiB: 98304 });
     var est = AllocationStore.Estimate(mrep);
@@ -682,3 +874,6 @@ static int SelfTest()
     Check("LLM estimate 70B Q4 8k ~ 39.5 GB", Math.Abs(MemoryPlanner.EstimateLlmGB(70, 4) - 39.5) < 0.1);
     return fails == 0 ? 0 : 1;
 }
+
+/// <summary>Wrong arguments: the usage line goes to stderr and the exit code is 2 (errors while running are 1).</summary>
+sealed class UsageException(string usage) : Exception(usage);

@@ -23,6 +23,8 @@ public enum FirmwareThermal
 /// </summary>
 public static class HpThermalProfile
 {
+    /// <summary>ID of HP's BIOS WMI interface in <see cref="FirmwareInterfaces"/> and <see cref="Sustained.PlatformIdentity.Has"/>.</summary>
+    public const string InterfaceId = "hp-bios-wmi";
     const string Ns = @"root\wmi";
     const uint Read = 1, Write = 2, ThermalProfile = 0x4C;
     static readonly byte[] Sign = "SECU"u8.ToArray();
@@ -83,7 +85,7 @@ public static class HpThermalProfile
         const string setting = "fanMode";
         try
         {
-            if (Get() == mode) return new(setting, ProfileStepStatus.Applied, $"Fan mode {mode}: already active");
+            if (Get() == mode) return new(setting, ProfileStepStatus.Applied, $"Fan mode {mode}: already active", Unchanged: true);
             var (rc, _) = Call("hpqBIOSInt0", Write, [(byte)mode, 0, 0, 0]);
             if (rc != 0) return new(setting, ProfileStepStatus.Failed, $"Fan mode {mode}: HP BIOS returned {rc}");
             return Get() == mode

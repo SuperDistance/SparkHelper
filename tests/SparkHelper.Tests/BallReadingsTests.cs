@@ -16,13 +16,15 @@ public class BallReadingsTests
     }
 
     [Fact]
-    public void OnAcTotalIsTheSocSum()
+    public void OnAcTotalIsTheMeteredSumAndSaysSo()
     {
         var r = BallReadings.From(Snap(12.4, 45.1, 0.7, new BatteryReading(true, false, false, 0, 77, 77)));
-        Assert.Equal("soc", r.TotalLabel);
+        Assert.Equal("cpu+gpu", r.TotalLabel);
         Assert.Equal(58.2, r.TotalW!.Value, 3);
         Assert.Equal((12.4, 45.1), (r.CpuW!.Value, r.GpuW!.Value));
         Assert.Equal(71, r.TempC);
+        Assert.Null(r.UnmeteredW);                       // nothing measures the rest on AC
+        Assert.Contains("nothing measures", r.Describe());
     }
 
     [Fact]
@@ -31,6 +33,25 @@ public class BallReadingsTests
         var r = BallReadings.From(Snap(5, 3, null, new BatteryReading(false, false, true, -14.5, 60, 77)));
         Assert.Equal("total", r.TotalLabel);
         Assert.Equal(14.5, r.TotalW!.Value, 3);
+    }
+
+    [Fact]
+    public void OnBatteryTheGapToCpuGpuNpuIsShownAsNotMetered()
+    {
+        // Measured 2026-12-05 during LLM decoding on battery: gauge 45.3 W, GPU 11.0, CPU cores 0.3, NPU 0.8.
+        var r = BallReadings.From(Snap(0.3, 11.0, 0.8, new BatteryReading(false, false, true, -45.3, 60, 77)));
+        Assert.Equal(12.1, r.MeteredW!.Value, 3);
+        Assert.Equal(33.2, r.UnmeteredW!.Value, 3);
+        Assert.Contains("Not metered 33 W", r.Describe());
+        Assert.Contains("memory", r.Describe());
+    }
+
+    [Fact]
+    public void UnmeteredNeverGoesNegative()
+    {
+        // The gauge averages over seconds; a GPU spike can briefly read above it.
+        var r = BallReadings.From(Snap(1, 20, 0, new BatteryReading(false, false, true, -15, 60, 77)));
+        Assert.Equal(0, r.UnmeteredW);
     }
 
     [Fact]

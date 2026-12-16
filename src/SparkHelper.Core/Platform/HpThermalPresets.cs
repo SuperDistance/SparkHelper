@@ -1,5 +1,6 @@
 using System.Globalization;
 using SparkHelper.Core.Power;
+using SparkHelper.Core.Sustained;
 
 namespace SparkHelper.Core.Platform;
 
@@ -25,15 +26,27 @@ public sealed class HpThermalPresets : IThermalPresets
     readonly Func<bool> _isPresent;
     readonly Func<FirmwareThermal?> _read;
     readonly Func<FirmwareThermal, ProfileApplyStep> _apply;
+    readonly Func<PlatformIdentity, string?> _unvalidated;
 
-    internal HpThermalPresets() : this(() => HpThermalProfile.IsPresent, HpThermalProfile.Get, HpThermalProfile.ApplyWithResult) { }
+    internal HpThermalPresets() : this(() => HpThermalProfile.IsPresent, HpThermalProfile.Get, HpThermalProfile.ApplyWithResult, NotValidatedOn) { }
 
-    internal HpThermalPresets(Func<bool> isPresent, Func<FirmwareThermal?> read, Func<FirmwareThermal, ProfileApplyStep> apply)
+    /// <summary>For tests: without <paramref name="unvalidated"/> the fixture counts as the validated laptop.</summary>
+    internal HpThermalPresets(Func<bool> isPresent, Func<FirmwareThermal?> read, Func<FirmwareThermal, ProfileApplyStep> apply,
+        Func<PlatformIdentity, string?>? unvalidated = null)
     {
         _isPresent = isPresent;
         _read = read;
         _apply = apply;
+        _unvalidated = unvalidated ?? (_ => null);
     }
+
+    /// <summary>
+    /// HP's BIOS WMI class exists on most HP laptops, but the values of command 0x4C and what each one does to the fan
+    /// and power tables were measured on one model. Anywhere else the presets are experimental.
+    /// </summary>
+    internal static string? NotValidatedOn(PlatformIdentity identity) => HpOmniBookX14.Mismatch(identity) is null ? null
+        : $"HP's thermal-profile command was validated only on the HP OmniBook X 14-ks (board {HpOmniBookX14.Board}). " +
+          $"This is {identity.Describe()}, where the same values may select different fan and power tables.";
 
     /// <summary>Translates the old HP fan-mode setting without turning invalid values into a firmware default.</summary>
     public static ThermalPresetSelection? FromLegacy(FirmwareThermal? mode)
@@ -50,6 +63,7 @@ public sealed class HpThermalPresets : IThermalPresets
 
     ThermalPresetProvider IThermalPresets.Description => Catalog;
     bool IThermalPresets.IsPresent => _isPresent();
+    string? IThermalPresets.Unvalidated(PlatformIdentity identity) => _unvalidated(identity);
 
     string? IThermalPresets.ParseAlias(string word)
     {

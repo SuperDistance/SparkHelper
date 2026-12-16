@@ -31,12 +31,77 @@ public class MemoryTests
     public void FirmwareReserved_IsInstalledMinusCarveoutMinusVisible() => Assert.Equal(1.6, Laptop.FirmwareReservedGB, 1);
 
     [Fact]
-    public void Planner_KeepsCurrentWhenItFits()
+    public void Planner_SizesForTheWorkloadNotTheCurrentSplit()
     {
+        // 62.5 GB is set and would hold a 48 GB workload, but the plan is 48 GB: the rest goes back to Windows.
         var plan = MemoryPlanner.Plan(Laptop, Firmware, 48);
-        Assert.Equal(64000, plan.RecommendedMiB);
+        Assert.Equal(49152, plan.RecommendedMiB);
+        Assert.True(plan.Fits);
+        Assert.False(plan.IsCurrent);
+        Assert.Contains(plan.Notes, n => n.StartsWith("Your current 62.5 GB also holds this workload"));
+        Assert.Contains(plan.Notes, n => n.StartsWith("Set 49152 MiB"));
+    }
+
+    [Fact]
+    public void Planner_SaysWhenTheCurrentSplitIsTheRecommendedOne()
+    {
+        var plan = MemoryPlanner.Plan(Laptop, Firmware with { ActiveMiB = 49152, CurrentMiB = 49152 }, 48);
         Assert.True(plan.IsCurrent);
         Assert.Contains(plan.Notes, n => n.Contains("no change needed"));
+        Assert.DoesNotContain(plan.Notes, n => n.StartsWith("Set "));
+    }
+
+    [Fact]
+    public void Planner_SaysHowFarTheCurrentSplitFallsShort()
+    {
+        var plan = MemoryPlanner.Plan(Laptop, Firmware with { ActiveMiB = 16384, CurrentMiB = 16384 }, 48);
+        Assert.Equal(49152, plan.RecommendedMiB);
+        Assert.Contains(plan.Notes, n => n.StartsWith("Your current 16 GB is 32 GB short"));
+    }
+
+    [Theory]
+    [InlineData(16, 8)]
+    [InlineData(24, 12)]
+    [InlineData(32, 16)]
+    [InlineData(48, 20)]
+    [InlineData(64, 24)]
+    [InlineData(96, 28)]
+    [InlineData(128, 32)]
+    [InlineData(256, 32)]
+    public void Gaming_ScalesWithInstalledMemory(double installedGB, double gpuGB) =>
+        Assert.Equal(gpuGB, MemoryPlanner.GamingGB(installedGB));
+
+    [Theory]
+    [InlineData(16, 6)]
+    [InlineData(32, 12)]
+    [InlineData(64, 16)]
+    [InlineData(128, 16)]
+    public void WindowsReserve_ScalesWithInstalledMemory(double installedGB, double reserveGB) =>
+        Assert.Equal(reserveGB, MemoryPlanner.DefaultOsReserveGB(installedGB));
+
+    [Theory]
+    [InlineData(32, 16)]
+    [InlineData(64, 24)]
+    [InlineData(128, 32)]
+    public void GamingPreset_FitsOnEverySize(double installedGB, double gpuGB)
+    {
+        // Half of the installed memory is set, as the firmware default does, on a machine of each size.
+        var machine = new MemoryReport(installedGB, installedGB / 2 - 1.6, 8, installedGB / 2, 1, null, null, null, null, null);
+        var gaming = MemoryPlanner.Presets.Single(p => p.Id == "gaming");
+        var plan = MemoryPlanner.Plan(machine, AllocationStore.Estimate(machine), gaming.GpuGBFor(installedGB));
+        Assert.True(plan.Fits);
+        Assert.Equal(gpuGB, plan.Split.CarveoutGB);
+        Assert.True(plan.Split.OsVisibleGB >= plan.MinOsGB);
+        Assert.DoesNotContain(plan.Notes, n => n.StartsWith("Windows will have under"));
+    }
+
+    [Fact]
+    public void FixedWorkloads_DoNotScale()
+    {
+        var llm = MemoryPlanner.Presets.Single(p => p.Id == "llm-70b");
+        Assert.Equal(llm.GpuGBFor(32), llm.GpuGBFor(128));
+        Assert.Equal(4, MemoryPlanner.Presets.Single(p => p.Id == "desktop").GpuGBFor(32));
+        Assert.Equal(8, MemoryPlanner.Presets.Single(p => p.Id == "desktop").GpuGBFor(128));
     }
 
     [Fact]

@@ -21,6 +21,13 @@ public static class ReassertGate
 
     public static string RequestPath => Path.Combine(AppConfig.Folder, "sustained-provider-request.json");
 
+    /// <summary>Versions before the provider registry wrote requests to this name; a leftover one is never read.</summary>
+    public static void RemoveLegacyRequest()
+    {
+        try { File.Delete(Path.Combine(AppConfig.Folder, "sustained-request.json")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>Null when the elevated side may write now; otherwise why not.</summary>
     public static string? Check(AppConfig cfg, bool onAc, SustainedSupport support, DateTime? lastWrite, DateTime now, ReassertRequest? req,
                                 double? batteryC, double? socC)
@@ -45,13 +52,14 @@ public static class ReassertGate
         return null;
     }
 
-    // Ordinary helper runs also refresh the HP battery display on machines without sustained write support.
-    public static double? RecordBattery() => RecordBattery(SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read()).Provider);
+    // Ordinary helper runs also refresh the battery temperature the app shows. Only the provider that recognizes this
+    // laptop is asked: its firmware call and byte layout were checked on that model and nowhere else.
+    public static double? RecordBattery() => RecordBattery(SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Current).Provider);
 
     static double? RecordBattery(ISustainedProvider? provider)
     {
         double? c;
-        try { c = provider is not null ? provider.ReadBatteryC() : HpThermalProfile.IsPresent ? HpBattery.ReadTemperatureC() : null; }
+        try { c = provider?.ReadBatteryC(); }
         catch (Exception) { c = null; }
         HelperState.Update(st => st.Battery = new BatteryTempState(DateTime.Now, c));
         return c;
@@ -87,7 +95,7 @@ public static class ReassertGate
     {
         var req = TakeRequest();
         if (req is null) return null;
-        var support = SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Read());
+        var support = SustainedProviderRegistry.BuiltIn.Resolve(PlatformIdentity.Current);
         var battery = RecordBattery(support.Provider);
         double? soc = null;
         if (support.Available)

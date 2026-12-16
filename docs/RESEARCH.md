@@ -189,6 +189,103 @@ Balanced→Efficient, Silent→Battery Saver, custom modes kept).
 Gotcha: WSL could not see `%LOCALAPPDATA%\shb\…` paths from an elevated run, so the GPU load script is now piped to
 `python -` over stdin instead of passed as a `/mnt/c/...` path.
 
+### Profiles on battery (2026-12-13)
+
+BIOS F.06, on battery (88 to 80 %), fan mode as each profile sets it, 120 Hz (60 Hz in Battery Saver, where the
+optional refresh-rate switch was on). Each phase: `spark mode <profile>`, 25 s to settle, then `spark load idle|cpu|
+gpu|both` for 30 to 45 s (the first 4 s are left out of the averages), a single-threaded Python loop (best of 3), and
+one run of an LLM probe against a local Basalt server (Qwen3.8-Flash-Next: one 12.4K-token prompt read, then the
+median of five greedy 1,024-token generations). System watts are the battery's discharge rate. One run per profile:
+treat single numbers as ±10 %.
+
+| | Performance | Efficient | Battery Saver |
+|---|---|---|---|
+| No load: CPU W / system W / SoC | 13.8 / 30.9 / 69 °C | 3.1 / 16.2 / 58 °C | 0.5 / 10.1 / 53 °C |
+| No load, repeated P-E-B-P-E (disturbed, see below): system W | 44.1, 35.4 | 19.9, 14.7 | 11.3 |
+| `load cpu`: CPU W / system W / M it/s | 21.9 / 40.4 / 624 | 21.7 / 39.4 / 636 | 7.3 / 16.7 / 352 |
+| `load gpu`: GPU W at MHz / system W / G it/s | 19.2 at 1441 / 36.0 / 66.2 | 20.0 at 1488 / 35.8 / 69.1 | 11.4 at 890 / 22.8 / 41.5 |
+| `load both`: CPU + GPU W / system W / M it/s, G it/s | 12.8 + 20.2 / 47.9 / 481, 67.3 | 12.6 + 20.3 / 48.5 / 477, 69.2 | 7.5 + 11.7 / 31.4 / 348, 41.5 |
+| Single thread (5M `sqrt` loop) | 0.637 s | 0.668 s | 1.620 s |
+| LLM prompt read / generation, tokens/s | 1,812 / 111.8 | 1,921 / 113.5 | 1,359 / 76.1 |
+| GPU right after the LLM run | 1449 MHz, 21.0 W | 1449 MHz, 20.5 W | 884 MHz, 13.1 W |
+| LLM generation: system W / tokens per Wh | 64.3 / 6,260 | 64.2 / 6,360 | 45.7 / 6,000 |
+
+- "No load" was not an idle machine: a file-sync service kept one core busy the whole time (1.5 cores in total over
+  all processes). That is why Performance draws so much there: with energy preference 10 and aggressive boost it runs
+  that one busy core at top clock (CPU 14 W, SoC 69 °C). Efficient does the same work for 3 W.
+- The repeated no-load row is not clean: another project's build ran on up to four cores for 12 s inside the first
+  Performance phase (the 44.1 W, SoC 88 °C), and a lighter configure step ran during the three phases after it. It
+  confirms the order of the profiles, not the sizes. Two small test programs of that project (0.2 cores together)
+  also ran from the end of the first Performance no-load reading onwards, so through every other reading.
+- On battery the firmware limits the CPU to about 22 W and the GPU to about 1445 MHz / 20 W whatever the profile.
+  Efficient's caps (2600 MHz, 1500 MHz) sit just above those limits, so full-load speed equals Performance.
+- Battery Saver does 36 % more CPU work per watt-hour than Performance (21.1 against 15.4 M it/s per system watt).
+  For GPU work it lowers the rate, not the energy per unit of work (1.82 against 1.84 G it/s per system watt).
+- System draw during LLM generation comes from the sustained telemetry log (a row every 2 s), averaged over the
+  generation phase without its first 14 s, because the battery's rate reading follows a change about 12 s late.
+- For LLM generation Battery Saver is not the efficient choice: the draw that does not scale down with the clock is
+  spread over fewer tokens.
+- Not measured here: the same comparison on AC. The laptop went on battery during the first phase, and the run
+  was kept as a battery run. On AC the same loads reach CPU 58 W (`load cpu`) and GPU 48 to 52 W at about 2.2 GHz
+  (`load gpu`) in Performance, and the LLM probe 125 tokens/s.
+
+### Where the unmetered watts go (2026-12-13)
+
+System draw (battery discharge) minus the CPU-core, GPU and NPU rails is the "unmetered" part. Same day, on battery:
+
+| Load | System W | CPU rail | GPU rail | Unmetered |
+|---|---|---|---|---|
+| At rest, Battery Saver | 10.5 | 0.4 | 0.6 | 8.7 |
+| At rest, Efficient | 16.4 | 6.8 | 0.7 | 8.1 |
+| `load cpu`, Performance (busy loops) | 38.1 | 21.5 | 0.9 | 14.9 |
+| `load gpu`, Performance (compute shader, 16 MB) | 37.2 | 3.6 | 19.2 | 13.6 |
+| `load both`, Performance | 47.4 | 12.3 | 20.3 | 14.0 |
+| LLM generation, Performance | 64.3 | 3.6 | 20.3 | 39.5 |
+| LLM generation, Efficient | 64.2 | 3.0 | 20.0 | 40.3 |
+| LLM generation, Battery Saver | 45.7 | 1.1 | 12.7 | 31.1 |
+
+- The same GPU-rail watts cost 27 W more at the battery when the work is LLM generation than when it is a shader
+  that only computes. The CPU rail does not explain it (3 to 4 W in both).
+- The extra follows throughput: about 26 W over the compute-only level at 112 tokens/s and about 19 W at 76 tokens/s.
+  Over two weeks of battery telemetry with the GPU busy, the median unmetered part was 32 W at 700 to 1000 MHz,
+  43 W at 1300 to 1550 MHz and about 51 W above 1550 MHz.
+- A CPU load reproduces it without the GPU. Eight processes copying 256 MB buffers (33.5 GB/s copied, so about 67 GB/s
+  of memory traffic) drew 76 W with the CPU rail at 29.5 W. Eight processes copying 64 KB buffers, which stay in the
+  cores' caches, drew 79 W with the CPU rail at 40 W. With the rail-proportional part taken out, the memory traffic
+  accounts for about 10 W, roughly 0.15 W per GB/s. One run at 11 to 17 % battery with an unsteady CPU-rail reading:
+  treat the figure as an order of magnitude.
+- The Basalt project's own profile (on AC, 2026-11-26, ±20 %) puts generation at about 1.7 GB of memory read per
+  token: 190 to 200 GB/s at 112 tokens/s, close to the limit of the memory bus. At 0.10 to 0.15 W per GB/s that is
+  19 to 30 W. The measured extra is 26 W.
+- The second contributor is proportional to the rails themselves: the cache-bound load drew 22 W beyond its 40 W on
+  the CPU rail (conversion losses, the rest of the SoC, fans at full speed), against 6 W beyond 21.5 W in `load cpu`.
+- Conclusion: the unmetered watts in LLM work are the memory system (the memory itself, its interface and the SoC's
+  path to it), which has no sensor. What is not separated: how much of it is the memory chips and how much the SoC.
+
+The same from the GPU side, with `spark load gpumem` (the GPU copies one 1 GB buffer into another and computes
+nothing) against `spark load gpu`, 72 s each, on battery at 53 to 60 %:
+
+| Load | System W | GPU rail | CPU rail | Unmetered | Throughput |
+|---|---|---|---|---|---|
+| `load gpumem` | 74.0 | 17.3 (1778 MHz) | 4.7 | 51.2 | 228 GB/s of memory traffic |
+| `load gpu` | 67.7 | 34.3 (1994 MHz) | 4.6 | 28.0 | 84.8 G it/s |
+
+- With half the watts on the GPU rail, the memory load drew 6 W more at the battery. Its unmetered part is 23 W
+  higher: about 0.10 W per GB/s. By the fuel gauge's capacity count the two runs were 83 W and 72 W, so the
+  difference may be nearer 28 W.
+- The traffic stayed at 223 to 238 GB/s while the GPU clock fell from 1960 to 1450 MHz during the run: the load is
+  limited by the memory bus, not by the GPU clock. The GPU rail fell by 5 W and the system draw by about 6 W.
+- The SoC sensor read 71 °C during the memory load and 76 °C during the compute load, although the memory load drew
+  more in total. That points to heat away from the SoC sensor, such as the memory chips. It is a hint, not a proof.
+- Limits of this run: one run each. About three CPU cores were busy with other programs. With the GPU busy the
+  firmware held them to 4 W on the CPU rail, but the unmetered level is higher than in the table above (28 W against
+  14 W for the compute load), so only the difference within this run is used.
+- Not explained: the GPU ran at about 2.0 GHz and 34 W on battery here, against 1.44 GHz and 19 W in the morning
+  runs. The laptop had lost AC 70 s before this run started.
+- On AC the same quantity can be seen while the battery is low and the adapter is at its limit: the charge rate falls
+  by what the system takes. That reading was too noisy for more than a rough check (LLM traffic on AC squeezed the
+  charge rate from about 40 W to 8 W).
+
 ### Display stalls ("halts") — 2026-11-21
 
 Application log, WER `LiveKernelEvent`: 507 live dumps in 19 bursts over 12 h, always the triplet **0x1A8**

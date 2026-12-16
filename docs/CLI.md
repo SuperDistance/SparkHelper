@@ -20,8 +20,12 @@ From the repository root, `dotnet run --project src/SparkHelper.Cli -- status` r
 | `.\spark.exe tune` | GPU clock, offset, power-limit and voltage capabilities, plus Windows CPU settings. |
 | `.\spark.exe fan status` | Windows and profile cooling policy and, on compatible HP firmware, fan mode. Live HP fan-mode readback requires elevation. |
 | `.\spark.exe fan trace --seconds 30 --csv fan-rpm.csv` | Trace Windows ACPI fan RPM events, where available. Live capture requires elevation. |
+| `.\spark.exe load both --seconds 300` | Full load on every CPU core and the GPU for five minutes, with power, clocks, temperature and throughput every 5 s and averages at the end. `cpu` or `gpu` loads one of them, `gpumem` makes the GPU copy 2 GB of buffers (a load limited by memory traffic, like text generation with a local model), `idle` takes the readings without a load, and `--cool-to 65` waits for the SoC to cool first. |
+| `.\spark.exe efficiency suggest` | Keep OneDrive and its sync service in Windows Efficiency mode (efficiency cores, low clocks). `efficiency add NAME` adds another app, `efficiency list` shows the list, `efficiency clear` ends it. |
+| `.\spark.exe sustained guard --charger 30` | Automatic re-sends wait while the battery charges at 30 W or more (default 10 W, 0 = charging alone never pauses them). |
 | `.\spark.exe events --hours 24` | Recent display-driver stalls and preceding power or standby events. |
 | `.\spark.exe memory` | Current RAM/VRAM split, firmware allocation info and a what-if table. |
+| `.\spark.exe memory plan --preset gaming` | Recommend a split for a workload preset, sized for the installed memory. Without arguments it lists the presets. |
 | `.\spark.exe memory plan --llm 70 --bits 4 --ctx 32` | Estimate a split for a 70B model at 4 bits with a 32k context. Apply your chosen split in the NVIDIA app. |
 | `.\spark.exe sustained status` | Detected sustained provider, firmware compatibility, power telemetry, NVPCF health and controller status. |
 | `.\spark.exe undervolt probe` | Read-only GPU voltage, voltage-frequency curve and offset capability report. Add `--json` for JSON output. |
@@ -30,7 +34,9 @@ From the repository root, `dotnet run --project src/SparkHelper.Cli -- status` r
 
 ## Profiles and tuning
 
-Run `.\spark.exe mode` to list saved profiles and `.\spark.exe service status` to check for the tuning helper and see recent task results. The commands below change settings.
+Run `.\spark.exe help` for every command, or `.\spark.exe help fan` (or `fan --help`) for one command's lines. A mistyped command or wrong arguments print one line to stderr and exit with 2; an error while running exits with 1.
+
+Run `.\spark.exe mode` (or `profile`) to list saved profiles and `.\spark.exe service status` to check for the tuning helper, whether it is the same build as this `spark.exe`, and its recent task results. The commands below change settings.
 
 ```powershell
 .\spark.exe mode efficient
@@ -52,13 +58,13 @@ Run `.\spark.exe mode` to list saved profiles and `.\spark.exe service status` t
 
 ```powershell
 .\spark.exe perftest --no-gpu
-.\spark.exe perftest --modes performance,efficient --csv profiles.csv
+.\spark.exe perftest --profiles performance,efficient --csv profiles.csv
 .\spark.exe powertest
 .\spark.exe draintest
 .\spark.exe sustained bench --label baseline --minutes 30 --gemm
 ```
 
-- `perftest` measures throughput with current settings by default. `--modes` applies and compares named profiles. The GPU phases require WSL Ubuntu with CUDA PyTorch available at `/opt/bench/bin/python`. `--no-gpu` measures CPU throughput alone.
+- `perftest` measures throughput with current settings by default. `--profiles` (or the older `--modes`) applies and compares named profiles. The GPU phases require WSL Ubuntu with CUDA PyTorch available at `/opt/bench/bin/python`. `--no-gpu` measures CPU throughput alone.
 - `powertest` measures whole-system draw for idle, E-core, P-core and all-core load on battery. `draintest` compares idle battery drain and estimated runtime across profiles.
 - `sustained bench` records a long run with checkpoints at 2, 5, 10, 15 and 30 minutes. The `--gemm` workload uses the same WSL CUDA setup. [Sustained benchmark guide](SUSTAINED.md)
 
@@ -93,7 +99,7 @@ Use `spark fan preset` to list the detected provider and its preset IDs. To save
 '{"thermalPreset":{"providerId":"hp","presetId":"balanced"}}' | .\spark.exe settings set --profile Efficient
 ```
 
-To change the active profile immediately on an HP laptop, use `spark fan preset hp:balanced`. Existing HP commands such as `spark fan mode balanced` and scripts using the `fanMode` setting remain available.
+On an HP laptop other than the OmniBook X 14-ks the presets are experimental: `spark fan experimental` shows why, and `spark fan experimental on` opts in for that laptop model before anything is read or written. To change the active profile immediately on an HP laptop, use `spark fan preset hp:balanced`. Existing HP commands such as `spark fan mode balanced` and scripts using the `fanMode` setting remain available.
 
 Pass a nonempty JSON object to `set` over standard input. Field names are case-sensitive and the patch updates the keys it contains. Saved profile edits take effect the next time the profile is applied. The tuning helper can also pick up a saved GPU cap or fan mode for the current profile on a scheduled run. `apply` applies the whole named profile, remembers it for the current power source and notifies the tray app in the same Windows session.
 

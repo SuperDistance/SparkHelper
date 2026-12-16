@@ -10,8 +10,10 @@ internal sealed class MemoryPlannerForm : Form
     readonly MemoryReport _m;
     readonly AllocationView _fw;
     readonly ComboBox _preset = new() { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Workload" };
-    readonly NumericUpDown _custom = new() { Minimum = 1, Maximum = 128, Value = 24, AccessibleName = "Custom GPU memory (GB)" };
-    readonly NumericUpDown _os = new() { Minimum = 8, Maximum = 64, Value = 16, AccessibleName = "Keep for Windows (GB)" };
+    readonly NumericUpDown _custom = new() { Minimum = 1, Maximum = 128, Value = 24, AccessibleName = "GPU memory to plan for (GB)" };
+    readonly NumericUpDown _os = new() { Minimum = 4, Maximum = 64, Value = 16, AccessibleName = "Keep for Windows (GB)" };
+    /// <summary>Set while the GPU memory field follows the selected workload, so that does not count as a custom entry.</summary>
+    bool _following;
     readonly Label _recommended = new() { Font = new Font("Segoe UI Semibold", 17f) };
     readonly Label _shared = new(), _current = new(), _pending = new(), _notes = new();
     readonly DataGridView _options = new()
@@ -57,6 +59,7 @@ internal sealed class MemoryPlannerForm : Form
         _preset.SelectedIndexChanged += (_, _) => Recalc();
         _custom.ValueChanged += (_, _) =>
         {
+            if (_following) return;
             int custom = _preset.Items.Count - 1;
             if (_preset.SelectedIndex == custom) Recalc();
             else _preset.SelectedIndex = custom;
@@ -83,8 +86,8 @@ internal sealed class MemoryPlannerForm : Form
         foreach (var (label, control, column) in new (string, Control, int)[]
         {
             ("&Workload", _preset, 0),
-            ("&Custom GPU (GB)", _custom, 1),
-            ("Keep for &Windows (GB)", _os, 2)
+            ("&GPU memory (GB)", _custom, 1),
+            ("&Keep for Windows (GB)", _os, 2)
         })
         {
             var title = new Label { Text = label, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 3), TabIndex = column * 2 };
@@ -96,9 +99,16 @@ internal sealed class MemoryPlannerForm : Form
             inputs.Controls.Add(title, column, 0);
             inputs.Controls.Add(control, column, 1);
         }
-        foreach (var p in MemoryPlanner.Presets) _preset.Items.Add(p.Name);
+        // Each workload shows the dedicated memory it is planned with on this machine: games and desktop work scale
+        // with the installed memory, models have a fixed size.
+        double installed = Math.Round(_m.InstalledGB);
+        foreach (var p in MemoryPlanner.Presets)
+            _preset.Items.Add(p.GpuGB >= MemoryPlanner.Maximum ? p.Name : $"{p.Name}  ·  {p.GpuGBFor(installed):0.#} GB");
         _preset.Items.Add("Custom");
         _preset.SelectedIndex = 0;
+        _os.Value = Math.Clamp((decimal)MemoryPlanner.DefaultOsReserveGB(installed), _os.Minimum, _os.Maximum);
+        Theme.NewToolTip().SetToolTip(_custom, Theme.Wrap(
+            "Dedicated GPU memory to plan for. It follows the selected workload; type a value to plan for your own."));
         layout.Controls.Add(inputs, 0, 0);
 
         var result = new TableLayoutPanel
@@ -115,13 +125,12 @@ internal sealed class MemoryPlannerForm : Form
         AddLine(result, _current);
         AddLine(result, _pending);
         AddLine(result, _notes, bottom: 8);
-        var open = new Button
+        var open = new FlatButton
         {
-            Text = "Open &NVIDIA app…", AccessibleDescription = "Opens the NVIDIA app to change GPU Memory Allocation.",
+            Text = "Open NVIDIA app…", AccessibleDescription = "Opens the NVIDIA app to change GPU Memory Allocation.",
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Anchor = AnchorStyles.Left, Margin = Padding.Empty, MinimumSize = new Size(0, 30),
-            FlatStyle = FlatStyle.Flat, BackColor = Theme.CardSelected, ForeColor = Theme.Fg, UseVisualStyleBackColor = false
+            Padding = new Padding(12, 0, 12, 0)
         };
-        open.FlatAppearance.BorderColor = Theme.Accent;
         open.Click += (_, _) =>
         {
             try
@@ -169,6 +178,13 @@ internal sealed class MemoryPlannerForm : Form
         layout.Controls.Add(_options, 0, 3);
     }
 
+    /// <summary>Esc closes the planner.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (Theme.IsEscape(keyData) && ActiveControl is not ComboBox { DroppedDown: true }) { Close(); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     static void AddLine(TableLayoutPanel panel, Label label, int bottom = 4)
     {
         int row = panel.RowCount++;
@@ -183,12 +199,19 @@ internal sealed class MemoryPlannerForm : Form
     void Recalc()
     {
         int i = _preset.SelectedIndex;
-        double need = i >= 0 && i < MemoryPlanner.Presets.Count ? MemoryPlanner.Presets[i].GpuGB : (double)_custom.Value;
+        bool preset = i >= 0 && i < MemoryPlanner.Presets.Count;
+        double need = preset ? MemoryPlanner.Presets[i].GpuGBFor(Math.Round(_m.InstalledGB)) : (double)_custom.Value;
+        if (preset && need < MemoryPlanner.Maximum)
+        {
+            _following = true;
+            _custom.Value = Math.Clamp((decimal)need, _custom.Minimum, _custom.Maximum);
+            _following = false;
+        }
         var f = _fw.Info;
         var plan = MemoryPlanner.Plan(_m, f, need, (double)_os.Value);
         var split = plan.Split;
         bool hasActive = _fw.Source != AllocationSource.Estimated || _m.CarveoutGB.HasValue;
-        bool belowTarget = split.OsVisibleGB < plan.MinOsGB || (!plan.Fits && need < 999);
+        bool belowTarget = split.OsVisibleGB < plan.MinOsGB || (!plan.Fits && need < MemoryPlanner.Maximum);
 
         _recommended.Text = $"{split.CarveoutGB:0.#} GB dedicated GPU  ·  {split.OsVisibleGB:0.#} GB Windows";
         _recommended.ForeColor = belowTarget ? Theme.Warn : Theme.Accent;
@@ -211,6 +234,7 @@ internal sealed class MemoryPlannerForm : Form
         _notes.Text = string.Join(Environment.NewLine, notes);
 
         _options.Rows.Clear();
+        _recommendedRow = -1;
         foreach (var p in UnifiedMemory.ProjectOptions(_m, f).Append(split).DistinctBy(p => p.CarveoutGB).OrderBy(p => p.CarveoutGB))
         {
             int mib = (int)Math.Round(p.CarveoutGB * 1024);
@@ -224,9 +248,32 @@ internal sealed class MemoryPlannerForm : Form
                 _ when f.RestartPending && mib == f.CurrentMiB => "Pending restart",
                 _ => ""
             };
-            _options.Rows.Add($"{p.CarveoutGB:0.#} GB ({mib:N0} MiB)", $"{p.OsVisibleGB:0.#} GB",
+            int row = _options.Rows.Add($"{p.CarveoutGB:0.#} GB ({mib:N0} MiB)", $"{p.OsVisibleGB:0.#} GB",
                 $"{p.SharedGB:0.#} GB", $"{p.CpuOnlyGB:0.#} GB", $"{p.GpuTotalGB:0.#} GB", allocation);
+            // The recommended row carries the accent colour.
+            if (recommended) { _options.Rows[row].DefaultCellStyle.ForeColor = Theme.Accent; _recommendedRow = row; }
         }
-        _options.ClearSelection();
+        ShowRecommendedRow();
+    }
+
+    int _recommendedRow = -1;
+
+    /// <summary>No row is selected (a selection would read as a choice), and the recommended row is scrolled into view.</summary>
+    void ShowRecommendedRow()
+    {
+        try
+        {
+            _options.CurrentCell = null;
+            _options.ClearSelection();
+            if (_recommendedRow >= 0 && _recommendedRow < _options.Rows.Count && IsHandleCreated)
+                _options.FirstDisplayedScrollingRowIndex = Math.Max(0, _recommendedRow - 2);
+        }
+        catch (InvalidOperationException) { }   // the grid has no room for a row yet
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ShowRecommendedRow();
     }
 }

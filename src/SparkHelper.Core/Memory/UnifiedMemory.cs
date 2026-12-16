@@ -9,6 +9,12 @@ public sealed record MemoryReport(
     double? CarveoutGB, double? CarveoutUsedGB, double? SharedGpuGB,
     double? LocalBudgetGB, double? LocalUsageGB, double? NonLocalBudgetGB, double? NonLocalUsageGB)
 {
+    /// <summary>
+    /// The GPU's dedicated memory is carved out of system RAM (RTX Spark unified memory): Windows then sees about that
+    /// much less than is installed. With a discrete GPU the dedicated memory is separate VRAM, Windows sees all the
+    /// installed RAM, and there is no split to plan.
+    /// </summary>
+    public bool Unified => CarveoutGB is double c && c > 0 && InstalledGB - OsVisibleGB >= c * 0.9;
     /// <summary>Memory only the CPU can use (OS-visible RAM minus what the GPU may borrow).</summary>
     public double? CpuOnlyGB => SharedGpuGB is double s ? OsVisibleGB - s : null;
     public double? TotalGpuAddressableGB => CarveoutGB is double c && SharedGpuGB is double s ? c + s : null;

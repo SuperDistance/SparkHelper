@@ -20,7 +20,9 @@ public interface ISustainedProvider
     RecoveryVerdict Verify(IReadOnlyList<SustainedSample> before, IReadOnlyList<SustainedSample> after, double? reference);
 }
 
-public sealed record RecoveryVerdict(bool? Recovered, string Message, double? Reference = null);
+/// <param name="Recovered">true/false, or null when not judged.</param>
+/// <param name="NothingToRecover">Not judged because the GPU was not limited before the write: the write held power.</param>
+public sealed record RecoveryVerdict(bool? Recovered, string Message, double? Reference = null, bool NothingToRecover = false);
 
 public sealed record SustainedSupport(ISustainedProvider? Provider, Compatibility Compatibility)
 {
@@ -31,8 +33,10 @@ public sealed record SustainedSupport(ISustainedProvider? Provider, Compatibilit
 
 public sealed class SustainedProviderRegistry
 {
+    /// <summary>The providers compiled into SparkHelper. To support another laptop, add its provider to this list.</summary>
     public static SustainedProviderRegistry BuiltIn { get; } = new(new HpN1xSustainedProvider());
     readonly ISustainedProvider[] _providers;
+    internal IReadOnlyList<ISustainedProvider> Providers => _providers;
 
     internal SustainedProviderRegistry(params ISustainedProvider[] providers)
     {
@@ -49,18 +53,24 @@ public sealed class SustainedProviderRegistry
     public SustainedSupport Resolve(PlatformIdentity identity)
     {
         SustainedSupport? match = null;
-        Compatibility? unsupported = null;
+        var unsupported = new List<(string Id, string Reason)>();
         foreach (var provider in _providers)
         {
             Compatibility result;
             try { result = provider.Probe(identity); }
             catch (Exception) { return Unavailable($"Sustained provider {provider.Id} could not verify this laptop."); }
-            if (result.Level == CompatibilityLevel.Unsupported) { unsupported = result; continue; }
+            if (result.Level == CompatibilityLevel.Unsupported) { unsupported.Add((provider.Id, result.Reason)); continue; }
             if (match is not null) return Unavailable("Multiple sustained providers matched this laptop. Monitor only.");
             match = new(provider, result);
         }
-        return match ?? (_providers.Length == 1 && unsupported is not null
-            ? new(null, unsupported) : Unavailable("No sustained provider recognizes this laptop. Monitor only."));
+        if (match is not null) return match;
+        // Say why: with one provider its own reason, with several each provider's, so adding a provider never hides them.
+        return unsupported.Count switch
+        {
+            0 => Unavailable("No sustained provider recognizes this laptop. Monitor only."),
+            1 => Unavailable(unsupported[0].Reason),
+            _ => Unavailable("No sustained provider recognizes this laptop. " + string.Join(" ", unsupported.Select(u => $"[{u.Id}] {u.Reason}"))),
+        };
     }
 
     static SustainedSupport Unavailable(string message) => new(null, new(CompatibilityLevel.Unsupported, message));

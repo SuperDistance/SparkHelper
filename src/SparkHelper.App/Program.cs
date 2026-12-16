@@ -50,6 +50,9 @@ internal static class Program
         // Keep the signals alive from before mutex acquisition so a launch during startup can be delivered later.
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.ShowEvent);
         using var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.ExitEvent);
+        using var settingsSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.SettingsEvent);
+        using var sustainedSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.SustainedEvent);
+        using var memorySignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.MemoryEvent);
         using var mutex = new Mutex(true, @"Local\SparkHelper.SingleInstance", out bool first);
         bool exit = args.Contains("--exit");
         if (!first)
@@ -62,11 +65,21 @@ internal static class Program
                 var hwnd = FindWindow(null, MainForm.WindowTitle);
                 if (hwnd != IntPtr.Zero && GetWindowThreadProcessId(hwnd, out uint pid) != 0) AllowSetForegroundWindow(pid);
             }
-            (exit ? exitSignal : showSignal).Set();
+            // "--settings", "--sustained" and "--memory" open that window in the running app (for shortcuts).
+            (exit ? exitSignal : args.Contains("--settings") ? settingsSignal : args.Contains("--sustained") ? sustainedSignal
+                : args.Contains("--memory") ? memorySignal : showSignal).Set();
             return;
         }
         if (exit) return;
         ApplicationConfiguration.Initialize();
+        // The whole UI is dark: title bars, scroll bars, drop-downs, menus and dialogs follow instead of staying light.
+        // After Initialize (setting the mode first can create a window, which Initialize then refuses), and never
+        // fatal: it is appearance only.
+#pragma warning disable WFO5001
+        try { Application.SetColorMode(SystemColorMode.Dark); }
+        catch (Exception e) { System.Diagnostics.Debug.WriteLine($"dark mode: {e.Message}"); }
+#pragma warning restore WFO5001
+        Application.AddMessageFilter(new Theme.FocusCueFilter());
         Application.Run(new MainForm(startHidden: args.Contains("--tray")));
     }
 }

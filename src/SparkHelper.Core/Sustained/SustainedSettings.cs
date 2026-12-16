@@ -60,10 +60,42 @@ public sealed class SustainedSettings
     /// above ~40-45 °C and charging is normally limited above ~45 °C. Writes resume 3 °C below.
     /// </summary>
     public double BatteryMaxC { get; set; } = 45;
+    /// <summary>
+    /// No automatic re-sends while the battery charges at this many watts or more (5..100; 0 = charging alone never
+    /// pauses them). A re-send raises GPU power by 30 to 40 W, and a charger that is busy charging may cut out under
+    /// that. Whatever this is set to, re-sends still wait while the battery loses charge on AC and after the charger
+    /// has cut out.
+    /// </summary>
+    public double ChargerPauseW { get; set; } = SustainedController.ChargerBusyW;
     /// <summary>Consecutive failed recoveries before the controller faults and waits for the user (1..5).</summary>
     public int MaxFailures { get; set; } = 3;
     /// <summary>Hard cap on writes per hour (1..60).</summary>
     public int MaxWritesPerHour { get; set; } = 30;
+    /// <summary>
+    /// After a fault from re-sends that did not recover power, re-arm by itself once the GPU has been idle this long,
+    /// minutes (0 = wait for the user; otherwise 2..120). An idle GPU is what clears the deeper platform floor that a
+    /// re-send cannot lift. Faults from a failed write or an unresponsive helper always wait for the user.
+    /// </summary>
+    public int AutoRearmIdleMin { get; set; } = 5;
+    /// <summary>
+    /// The same kind of fault also re-arms after this many minutes while the GPU stays loaded, doubling after each busy
+    /// re-arm that ends in another fault (×1, ×2, ×4, ×8) until a verified recovery (0 = off; otherwise 5..240). On
+    /// 2026-12-07 an agent kept the GPU busy for 8 h after a fault, so the idle re-arm never came and the GPU sat at
+    /// ~23 W under the 0x400 limit with no re-sends.
+    /// </summary>
+    public int AutoRearmBusyMin { get; set; } = 20;
+    /// <summary>
+    /// After a verified recovery, keep re-sending on the paced interval while the GPU stays loaded, instead of waiting for
+    /// the next decline. Measured on the N1X (2026-11-26, GEMM): each re-send restores the full budget, but under load the
+    /// decline restarts ~20 s later (56 → 41 W in 3 min); re-sends every 30 s held 53–55 W. A keep-alive write that changes
+    /// nothing is logged as "held", never as a failure.
+    /// </summary>
+    public bool KeepAlive { get; set; } = true;
+    /// <summary>
+    /// Days of telemetry and event files kept in %APPDATA%\SparkHelper\sustained (0 = keep everything; otherwise 3..3650).
+    /// A day of 2-s samples is about 5 MB, and nothing removed them before: 20 days had grown to 100 MB.
+    /// </summary>
+    public int KeepLogDays { get; set; } = 30;
 
     public SustainedSettings Normalized()
     {
@@ -79,10 +111,21 @@ public sealed class SustainedSettings
         s.MaxFailures = Math.Clamp(MaxFailures, 1, 5);
         s.BatteryMaxC = Math.Clamp(BatteryMaxC, 40, 50);
         s.MaxWritesPerHour = Math.Clamp(MaxWritesPerHour, 1, 60);
+        s.ChargerPauseW = ChargerPauseW <= 0 || !double.IsFinite(ChargerPauseW) ? 0 : Math.Clamp(ChargerPauseW, 5, 100);
+        s.AutoRearmIdleMin = AutoRearmIdleMin <= 0 ? 0 : Math.Clamp(AutoRearmIdleMin, 2, 120);
+        s.AutoRearmBusyMin = AutoRearmBusyMin <= 0 ? 0 : Math.Clamp(AutoRearmBusyMin, 5, 240);
+        s.KeepLogDays = KeepLogDays <= 0 ? 0 : Math.Clamp(KeepLogDays, 3, 3650);
         // Writes need both the explicit approval and dry-run off; without approval dry-run is forced on.
         if (!s.ExperimentalApproved) s.DryRun = true;
         return s;
     }
+
+    /// <summary>
+    /// Spacing actually used between writes: the minimum interval, or the hourly cap spread evenly (3600 / cap s), whichever
+    /// is longer. On a long load the N1X budget declines again ~85 s after each re-send; at that cadence a 30/h cap would be
+    /// used up in ~40 min and the floor would then sink back to ~40 W. Even spacing keeps every hour's floor the same.
+    /// </summary>
+    public int PacedIntervalSec => Math.Max(MinIntervalSec, (int)Math.Ceiling(3600.0 / Math.Max(1, MaxWritesPerHour)));
 
     /// <summary>The controller may really write (not just log) right now.</summary>
     public bool WritesEnabled => Mode == SustainedMode.Experimental && ExperimentalApproved && !DryRun;

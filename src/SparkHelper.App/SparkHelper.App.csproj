@@ -8,6 +8,10 @@
     <ApplicationIcon>..\..\assets\brand\app.ico</ApplicationIcon>
     <!-- UI is built in code, never in the WinForms designer: designer-serialization attributes are not needed. -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <!-- A tray app with a small heap: no background GC thread, no profile-guided re-jitting. Both cost memory and
+         CPU that only pay off in long, allocation-heavy work. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SparkHelper.Core\SparkHelper.Core.csproj" />

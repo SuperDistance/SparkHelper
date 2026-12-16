@@ -18,6 +18,34 @@ SparkHelper first looks for a Windows CPU Energy Meter rail. On the tested RTX S
 
 If FrameView is missing or fails, SparkHelper falls back to the **CPU Power** tile in **NVIDIA app → System → Performance**, which must stay open and unminimized. Run `spark status` to see the source or why watts are unavailable. [Research notes](RESEARCH.md)
 
+### Why is System draw much higher than CPU and GPU watts together?
+
+**CPU cores** and **GPU** are the power of two supply rails: the processor cores and the GPU. **System draw** is everything the battery delivers, so it also holds the screen, the memory, storage, Wi-Fi, the fans, the rest of the processor chip and the losses of the voltage converters. None of those has a sensor on the tested laptop. The dashboard shows their sum as **unmetered**.
+
+On the HP OmniBook X 14-ks the unmetered part is about 9 W at rest and 13 to 18 W under CPU and GPU loads that only compute. Work that streams a lot of memory adds much more: while a local LLM generates text, the GPU reads about 20 W and the whole laptop 64 W, so about 40 W is unmetered. The extra follows the amount of data moved through memory, not the CPU or GPU watts. CPU and GPU loads that only copy memory show the same effect (`spark load gpumem`). Heavy CPU load adds to it as well: with the CPU cores at 40 W the laptop drew about 22 W more than the cores.
+
+So a low GPU wattage during LLM work does not mean a low drain. Judge battery cost by **System draw**, which exists only on battery because it is the battery's discharge rate. [Measurements](RESEARCH.md#where-the-unmetered-watts-go-2026-12-13)
+
+### What does "Paused · Charger at its limit" mean?
+
+The battery is charging at 10 W or more, or it is losing charge while plugged in. Either way the charger has no power
+to spare. In Experimental mode a re-send raises the GPU's power by 30 to 40 W within seconds. On the tested laptop the
+charger cut out when that happened while it was also charging the battery, and the laptop fell back to battery power.
+So automatic re-sends wait.
+
+- Only the automatic re-sends are paused. The profile, its thermal preset, clock caps and monitoring keep working.
+- It ends by itself 3 minutes after charging drops below 10 W. On the tested laptop that is above about 95 % charge,
+  roughly an hour after plugging in with a low battery.
+- `spark sustained resend` sends the preset once, whatever the charger is doing. If the charger cuts out, the laptop
+  runs on battery and the GPU drops to its battery limits.
+- `spark sustained guard --charger 30` moves the limit from 10 W to 30 W, and `--charger 0` turns it off, so that
+  charging alone no longer pauses re-sends. They still wait while the battery loses charge on AC and for 30 minutes
+  after the charger cut out. Expect the charger to cut out more often with a higher limit if it is a small one.
+- If it shows for long with a full battery, the charger is too small for the load. Use the original charger and
+  cable, directly on the laptop.
+
+Versions up to 0.3.0-preview.6 call this state "Charger busy".
+
 ### Why doesn't it change the RAM/VRAM split itself?
 
 The split is stored in firmware and written only by NVIDIA's signed, elevated component behind the NVIDIA app. SparkHelper
@@ -27,6 +55,37 @@ plans the split, shows the firmware limits and detects pending restarts; you app
 
 It copies `spark.exe` into `C:\Program Files\SparkHelper` and registers a scheduled task that runs with elevated privileges. Windows permissions protect the copy from changes by ordinary users. The task handles Windows auto-switch, driver clock caps and compatible HP firmware modes. Remove it using **Tuning & settings… → GPU → Remove** after restoring the Windows defaults and letting any queued tuning reset finish. [Security policy](../SECURITY.md)
 
+### OneDrive (or another background app) keeps the CPU busy
+
+A sync client that works through a large folder can hold one performance core for hours. On the tested laptop that
+cost about 15 W on the CPU cores: 27 to 31 W with OneDrive busy, 14 to 17 W after it was moved to Efficiency mode,
+with the same work still being done.
+
+- **Tuning & settings → Efficiency mode: OneDrive** keeps OneDrive and its sync service in Windows Efficiency mode
+  (efficiency cores, low clocks). `spark efficiency suggest` does the same.
+- `spark efficiency add NAME` adds any other app of yours, `spark efficiency list` shows the list. The tray app
+  re-applies the setting every 30 s, because Windows forgets it when an app restarts.
+- Syncing takes longer in Efficiency mode. Nothing else about the app changes, and removing it from the list
+  restores it at once.
+
+Efficiency mode makes the work cheap; it does not remove it. If OneDrive stays busy while nothing is syncing, look
+at what the OneDrive folder holds. On the tested laptop (2026-12-13) it held about 960,000 items, almost half of
+them `node_modules`, and two things kept it busy:
+
+- **Deletes started full rescans.** After a file or folder is deleted or renamed in the folder, OneDrive often walks
+  all items again; that took `OneDrive.exe` 7 to 9 minutes at about 90 % of one core, about 8 times an hour. Git
+  deletes a lock file on almost every command, and a repository inside OneDrive was the largest single trigger.
+- **The sync service was stuck on long paths.** `OneDrive.Sync.Service.exe` used 85 to 95 % of one core and read
+  300 to 350 MB/s from its own 1.4 GB index while it added folders with paths longer than 260 characters, 1,000
+  every 5 minutes.
+
+What helped:
+
+- Move git data out of OneDrive. In an existing checkout, `git init --separate-git-dir C:\Users\you\source\NAME.git`
+  moves `.git` out and leaves the files where they are. After that, git commands caused no rescan.
+- Keep dependency folders (`node_modules`, Python environments) and deep backup trees out of OneDrive, or pack them
+  into one archive. Fewer items make every rescan shorter.
+
 ### Performance looks slower than expected
 
 Check the selected profile and whether Windows Energy Saver is pinning the power mode to efficiency. Sustained GPU throughput varies with workload, temperature and firmware policy. Use `spark perftest --modes performance,efficient` to compare profiles on your laptop. [Benchmarks](CLI.md#benchmarks)
@@ -34,6 +93,17 @@ Check the selected profile and whether Windows Energy Saver is pinning the power
 ### How do I restore my Windows power settings?
 
 Click **Restore Windows defaults** in the main window to reapply captured Windows power settings and pause profile changes until you select a profile. The installed helper handles undoing GPU caps and returning supported HP firmware to Adaptive. Check `spark service status` for the result. **Exit** in the tray also restores your Windows settings and remembers the selected profile for the next launch. [Restore and removal](../README.md#restore-update-or-remove)
+
+### The laptop froze and rebooted (0x14F) after pressing the power button during a GPU job
+
+Bug check **0x14F PDC_WATCHDOG_TIMEOUT** means a component did not answer in time while Windows was entering Modern
+Standby. On the HP OmniBook X N1X (2026-11-24) the power button was pressed while CUDA kept the GPU 94 % busy, and the
+hung client was Windows' process-lifetime manager (PLM, `ModernExecServer.dll`) while it was pausing apps. It is a
+standby transition under GPU load, like 0x19C, not overheating: the SoC was at 80-92 °C and the battery at 36 °C.
+
+Turn on **Tuning & settings › No sleep: GPU busy** (`noSleepOnGpuBusy` in `spark settings`). While on AC and the GPU is
+busy, the power button and lid then do nothing; they are restored a minute after the GPU goes idle, on exit, and on the
+next start after a crash. Battery behaviour is not changed. Otherwise, let GPU jobs finish before sleeping the laptop.
 
 ### The laptop crashed (blue screen 0x19C) after waking the screen during a long GPU job
 

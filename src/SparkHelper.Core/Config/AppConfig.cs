@@ -72,7 +72,41 @@ public sealed class ModeProfile
     /// <summary>Names of the pre-v4 built-in modes, replaced by the tuned profiles.</summary>
     public static readonly string[] LegacyNames = { "Silent", "Balanced", "Turbo" };
 
-    /// <summary>Tuned profiles. Cap values come from the AC sweep in docs/RESEARCH.md.</summary>
+    /// <summary>
+    /// Built-in profiles for a laptop: the tuned set on a model its caps were measured on (<see cref="TunedFor"/>),
+    /// <see cref="GenericDefaults"/> everywhere else. Used for a new config and for one whose profile list is empty.
+    /// </summary>
+    public static List<ModeProfile> DefaultsFor(Sustained.PlatformIdentity identity) => TunedFor(identity) ?? GenericDefaults();
+
+    /// <summary>
+    /// Profiles with clock caps measured on this exact model, or null. To ship tuned profiles for another model, add a
+    /// case here together with the measurements behind the numbers (docs/RESEARCH.md shows the sweep used for this one).
+    /// </summary>
+    public static List<ModeProfile>? TunedFor(Sustained.PlatformIdentity identity) =>
+        HpOmniBookX14.Mismatch(identity) is null ? Defaults() : null;
+
+    /// <summary>
+    /// The same three profiles using only settings every Windows laptop has: power mode, energy/performance preference,
+    /// boost mode and cooling policy. No CPU or GPU clock caps and no firmware preset, because those numbers are
+    /// specific to one chip and one firmware.
+    /// </summary>
+    public static List<ModeProfile> GenericDefaults() => new()
+    {
+        new() { Name = "Performance", Description = "Maximum boost, fan first",
+                Overlay = "performance", BoostAc = BoostMode.Aggressive, BoostDc = BoostMode.Aggressive,
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Active, EppAc = 0, EppDc = 10, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
+        new() { Name = DefaultModeName, Description = "Balanced speed, cooler and quieter",
+                Overlay = "balanced", BoostAc = BoostMode.EfficientAggressive, BoostDc = BoostMode.EfficientEnabled,
+                CoolingAc = CoolingPolicy.Active, CoolingDc = CoolingPolicy.Passive, EppAc = 33, EppDc = 50, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
+        new() { Name = "Battery Saver", Description = "Lowest drain, efficiency first",
+                Overlay = "efficiency", BoostAc = BoostMode.EfficientEnabled, BoostDc = BoostMode.EfficientEnabled,
+                CoolingAc = CoolingPolicy.Passive, CoolingDc = CoolingPolicy.Passive, EppAc = 80, EppDc = 100, CpuFreqMaxAc = 0, CpuFreqMaxDc = 0 },
+    };
+
+    /// <summary>
+    /// Profiles tuned on the HP OmniBook X 14-ks (RTX Spark N1X). Cap values come from the AC sweep in docs/RESEARCH.md.
+    /// Also the reference set for config migrations.
+    /// </summary>
     public static List<ModeProfile> Defaults() => new()
     {
         new() { Name = "Performance", Description = "No caps, maximum boost",
@@ -98,6 +132,14 @@ public sealed class OriginalSettings
     public BoostMode BoostDc { get; set; } = BoostMode.Aggressive;
     public LidAction LidAc { get; set; } = LidAction.Sleep;
     public LidAction LidDc { get; set; } = LidAction.Sleep;
+
+    /// <summary>
+    /// The lid action for "Lid: keep on" turned off. A captured "Do nothing" becomes Sleep: the first run on this laptop
+    /// (2026-11-21) captured Do nothing because the lid had been set that way by hand, so turning the toggle off, or
+    /// exiting, wrote Do nothing back and the lid never slept again.
+    /// </summary>
+    public static LidAction LidWhenNotKeptOn(LidAction? original) =>
+        original is null or LidAction.DoNothing ? LidAction.Sleep : original.Value;
     /// <summary>Windows defaults: Active on AC, Passive on battery.</summary>
     public CoolingPolicy? CoolingAc { get; set; }
     public CoolingPolicy? CoolingDc { get; set; }
@@ -209,14 +251,46 @@ public sealed class AppConfig
     /// <summary>"Lid: keep on" quick toggle (re-applied after an exit/restart cycle).</summary>
     public bool LidKeepOn { get; set; }
 
+    /// <summary>The "still running in the notification area" hint was shown (it appears once, on the first close of the window).</summary>
+    public bool TrayHintShown { get; set; }
+
     /// <summary>
     /// Keep the display on while the GPU is busy: waking the screen under full CUDA load can hang the NVIDIA display driver
     /// (bug check 0x19C). See <see cref="Power.DisplayGuard"/>.
     /// </summary>
     public bool KeepDisplayOnGpuBusy { get; set; } = true;
 
+    /// <summary>
+    /// While the GPU is busy on AC, the power button and lid do nothing (AC only), so the laptop does not sleep mid-job:
+    /// a power-button standby under CUDA load hung Windows (bug check 0x14F). See <see cref="Power.SleepGuard"/>.
+    /// </summary>
+    public bool NoSleepOnGpuBusy { get; set; }
+
+    /// <summary>Values the sleep guard replaced; non-null only while it is engaged (or after a crash, until restored).</summary>
+    public Power.SleepGuardRestore? SleepGuardRestore { get; set; }
+
+    /// <summary>
+    /// Background apps kept in Windows Efficiency mode (EcoQoS: efficiency cores, lower clocks), re-applied by the tray app
+    /// every 30 s. Process names without ".exe"; a trailing '*' matches a prefix. Empty = off.
+    /// </summary>
+    public List<string> EfficiencyApps { get; set; } = new();
+
+    /// <summary>
+    /// SparkHelper puts itself in Windows Efficiency mode (efficiency cores, low clocks, low memory priority) while
+    /// none of its windows is open, and releases memory when the last one closes. Set to false in config.json to keep
+    /// it a normal process.
+    /// </summary>
+    public bool EfficiencyModeForSelf { get; set; } = true;
+
     /// <summary>HP sustained-performance feature (monitor only by default; see docs/SUSTAINED.md).</summary>
     public Sustained.SustainedSettings Sustained { get; set; } = new();
+
+    /// <summary>
+    /// Opt-in for firmware thermal presets on a laptop their provider was not validated on: the approval key of that
+    /// provider and model (<see cref="ThermalPresetRegistry.Experimental"/>). Null = off, so nothing is read or written
+    /// there. Ignored on a validated laptop.
+    /// </summary>
+    public string? ExperimentalThermalPresets { get; set; }
 
     /// <summary>Experimental GPU undervolt (never applied at startup; see docs/UNDERVOLT.md).</summary>
     public Tuning.UndervoltSettings Undervolt { get; set; } = new();
@@ -264,9 +338,14 @@ public sealed class AppConfig
     static AppConfig Load(bool locked)
     {
         AppConfig cfg;
-        try { cfg = File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath)) : new(); }
-        catch { cfg = new(); }
-        if (Migrate(cfg, OriginalSettings.Capture))
+        bool fresh = false;   // no usable config.json: nothing of the user's to keep
+        try
+        {
+            if (File.Exists(FilePath)) cfg = FromJson(File.ReadAllText(FilePath));
+            else (cfg, fresh) = (new(), true);
+        }
+        catch { (cfg, fresh) = (new(), true); }
+        if (Migrate(cfg, OriginalSettings.Capture, identity: () => Core.Sustained.PlatformIdentity.Current, freshConfig: fresh))
         {
             if (locked) cfg.SaveUnlocked();
             else
@@ -284,11 +363,31 @@ public sealed class AppConfig
     /// Brings a config of any older version up to <see cref="CurrentConfigVersion"/>. Pure apart from
     /// <paramref name="capture"/> (Windows defaults) and the v3 CPPC capture. Returns true when anything changed.
     /// </summary>
-    public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture, Func<string, (uint Ac, uint Dc)?>? schemeDefault = null)
+    /// <param name="identity">
+    /// This laptop, asked only when built-in profiles are needed (a new config, or an empty profile list). Null (tests of
+    /// the version migrations) uses the tuned reference set.
+    /// </param>
+    /// <param name="freshConfig">True when there was no config.json to load: the profiles are not the user's yet.</param>
+    public static bool Migrate(AppConfig cfg, Func<OriginalSettings> capture, Func<string, (uint Ac, uint Dc)?>? schemeDefault = null,
+        Func<Sustained.PlatformIdentity>? identity = null, bool freshConfig = false)
     {
-        if (cfg.Modes.Count == 0) cfg.Modes = ModeProfile.Defaults();
+        if (cfg.Modes.Count == 0) cfg.Modes = identity is null ? ModeProfile.Defaults() : ModeProfile.DefaultsFor(identity());
         bool dirty = false;
-        if (cfg.Originals is null) { cfg.Originals = capture(); cfg.ConfigVersion = CurrentConfigVersion; dirty = true; }
+        if (cfg.Originals is null)
+        {
+            // First run. The tuned caps (CPU 1800–3000 MHz, GPU 900–1500 MHz, HP Performance preset) belong to one
+            // laptop. Elsewhere start from the universal profiles and leave auto-switch off, so nothing is applied on
+            // unplug before the user has looked at the profiles. A laptop Windows cannot identify counts as elsewhere.
+            if (freshConfig && cfg.ConfigVersion == 0 && identity is not null)
+            {
+                var laptop = identity();
+                cfg.Modes = ModeProfile.DefaultsFor(laptop);
+                if (ModeProfile.TunedFor(laptop) is null) cfg.AutoSwitch = false;
+            }
+            cfg.Originals = capture();
+            cfg.ConfigVersion = CurrentConfigVersion;
+            dirty = true;
+        }
         if (cfg.ConfigVersion < 2)
         {
             // v2: cooling policy per mode. Fill it into the built-in modes the user hasn't customised it for.

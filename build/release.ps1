@@ -19,7 +19,8 @@ param(
     [string]$Version,
     [switch]$SkipFramework,
     [string]$Dotnet = 'dotnet',
-    [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist')
+    # Inside OneDrive the release zips (~1 GB per build) would be uploaded on every build: default to a local folder.
+    [string]$OutputDirectory = $(if ((Split-Path $PSScriptRoot -Parent) -like '*\OneDrive*' -and $env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'SparkHelper-dev\dist' } else { Join-Path (Split-Path $PSScriptRoot -Parent) 'dist' })
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -60,7 +61,10 @@ try {
         'assets/brand/logo.svg'
         'docs/ARCHITECTURE.md', 'docs/CLI.md', 'docs/COMPATIBILITY.md', 'docs/FAQ.md', 'docs/FAN.md'
         'docs/RESEARCH.md', 'docs/SUSTAINED.md', 'docs/THERMAL-PROVIDERS.md', 'docs/UNDERVOLT.md'
-        'docs/images/screenshot.png', 'docs/images/sustained.png'
+        'docs/images/screenshot.png', 'docs/images/sustained.png', 'docs/images/load-test.png'
+        'docs/images/chart-speed-light.svg', 'docs/images/chart-speed-dark.svg', 'docs/images/chart-draw-light.svg'
+        'docs/images/chart-draw-dark.svg', 'docs/images/chart-efficiency-light.svg', 'docs/images/chart-efficiency-dark.svg'
+        'tools/readme_charts.py'
         'tools/gpu_load.py', 'tools/gpu_verify.py'
     )
     $publishProperties = @(

@@ -65,7 +65,7 @@ public static class SustainedDiagnostics
             samples = samples.TakeLast(900).Select(s => SustainedRecorder.Row(s)),
             notes = new[]
             {
-                "Measured SoC power is CPU + GPU + NPU from their meters; it is not the SoC power limit (PL1).",
+                "measuredSocW is CPU cores + GPU + NPU from their meters. It leaves out the memory, the SoC fabric, the screen and the rest of the laptop (on battery the gauge reads well above it), and it is not the SoC power limit (PL1).",
                 "PL1/PL2 are not readable on Windows on this model; SparkHelper never estimates them from GPU power.",
                 "PlatformLimit/PolicyDecline classifications are inferred from NVML clock-event reasons and GPU power trends.",
             },

@@ -3,6 +3,11 @@
 Why the GPU on the HP OmniBook X 14 N1X runs at full power for a few minutes and then drops to about half, what
 SparkHelper shows about it, and the guarded, opt-in controller that can keep the full budget.
 
+> **Experimental, and for one laptop.** The controller re-sends an undocumented HP firmware command. It was validated on
+> the HP OmniBook X 14-ks with board 8F22 and BIOS F.06 only, it is off until you approve it, and on every other laptop
+> or firmware this feature only monitors. It keeps the SoC at its full power budget for longer, so the laptop runs hotter
+> (up to the 92–95 °C guard) and louder. SparkHelper is not made or endorsed by HP or NVIDIA and comes with no warranty.
+
 The HP behavior described here is implemented by the built-in `hp-n1x` provider. Other OEMs can supply their own sensors, decline signature and recovery logic. [Contributor guide](THERMAL-PROVIDERS.md#add-a-sustained-performance-provider)
 
 **Short answer:** this is HP's platform power policy, not heat, and it happens on stock Windows too. After any HP
@@ -16,7 +21,7 @@ limit (100 % → 0 %) within 20 s. With the controller live, 20–25 minute fp16
 TFLOPS**, against **28.7 W and 49 TFLOPS** without it: about +55–60 % sustained throughput. The limit is now heat
 and the 92 °C guard, not HP's policy (§2.5).
 
-<a href="images/sustained.png"><img src="images/sustained.png" width="760" alt="Sustained performance showing the detected GPU bottleneck, live readings, and automatic firmware writes off in Monitor only."></a>
+<a href="images/sustained.png"><img src="images/sustained.png" width="760" alt="Sustained performance showing the detected GPU bottleneck, live readings, and automatic firmware writes paused in Experimental mode while the charger is busy charging the battery."></a>
 
 ## 1. What is verified where
 
@@ -72,7 +77,7 @@ Fan mode Adaptive was written at 22:46:48 by Restore. The QFN BetterBench run us
 
 These were 60 s CPU+GPU loads with 2 min cooldowns. The fan mode was really applied each time (helper log).
 
-| Fan mode | GPU W | TFLOPS | Measured SoC W | Max SoC °C |
+| Fan mode | GPU W | TFLOPS | CPU+GPU+NPU W | Max SoC °C |
 |---|---|---|---|---|
 | Performance (2 runs) | 46–48 | 69–73 | 59–63 | 86–94 |
 | Adaptive (Windows default, 2 runs) | 39–40 | 59–61 | 57 | 98, short P8 drops |
@@ -121,6 +126,37 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
 - **Fixes found live:**
   - Detection was late. The controller now also fires when the GPU is still power-capped, not heating, and ≥ 10 %
     below the power reached after the last verified re-send. The trigger hold is now 10 s.
+  - LLM decode never shows the 0x4 power-cap reason (it reports 0x1), so that trigger never fired there, and on
+    2026-11-26 (four-chat greedy decode) the re-sends came only when 0x400 appeared, at ~40 W, ~1.5 min into each
+    decline. A second early trigger needs no reason bits. It fires when the last 20 s are ≥ 8 % below in power
+    **and** ≥ 3 % below in SM clock, compared with the best 20-s median since the last write, with the GPU busy and the
+    SoC not heating. A lighter workload lowers power but not the clock. The first 40 s of a load are left out of the
+    reference, since the ~64 W turbo there is not the sustained budget. Replayed on that run: re-sends at ~46 W, about
+    a minute earlier. On the previous day's uncorrected telemetry, all 10 of its decisions fell in real declines.
+  - The live re-test (12:17–12:29) raised the 10th-percentile power from 40.2 to 43.7 W, with time under 44 W down from
+    29 % to 11 %. It exposed two more issues. The first trigger was late, because its reference slid down with the
+    decline inside the 2-min window and the clock fell only ~2 % per 8 % of power. It now looks back up to 5 min since
+    the last write and needs 2 % less clock (replay: 12:22:09 at 48 W instead of 12:22:55 at 44 W). Also, the budget
+    declined again ~85 s after each re-send, which is ~42 writes an hour, over the 30/h cap. Writes are now spaced
+    evenly at 3600 / `MaxWritesPerHour` s (120 s by default), so the floor stays the same hour after hour instead of
+    collapsing once the cap is used up. Raise the cap (up to 60) for a faster cadence.
+  - **Plateau re-send experiment (2026-11-26, fp16 GEMM in WSL, tray controller paused, re-sends by hand):**
+
+    | Time after load start | Writes | GPU power (10-s medians) |
+    | --- | --- | --- |
+    | 0–140 s | none | 55–56 W |
+    | 140–300 s | none | 56 → 41 W, reason 0x4, SoC cooling 82 → 75 °C |
+    | 300 s | one re-send | 56 W within 10 s |
+    | 320–480 s | none | decline again after ~20 s, 56 → 41 W |
+    | 480–630 s | every 30 s | **53–55 W held** |
+    | 650–850 s | none | 54 → 38 W |
+
+    Every write restarts the full budget, and under load the window lasts only ~20 s. So waiting for a decline
+    always gives up watts, and the cadence decides the floor. Since then the controller **keeps the budget alive**:
+    after the first verified recovery of a load it re-sends on the paced interval for as long as the GPU stays loaded
+    (≥ 60 % busy samples, so prompt reads with short gaps count). It stops after 30 s without load, and on thermal,
+    configured-cap or Cool/Quiet limits. At 60 writes/h (60 s), the model from this run (full for ~20 s, then −0.09 W/s)
+    gives a 56 → 52 W sawtooth, about 54–55 W on average, against ~51 W at 30/h.
   - Two good recoveries (50 → 57 W) were judged failures by a +15 % rule. Recovered now means +4 W, or ≥ 95 % of the
     reference.
   - The 88 °C warning repeated while the temperature hovered around it. It now has 3 °C hysteresis.
@@ -166,7 +202,7 @@ by Linux `hp-wmi`. Writes need administrator rights.
 `ACPI\NVDA0820\NPCF` "NVIDIA Platform Controllers and Framework" is present, Status OK, problem code 0. Driver
 `nvpcf.sys` 32.0.16.1679 (2026-08-30) is signed and the service is Running (start mode Manual).
 
-On Linux, issue #1521 suspects an NVPCF version mismatch (the HP firmware answers only revision 0x300). On Windows the
+On Linux, NVIDIA/open-gpu-kernel-modules#1521 suspects an NVPCF version mismatch (the HP firmware answers only revision 0x300). On Windows the
 driver is current, and the decline happens anyway. So on this machine it is HP firmware policy, not missing NVPCF.
 
 SparkHelper reports NVPCF health and never disables, replaces or reconfigures it. Windows exposes no PL1 telemetry or
@@ -190,7 +226,9 @@ platform power-mode selection interface through NVPCF.
 | Battery °C | HP WMI 0x07, read by the elevated helper on every run and before every re-send. With the feature active, it is refreshed every 2 min under load. Shown with its age |
 | PL1, PL2, fan RPM | **Unavailable**, with the reason |
 
-"Measured SoC power" is CPU + GPU + NPU from their meters: **consumption, not the limit**.
+"CPU+GPU+NPU" (field `measuredSocW`) is CPU cores + GPU + NPU from their meters: **consumption, not the limit**, and
+not the whole SoC either. The memory, the SoC fabric, the screen, the SSD and conversion losses have no meter. On
+battery the gauge shows the gap: 45 W against 12 W for CPU+GPU+NPU during LLM decoding (2026-12-05), ~9 W at idle.
 
 ### Classification (`ThrottleClassifier`)
 
@@ -232,13 +270,35 @@ It writes only when all of these hold:
   charging is normally limited above ~45 °C. The app holds the controller until the battery is 3 °C below the limit.
   The elevated helper reads the battery itself before every re-send and refuses one when it is hot **or unreadable**.
   A refusal is logged, not counted as a failure.
+- The charger has power to spare. No re-sends while the battery charges at 10 W or more, while it loses charge on AC,
+  or for 30 minutes after the charger cut out under load. `spark sustained guard --charger 30` raises the charging
+  limit (5 to 100 W) and `--charger 0` turns it off; the other two conditions always apply.
+  [What the pause means](FAQ.md#what-does-paused--charger-at-its-limit-mean)
 - Decline or platform-limit signature held for 20 s, judged only on samples after the previous write.
 - ≥ 60 s since the last write (configurable 30–900 s) and ≤ 30 writes per hour.
 
-Each write is **verified** in telemetry over 20 s. It counts as a success when GPU power rises by at least
-max(5 W, 15 %), or when 0x400 drops from ≥ 60 % to ≤ 20 %. If the GPU went idle during verification, the result is
-inconclusive and isn't counted. Three consecutive failures put the controller in **FAULT**, and it waits for
-acknowledgement. After sleep or resume, any in-flight verification is dropped and the controller revalidates for 60 s.
+Each write is **verified** in telemetry over 20 s. It counts as a success when GPU power rises by at least 4 W, gets back
+to ≥ 95 % of the power the last verified recovery reached, when 0x400 drops from ≥ 60 % to ≤ 20 %, or when 0x400 at
+least halves from ≥ 60 % without GPU power falling. If the GPU went idle during verification, the result is
+inconclusive and isn't counted. A write made while the GPU already had a full share (≥ 45 W before the write, and no
+more than 3 W lost after it) is logged as **held**, not as a failure, whether or not 0x400 was set: at that power the
+bit is not the floor a re-send lifts (the floor is 23–40 W). On 2026-12-07/08 six such writes (47–57 W, 0x400
+0 % → 0 %) and two partial wins (0x400 100 % → 29–30 %) were counted as failures and faulted the controller; on
+2026-12-09 three more did with the bit set (46–49 W before and after). Three consecutive failures put the controller
+in **FAULT**. After sleep or resume, any in-flight verification is dropped and the controller revalidates for 60 s.
+
+A fault from re-sends that did not bring power back **re-arms by itself after the GPU has been idle for 5 minutes**
+(`AutoRearmIdleMin`, 2–120, 0 = wait for the user). On 2026-11-24, after a crash and two charger dropouts, the GPU sat
+at a deeper ~17 W floor that re-sends and even a Balanced → Performance switch did not lift; it cleared on its own
+after the GPU had idled. The controller faulted, as designed, but then stayed faulted for two days, so every ordinary
+decline after it (to 22–33 W) went uncorrected. A fault from a failed firmware write or an unresponsive tuning helper
+still waits for acknowledgement.
+
+The same kind of fault also **re-arms after 20 minutes while the GPU stays loaded** (`AutoRearmBusyMin`, 5–240,
+0 = off). The wait doubles after each busy re-arm that ends in another fault (20, 40, 80, then 160 min) and resets
+after a verified recovery, so a floor that re-sends cannot lift costs at most three writes per wait. On 2026-12-07 an
+agent kept a local LLM server busy for 8 hours after a fault; the idle re-arm never came, and the GPU spent long stretches at
+~23 W under 0x400 with no re-sends (68 of the 83 minutes of ≥ 30 s limited episodes in 12-07…12-09 were in FAULT).
 
 All thresholds are clamped to validated ranges when loaded, so editing config.json cannot remove a guard. These are
 application safeguards, not HP specifications. The firmware's own thermal protection (including `_HOT`/`_CRT`) stays
@@ -259,6 +319,8 @@ There is no network interface, no kernel driver, no physical-memory access, and 
 
 ### Recording
 
+- Telemetry and event files older than 30 days are deleted once a day (`KeepLogDays`, 3–3650, 0 = keep everything).
+  A day of 2-s samples is about 5 MB; before this, 20 days had grown to 100 MB. Exported diagnostics are never deleted.
 - `%APPDATA%\SparkHelper\sustained\telemetry-YYYYMMDD.csv`: written while the GPU is busy or the controller is active.
   Empty field = unavailable. New recordings include the sustained provider ID for offline replay.
 - `events-YYYYMMDD.jsonl`: state changes, warnings, writes, dry-run decisions, recoveries, failures.
@@ -324,6 +386,36 @@ The elevated helper refuses requests once it sees that.
 
 Nothing in the system, BIOS, drivers or NVPCF is changed. A reboot also returns the firmware to its defaults.
 
+### Load test
+
+**Sustained performance… → Load test** puts a full load on every CPU core, the GPU, or both, for 1 to 30 minutes.
+**GPU memory** makes the GPU copy memory instead of computing.
+Use it to see what a profile, a clock cap, a fan mode or the controller does under a load that is the same every time.
+The button of the running load reads **Stop**. When the load ends, the line below shows its averages.
+
+<img src="images/load-test.png" width="444" alt="Load test section with the buttons CPU + GPU, CPU only and GPU only, a duration list, and the averages of a stopped GPU-only run">
+
+```powershell
+spark load both --seconds 300              (CPU + GPU for five minutes)
+spark load gpu --seconds 600 --cool-to 65  (wait until the SoC is at 65 °C or below, then ten minutes of GPU load)
+spark load gpumem --seconds 120            (the GPU copying 2 GB of buffers: a load limited by memory traffic)
+spark load idle --seconds 30               (the same readings without a load, as a baseline)
+```
+
+- The GPU load is a Direct3D 11 compute shader on the NVIDIA adapter. It needs no other software and holds 16 MB of
+  GPU memory. It is not a model workload: its watts and clocks are comparable with other GPU loads, its throughput
+  number (billions of loop iterations per second) only with itself on the same machine.
+- The GPU memory load copies one 1 GB buffer into another, over and over. It does no arithmetic, so the GPU waits for
+  memory the way it does when a local model generates text. Its throughput is the memory traffic in GB/s (read plus
+  written). Use it on battery to see what memory-bound GPU work costs: the GPU's own watts do not show it. On the
+  tested laptop it moved 228 GB/s and drew 74 W at the battery with 17 W on the GPU rail.
+  [Where the unmetered watts go](RESEARCH.md#where-the-unmetered-watts-go-2026-12-13)
+- The CPU load is one busy loop per logical CPU. Its throughput is in millions of iterations per second.
+- The load never changes a setting. The firmware's power and temperature limits stay in charge, so expect the SoC
+  near its limit and the fans at full speed.
+- Started from the window, the load is a separate `spark.exe` process at below-normal priority. It ends after its
+  time, with **Stop**, or when SparkHelper exits.
+
 ### Benchmarks
 
 ```
@@ -334,7 +426,7 @@ spark sustained compare <summary-a.json> <summary-b.json>
 ```
 
 The harness records telemetry every 2 s and reports these checkpoints: start, 2, 5, 10, 15, 20 and 30 min, plus end.
-Each has GPU W, MHz, measured SoC W, SoC/GPU °C, 0x400 share and TFLOPS (GEMM), along with the time spent in each
+Each has GPU W, MHz, CPU+GPU+NPU W, SoC/GPU °C, 0x400 share and TFLOPS (GEMM), along with the time spent in each
 class. Tokens/s come from the benchmark tool itself. Use accepted output tokens (the BetterBench/vLLM counters), not
 MTP draft tokens.
 
@@ -356,7 +448,7 @@ Still open:
 3. **Higher thermal guard** (pause 95 °C, resume 90 °C). Tested (run 4, §2.5): GPU 53.3 W against ~49 W, no holds,
    SoC 93 °C on average. The default is still 92/85.
 4. **QFN stages A/B/C, 30 min each.** A = original settings, B = OEM Performance, C = Experimental live. Workloads:
-   C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs the GPU free from the Basalt session.
+   C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs a free GPU.
 4. **CPU EPP A/B** (`--epp 80` vs default) on QFN. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
    80 W PL1. Whether it helps CPU-assisted MoE decode has to be measured, not assumed.
 

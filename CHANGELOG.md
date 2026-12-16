@@ -4,7 +4,272 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
 - `spark settings new NAME [--from PROFILE]` copies a profile under a new name, and `spark settings delete NAME` removes a custom profile. Built-in profiles and the profile in effect can't be deleted, and AC or battery assignments that named a deleted profile move back to Efficient and Battery Saver. The tray menu picks up added and deleted profiles without a restart.
+
+## [0.3.0-preview.8] - 2026-12-13
+
+### Added
+
+- Tuning & settings → **Efficiency mode: OneDrive** keeps OneDrive and its sync service in Windows Efficiency mode.
+  On the development laptop a busy OneDrive held a performance core for hours; moving it cut the CPU cores' draw from
+  about 29 W to about 16 W with the same syncing going on. It is the switch for `spark efficiency suggest`.
+- `spark sustained guard --charger W` sets the charging rate at or above which automatic re-sends wait (default
+  10 W, 5 to 100 W, 0 = charging alone never pauses them). Re-sends still wait while the battery loses charge on AC
+  and after the charger cut out.
+
+## [0.3.0-preview.7] - 2026-12-13
+
+### Added
+
+- Load test: **GPU memory** (`spark load gpumem`). The GPU copies one 1 GB buffer into another instead of computing,
+  so it is limited by memory traffic the way text generation with a local model is. The result gives the traffic in
+  GB/s. On battery it shows what memory-bound GPU work draws beyond the GPU's own watts.
+
+### Changed
+
+- Sustained performance: "Paused · Charger busy" now reads "Paused · Charger at its limit", and its text says what is
+  paused (automatic re-sends only), why, and when it ends (charging below 10 W, usually above 95 % charge). The FAQ
+  has an entry for it.
+- Load test: the system draw in the result leaves out the first seconds of a run of 20 s or longer, because the
+  battery's rate reading follows a change in load about 12 s late.
+
+- The README opens with what the app does and which profile to use, with charts of speed, system draw and work per
+  watt-hour for the three profiles on battery. `tools/readme_charts.py` redraws them.
+- FAQ: why System draw is much higher than CPU and GPU watts together. docs/RESEARCH.md has the measurements: LLM
+  generation draws about 27 W more at the battery than a compute-only GPU load at the same GPU watts, and the extra
+  follows memory traffic. The README and its charts now include system draw and tokens per watt-hour for LLM
+  generation.
+
+## [0.3.0-preview.6] - 2026-12-13
+
+### Added
+
+- **Load test.** Sustained performance has a **Load test** section: **CPU + GPU**, **CPU only** or **GPU only** at
+  full load for 1, 5, 10 or 30 minutes, to test cooling, power limits and tuning with a load that is the same every
+  time. The button of the running load reads **Stop**; when the load ends, the line below shows its averages (CPU and
+  GPU watts, GPU clock, SoC peak, throughput). The load runs as a separate low-priority process and ends by itself,
+  with Stop, or when SparkHelper exits. The GPU load is a Direct3D compute shader: nothing else has to be installed,
+  and it holds 16 MB of GPU memory.
+- `spark load [cpu|gpu|both|idle] [--seconds N] [--cool-to C]` is the same load from the command line, with readings
+  every 5 s and a `Result:` line of averages. `idle` takes the readings without a load, and `--cool-to` waits until
+  the SoC has cooled to a temperature first, so that runs can be compared.
+- SparkHelper puts itself in Windows Efficiency mode (efficiency cores, low clocks, low memory priority) while none
+  of its windows is open, and gives memory back when the last one closes. On the development laptop the tray app's
+  working set went from 103 MB to between 26 and 43 MB. `EfficiencyModeForSelf: false` in config.json turns this off.
+
+### Changed
+
+- The hover ball's ring is always the active profile's colour, as on the profile cards and the tray icon, and grey
+  while Windows defaults are restored. It used to turn amber at 90 °C, which looked like another profile; the
+  temperature number still turns amber.
+- The tray app runs without a background garbage-collection thread and without profile-guided re-compilation, and
+  redraws the hover ball only when its picture changes.
+- The README shows what the three profiles did on battery on the development laptop (draw at light load, CPU, GPU
+  and local LLM speed); docs/RESEARCH.md has the full table. The profiles themselves are unchanged.
+
+### Fixed
+
+- Opening Sustained performance or Tuning & settings while that window was minimized left it minimized.
+
+## [0.3.0-preview.5] - 2026-12-13
+
+### Changed
+
+- Memory planner: the recommended split is sized for the workload, not for what is set now. Before, an allocation
+  that was large enough was always the recommendation, so a machine set to 96 GB was told to keep 96 GB for every
+  workload. The notes now say how the current allocation compares: how much of it would sit unused and what Windows
+  would get back, or how far it falls short.
+- Memory planner: games and desktop work are sized for the installed memory. Gaming plans 16 GB on a 32 GB machine,
+  24 GB on 64 GB and 32 GB on 128 GB; desktop plans 4 GB up to 32 GB installed and 8 GB above. Model workloads keep
+  their fixed sizes. The workload list shows each size, and the **GPU memory** field follows the selected workload.
+- Memory planner: the memory kept for Windows defaults to 3/8 of the installed memory, between 6 and 16 GB (it was
+  16 GB on every machine, which no 32 GB machine could meet with a 16 GB GPU allocation).
+- Memory planner: the recommended row in the table is in the accent colour and scrolled into view; no row is
+  selected when the window opens.
+- `spark memory plan` without arguments lists the presets with their sizes on this machine.
+
+## [0.3.0-preview.4] - 2026-12-13
+
+### Added
+
+- Each profile card's tooltip lists what the profile sets (power mode, energy preference, CPU and GPU caps, firmware
+  preset). Ctrl+1, Ctrl+2 and Ctrl+3 apply the three profiles from the dashboard.
+- The first time the dashboard is closed, a notification says SparkHelper is still running in the notification area.
+- `spark status` starts with the active profile and the auto-switch assignment.
+- `SparkHelper.exe --memory` opens the memory planner, also in an instance that is already running.
+
+### Changed
+
+- The line under the profile cards says what is in effect ("Performance is selected", "Windows defaults are active")
+  instead of always "Select a profile to apply its settings."
+- Tuning & settings: the status line has two lines and its full text in a tooltip. Installing or removing the tuning
+  helper reports what that means instead of file and task names.
+- Sustained window: the driver's reasons for holding GPU clocks are in words ("power sharing", "platform limit")
+  instead of NVML's names ("SwPowerCap", "Reliability"). The CLI and the logs keep the NVML names.
+
+- Sustained window: the reason for the controller's state sits under its headline, **Re-arm controller** appears only
+  after a fault (next to the headline), and a profile's GPU clock cap that is holding clocks reads "On · GPU clock cap".
+
+### Fixed
+
+- A profile's GPU clock cap is recognized when busy clocks dip below it now and then (the upper quartile of the last
+  30 s is compared with the cap, not the mean), so the sustained controller does not re-send while the cap is what
+  holds the clocks.
+
+- The **Hover ball** switch on the dashboard read "off" after start although the ball was showing, until the next
+  profile change.
+
+## [0.3.0-preview.3] - 2026-12-13
+
+### Added
+
+- The dashboard has a **Sustained performance** row: it shows what the controller is doing ("On · Armed", "Paused ·
+  Charger busy", "Off · Monitor only") and opens the Sustained window, which was reachable only from the tray menu and
+  from Tuning & settings.
+- The tuning helper's build is checked against the app's. After an update the dashboard says the helper is an older
+  build, **Tuning & settings → GPU** shows **Update helper**, and `spark service status` prints both builds. The helper
+  is a copy made at install time and nothing said so before.
+- A change queued through the tuning helper now ends with what the helper did (it answers in about 10 s on AC) instead
+  of "see the log for the result".
+- Tooltips for every setting in Tuning & settings and for the dashboard tiles, toggles and graphs. The explanations
+  existed only for screen readers.
+- `spark help <command>` and `spark <command> --help` print that command's lines. `spark profile` is an alias of
+  `spark mode`, and `perftest` and `draintest` both accept `--profiles`.
+- Esc closes the settings, Sustained and memory planner windows and sends the dashboard to the tray. Enter in the
+  frequency-cap and GPU-clock boxes applies the value.
+- `SparkHelper.exe --settings` and `--sustained` open those windows, also in an instance that is already running.
+
+### Changed
+
+- Title bars, scroll bars, drop-down lists, menus and dialogs are dark like the rest of the app.
+- **Restore Windows defaults** asks first and lists what it undoes. Its result is one summary line with every step in
+  the tooltip, instead of ten steps cut off in one line. It is also in the tray menu.
+- The tray menu and the hover ball's menu mark the active profile; the tray menu also marks the hover ball and puts
+  **Open SparkHelper** first. After a restore the Auto-switch toggle reads "paused until you select a profile".
+- Selecting a profile shows "Applying …" at once.
+- On AC the fourth dashboard graph plots the metered CPU+GPU power. It was an empty "System –" box, because the
+  laptop's total draw is only known on battery.
+- Sustained window: the Hardware section is no longer cut off, the headline names what the controller waits for
+  ("Paused · Charger busy" instead of "Paused · Checking conditions"), the selected mode is marked for screen readers
+  and not by colour alone, dry run is a switch, and the chart legend says "Platform limit" instead of "0x400 limit".
+  The window stays inside the screen.
+- Settings wording: boost modes are in words ("Efficient aggressive"), the energy preference shows which way it leans
+  ("0 · performance"), and the cooling policy choice is "Windows default" instead of "Captured default".
+- Focus rings appear only while the keyboard is used, as in Windows. Windows no longer open with a white outline around
+  their first control.
+- The dashboard status line is readable (it was 3:1 contrast) and its full text is in its tooltip. Switches that are
+  off are visible on cards.
+- CLI: a mistyped command gets a one-line answer with the nearest command instead of the whole help. Wrong arguments
+  print the usage line to stderr and exit with 2 (`gpu-clock` and `service` used to print it to stdout
+  and exit 0). `spark status` shows "Sampling sensors…" on a console while it waits for the first readings.
+
+### Fixed
+
+- The hover ball's tooltip could fail to appear (the ball is never the active window) and closed every second when it
+  did. The ball comes back on screen after a monitor is disconnected or its scaling changes.
+- The on-screen notice is as wide as its text and appears on the screen in use.
+- The dashboard graphs' headings overlapped the lines at 150–200 % scaling.
+- In the Sustained window, the note that Experimental starts in dry run was overwritten by the next message.
+- Alt+W was assigned twice in the memory planner.
+
+## [0.3.0-preview.2] - 2026-12-13
+
+### Added
+
+- Sustained performance keep-alive (`KeepAlive`, on by default): after a verified recovery, the controller re-sends on
+  the paced interval while the GPU stays loaded, instead of waiting for the next decline. Measured on the N1X: each
+  re-send restores the full budget, but under load the decline restarts ~20 s later; re-sends every 30 s held 53–55 W
+  where a single one fell to 41 W within 3 min. A keep-alive write that changes nothing is logged as held, not failed.
+- `spark sustained resend` (one re-send now, same guards) and `spark sustained guard --rate N --keepalive on|off`.
+- Support levels for laptop-specific features: **validated** (measured on this exact model), **experimental** (the
+  firmware interface is present on a model nobody measured: no firmware call until the user opts in for that laptop)
+  and **unavailable**. `spark fan experimental [on|off]` and **Tuning & settings → Display & fan → Enable
+  (experimental)…** give the opt-in, which is stored with the provider, maker, model and board.
+- A worked example of both provider types (`tests/SparkHelper.Tests/Examples/ExampleLaptopProviders.cs`), compiled and
+  tested on every build, and a rewritten provider guide (docs/THERMAL-PROVIDERS.md). `PlatformIdentity` is now
+  vendor-neutral: providers register a firmware-interface check in `FirmwareInterfaces` instead of adding a field.
+- Sustained telemetry retention: files older than 30 days are deleted once a day (`KeepLogDays`, 0 = keep everything).
+
+### Changed
+
+- HP firmware thermal presets are validated only on the HP OmniBook X 14-ks (board 8F22). Until now they were used on
+  any laptop with HP's BIOS WMI class, which most HP laptops have: profile switches, the helper at every logon and
+  resume, Restore and Exit all wrote command 0x4C there. On other HP models they are now experimental and off by
+  default. Nothing changes on the OmniBook.
+- First run on any other laptop starts with generic profiles (Windows power mode, energy preference, boost and cooling
+  policy only: no CPU or GPU clock caps, no firmware preset) and with auto-switch off. The tuned caps were measured on
+  one laptop and were applied everywhere, including automatically on unplug.
+- The GPU clock cap controls are disabled with a reason when no NVIDIA GPU answers through NVML, and `spark gpu-clock`
+  says so instead of asking for elevation first. `spark battery-boost on|off` checks that the NVIDIA app reports the
+  feature as supported.
+- The unified-memory tile and planner are enabled only when the GPU's memory is carved out of system RAM; with a
+  discrete GPU the tile shows video memory. The temperature tile reads "Hottest thermal zone" unless a provider knows
+  which zone is the SoC. `spark probe` lists HP firmware probes only on HP firmware.
+- Battery temperature is read only through the sustained provider that recognizes the laptop (it was an HP firmware
+  call on any HP laptop). When no sustained provider matches, the message keeps each provider's reason.
+- Efficiency-mode suggestions list only OneDrive.
+- `spark service status` also shows the latest helper run that changed nothing (those are logged at most hourly).
+
+### Fixed
+
+- Sustained performance, from the logs since the last fix (2026-12-09): three re-sends at 46–49 W with the 0x400 bit
+  set changed nothing ("GPU 47 → 49 W, 0x400 100 % → 100 %") and were counted as failures, which faulted the
+  controller again. A write made at a full share (≥ 45 W) that loses no power is now logged as held whether or not the
+  bit is set. Losing power after a write still counts as a failure.
+- Charger guard: when the battery gauge re-synced in one step (77,734 → 73,444 mWh between two samples, after holding
+  its full reading all day) the log said "the battery lost 4290 mWh in 88 s", which is 175 W. It now says the gauge
+  dropped in one step. The hold itself was right and is unchanged.
+- Tuning helper log: under load the app starts a helper run every 2 minutes to read the battery temperature, and each
+  run logged two "already active" lines: 97 % of a 1 MB log. Runs that change nothing are now logged at most once an
+  hour, and the log rotates to `tuning-helper.log.1` at 1 MB.
+- Sustained telemetry was never deleted (about 5 MB a day, 100 MB after 20 days). See `KeepLogDays` above.
+- Sustained event log: the SoC temperature warning is logged at most once per 10 minutes. A CPU load swings the SoC
+  across the 88 °C level and 3 °C back within seconds, so half of a day's events (141 of 282 on 2026-12-09) were the
+  same warning. The window still shows the warning live.
+- A request file left by a version before the provider registry (`sustained-request.json`) is removed.
+- Sustained performance: the controller no longer faults on writes that had nothing to recover, and no longer stays
+  faulted for hours under a continuous load. In the logs from 12-07 to 12-09, 68 of the 83 minutes the GPU spent
+  power-limited (0x400) in episodes of 30 s or more, at ~23 W, were spent in FAULT. Six of the eight "failures" before
+  those faults were writes at 47–57 W with 0x400 at 0 % (now logged as held), and two were partial wins with 0x400 at
+  100 % → 29–30 % (now a recovery). The fault waited for 5 idle minutes that an agent-driven load never gave it (8 h
+  on 12-07); it now also re-arms after 20 min of load (`AutoRearmBusyMin`), doubling the wait after each repeat.
+- Hover ball and System draw card: the power readout no longer looks like it doesn't add up on battery. The total
+  is the battery gauge (the whole laptop), while CPU W covers only the CPU cores and GPU W only the GPU rail. While
+  an LLM decoded on battery the gauge read 45 W against 12 W for CPU+GPU+NPU. The tooltip and card now show the
+  difference as "not metered" (memory, SoC fabric, screen, SSD, Wi-Fi, losses), and on AC the sum is labelled
+  "cpu+gpu" instead of "soc", because it never included the memory or the rest of the SoC. The Sustained window,
+  `spark sustained status`, the bench table and the diagnostics notes now call the same sum "CPU+GPU+NPU" instead of
+  "measured SoC power" (the `measuredSocW` CSV/JSON field keeps its name).
+- Lid: turning "Lid: keep on" off, Exit and Restore Windows defaults no longer leave the lid set to Do nothing. They
+  wrote back the first-run capture, which was Do nothing on this laptop, so closing the lid never slept. Turning the
+  toggle off now sets Sleep when the capture was Do nothing, and Exit/Restore only touch the lid when the toggle was on.
+- Sustained performance: no re-sends while the charger is cutting out. On 2026-11-27 (a game, 60 % battery) a
+  recovered re-send took the GPU to 60 W and the charger then dropped out eight times in 100 s; every AC/battery
+  switch flashed the screen and stalled the game. Two drops within 5 min, or one within 90 s of a re-send, now stop
+  writes for 30 min, with a warning saying why.
+- Sustained performance: re-sends only when the charger has headroom. A re-send raises the GPU budget by 30–40 W
+  within seconds, faster than the charge current backs off; with the pack charging at 15–35 W that tripped the
+  charger. No writes while the battery charges at ≥ 10 W, or loses charge on AC (discharge rate, or ≥ 150 mWh in
+  90 s), for 3 min after the last such sample. Writes resume as charging tapers. The battery flow (Windows battery
+  status, no admin needed) is in `spark sustained status` and the telemetry CSV (`charge_w`, `discharge_w`,
+  `battery_mwh`).
+- Sustained performance: bursty loads (16K prefill, ~7 s per prompt with ~3 s idle gaps) no longer trigger false
+  re-sends or count as failed recoveries. The plateau and verification medians now use only samples inside a busy
+  stretch, leaving out the prompt-start spike (65–72 W) and the ramp-down. On a recorded 24-prompt benchmark run the old rule saw
+  a "67 W plateau" while every prompt ran a flat ~60 W; a replay now makes no write there, and the ab23 decode
+  decline is still caught at 46 W.
+- Sustained performance: the decline is detected in workloads that never show the 0x4 power-cap reason, such as LLM
+  decode: power and SM clock both ≥ 8 % / 3 % below the plateau since the last write, GPU busy, SoC not heating, turbo
+  at load start excluded. On a recorded four-chat decode run this re-sends ~1 min earlier, at ~46 W instead of ~40 W.
+  The reference covers up to 5 min since the last write, so a slow decline no longer drags it down.
+- Sustained performance: writes are spread evenly under the hourly cap (one per 3600 / `MaxWritesPerHour` s, 120 s at
+  the default 30/h), instead of re-sending every ~85 s until the cap is used up and the floor sinks back to ~40 W.
+
+- Sustained performance: a fault from re-sends that did not recover power now re-arms after the GPU has been idle for
+  5 minutes (`AutoRearmIdleMin`). Before, one bad stretch left the controller faulted until someone acknowledged it,
+  and later declines went uncorrected. Faults from write errors or an unresponsive helper still wait for the user.
 
 ## [0.3.0-preview.1]
 

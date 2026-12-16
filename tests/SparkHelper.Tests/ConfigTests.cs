@@ -354,4 +354,13 @@ public class ConfigTests
         Assert.Equal(cfg.Find("Performance")!.ThermalPreset, back.Find("Render")!.ThermalPreset);
         Assert.Equal("Render", back.AcProfile);
     }
+
+    [Theory]
+    [InlineData(LidAction.DoNothing, LidAction.Sleep)]   // a first-run capture of "Do nothing" must not stick forever
+    [InlineData(null, LidAction.Sleep)]
+    [InlineData(LidAction.Sleep, LidAction.Sleep)]
+    [InlineData(LidAction.Hibernate, LidAction.Hibernate)]
+    [InlineData(LidAction.ShutDown, LidAction.ShutDown)]
+    public void LidKeepOnOff_NeverLeavesTheLidDoingNothing(LidAction? original, LidAction expected) =>
+        Assert.Equal(expected, OriginalSettings.LidWhenNotKeptOn(original));
 }
