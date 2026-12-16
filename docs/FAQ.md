@@ -88,6 +88,18 @@ What helped:
   moves `.git` out and leaves the files where they are. After that, git commands caused no rescan.
 - Keep dependency folders (`node_modules`, Python environments) and deep backup trees out of OneDrive, or pack them
   into one archive. Fewer items make every rescan shorter.
+- Turn the sync service off, if you do not use Microsoft Lists offline. `OneDrive.Sync.Service.exe` is separate
+  from file syncing, and Microsoft's policy for it is the registry value `DisableNucleusSync`. Resetting its index
+  did not help: the service came back two hours later and used about one core for days. With the policy set
+  (2026-12-16) it did not start once in the 150 minutes watched, files kept syncing, and `OneDrive.exe` fell to
+  0 to 1 % of a core when nothing was changing. In an administrator terminal, then restart OneDrive:
+
+  ```powershell
+  reg add "HKLM\SOFTWARE\Policies\Microsoft\OneDrive" /v DisableNucleusSync /t REG_DWORD /d 1 /f
+  ```
+
+  `reg delete "HKLM\SOFTWARE\Policies\Microsoft\OneDrive" /v DisableNucleusSync /f` and another restart undo it.
+  This is a Windows policy for the whole machine. SparkHelper does not set it.
 
 ### Performance looks slower than expected
 
