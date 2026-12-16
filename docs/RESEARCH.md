@@ -154,6 +154,8 @@ Vendor-neutral interfaces only (NVML, NVAPI, Windows CPPC) so SparkHelper works 
 * NVML is not outdated (it ships with the driver, 621.24 / CUDA 13.5). Offsets, voltage and power limits are
   **locked by driver policy** for this SoC; the firmware owns the shared CPU+GPU budget. `spark tune` re-checks this every
   run, so if a future driver opens a non-zero offset range the capability is detected.
+* A watt limit can only be built indirectly, as a slow loop on the clock cap. The design is recorded in
+  [Power budget](POWER-BUDGET.md); it is not implemented.
 * `nvapi64.dll` is the x64 build (BadImageFormat from ARM64); use `nvapia64.dll`.
 * Available levers: GPU clock cap (lower clock → lower voltage point → better perf/W, the practical "undervolt"),
   CPU frequency cap and EPP per core class. All only lower power; nothing can raise the firmware package limit.
