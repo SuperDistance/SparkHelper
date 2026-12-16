@@ -129,6 +129,7 @@ internal sealed class MainForm : Form
         ClearProfileResult();
         SyncHoverBall();
         LoadControls();
+        RefreshTrayProfiles();
         UpdateTrayIcon();
         if (_advanced is { IsDisposed: false }) _advanced.Reload();
     }
@@ -339,13 +340,7 @@ internal sealed class MainForm : Form
         open.Font = new Font(open.Font, FontStyle.Bold);
         menu.Items.Add(open);
         menu.Items.Add(new ToolStripSeparator());
-        var profiles = new List<ToolStripMenuItem>();
-        foreach (var m in Cfg.Modes)
-        {
-            var item = new ToolStripMenuItem(m.Name.Replace("&", "&&"), null, async (_, _) => await ApplyModeAsync(m)) { Tag = m.Name };
-            profiles.Add(item);
-            menu.Items.Add(item);
-        }
+        // The profile entries go here: RefreshTrayProfiles puts them in, and again after every settings change.
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Tuning && settings…", null, (_, _) => { ShowWindow(); OpenAdvanced(); });
         menu.Items.Add("Sustained performance…", null, (_, _) => OpenSustained());
@@ -359,15 +354,37 @@ internal sealed class MainForm : Form
         menu.Opening += (_, _) =>
         {
             Interactive();
-            foreach (var item in profiles)
+            foreach (var item in _trayProfiles)
                 item.Checked = !Cfg.Suspended && string.Equals(item.Tag as string, Cfg.CurrentMode, StringComparison.OrdinalIgnoreCase);
             ball.Checked = _ball is not null;
         };
         _tray.ContextMenuStrip = menu;
+        RefreshTrayProfiles();
         _tray.Text = "SparkHelper";
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
         _tray.Visible = true;
         UpdateTrayIcon();
+    }
+
+    readonly List<ToolStripMenuItem> _trayProfiles = [];
+
+    /// <summary>Profile entries below "Open SparkHelper" in the tray menu, rebuilt when settings change so added and deleted profiles show.</summary>
+    void RefreshTrayProfiles()
+    {
+        if (_tray.ContextMenuStrip is not { } menu) return;
+        foreach (var old in _trayProfiles)
+        {
+            menu.Items.Remove(old);
+            old.Dispose();
+        }
+        _trayProfiles.Clear();
+        int at = 2;   // after "Open SparkHelper" and its separator
+        foreach (var m in Cfg.Modes)
+        {
+            var item = new ToolStripMenuItem(m.Name.Replace("&", "&&"), null, async (_, _) => await ApplyModeAsync(m)) { Tag = m.Name };
+            _trayProfiles.Add(item);
+            menu.Items.Insert(at++, item);
+        }
     }
 
     internal void UpdateTrayIcon()

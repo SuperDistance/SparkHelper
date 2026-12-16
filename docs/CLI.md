@@ -81,6 +81,18 @@ Use `settings schema` to discover writable keys and values. `settings get` reads
 .\spark.exe settings apply Efficient
 ```
 
+To make your own profile, copy an existing one under a new name, tune it, then apply it. `new` copies the current profile unless `--from` names another. Quote names with spaces.
+
+```powershell
+.\spark.exe settings new "Quiet desk" --from Efficient
+'{"cpuFreqMaxAc":2400,"gpuMaxClockMHz":1200}' | .\spark.exe settings set --profile "Quiet desk"
+.\spark.exe settings apply "Quiet desk"
+```
+
+Names are trimmed, can't be blank, can't start with `-`, are at most 40 characters and must differ from every other profile ignoring case. The tray menu lists a new profile straight away. The dashboard's cards show the first three profiles.
+
+`settings delete NAME` removes a custom profile. It refuses Performance, Efficient and Battery Saver, and it refuses the profile in effect, so apply another profile first. AC and battery assignments that named the deleted profile move back to Efficient and Battery Saver.
+
 Use `spark fan preset` to list the detected provider and its preset IDs. To save a preset in a profile for its next application, pipe a provider-qualified selection into the settings command. For example, this saves the HP Balanced preset to Efficient.
 
 ```powershell

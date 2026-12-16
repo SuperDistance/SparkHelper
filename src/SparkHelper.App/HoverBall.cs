@@ -53,12 +53,23 @@ internal sealed class HoverBall : Form
             ? new Point(area.Right - D - 24, area.Top + area.Height / 3) : new Point(cfg.HoverBallX, cfg.HoverBallY);
         Location = Clamp(pos);
         var menu = new ContextMenuStrip();
+        // The profile entries sit above the first separator; they are rebuilt each time the menu opens, so added and
+        // deleted profiles show and an entry never applies a profile that has since been changed.
         var profiles = new List<ToolStripMenuItem>();
-        foreach (var m in cfg.Modes)
+        void FillProfiles()
         {
-            var item = new ToolStripMenuItem(m.Name.Replace("&", "&&"), null, async (_, _) => await _main.ApplyModeAsync(m)) { Tag = m.Name };
-            profiles.Add(item);
-            menu.Items.Add(item);
+            foreach (var old in profiles)
+            {
+                menu.Items.Remove(old);
+                old.Dispose();
+            }
+            profiles.Clear();
+            foreach (var m in _main.Cfg.Modes)
+            {
+                var item = new ToolStripMenuItem(m.Name.Replace("&", "&&"), null, async (_, _) => await _main.ApplyModeAsync(m)) { Tag = m.Name };
+                menu.Items.Insert(profiles.Count, item);
+                profiles.Add(item);
+            }
         }
         menu.Items.Add(new ToolStripSeparator());
         foreach (var (v, label) in new[] { (HoverBallView.All, "Total + CPU + GPU"), (HoverBallView.Cycle, "Cycle every 3 s"),
@@ -75,6 +86,7 @@ internal sealed class HoverBall : Form
         menu.Opening += (_, _) =>
         {
             _main.Interactive();
+            FillProfiles();
             foreach (ToolStripMenuItem i in _viewMenu.DropDownItems) i.Checked = (HoverBallView)i.Tag! == _view;
             var now = _main.Cfg;
             foreach (var item in profiles)

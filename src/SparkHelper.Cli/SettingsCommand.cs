@@ -84,7 +84,14 @@ internal static class SettingsCommand
                 case [] or ["schema"]:
                     return Reply("schema", "ok", new
                     {
-                        commands = new { get = "settings get", set = "settings set [--profile NAME]", apply = "settings apply NAME" },
+                        commands = new
+                        {
+                            get = "settings get",
+                            set = "settings set [--profile NAME]",
+                            apply = "settings apply NAME",
+                            @new = "settings new NAME [--from PROFILE]",
+                            delete = "settings delete NAME",
+                        },
                         setInput = "A nonempty JSON object on stdin. Field names are case-sensitive.",
                         preferences = Preferences.ToDictionary(f => f.Name, f => f.Schema),
                         profile = ProfileFields.ToDictionary(f => f.Name, f => f.Schema),
@@ -106,8 +113,15 @@ internal static class SettingsCommand
                     }
                 case ["apply", var name]:
                     return await ApplyProfile(name);
+                case ["new", var name]:
+                    return NewProfile(name, null);
+                case ["new", var name, "--from", var from]:
+                    return NewProfile(name, from);
+                case ["delete", var name]:
+                    return DeleteProfile(name);
                 default:
-                    throw new ArgumentException("Use settings schema, get, set [--profile NAME], or apply NAME.");
+                    throw new ArgumentException(
+                        "Use settings schema, get, set [--profile NAME], apply NAME, new NAME [--from PROFILE], or delete NAME.");
             }
         }
         catch (Exception e) when (e is JsonException or ArgumentException)
@@ -192,6 +206,23 @@ internal static class SettingsCommand
         bool queued = steps.Any(s => s.Status == ProfileStepStatus.Queued);
         return Reply("apply", incomplete ? "partial" : queued ? "queued" : "applied",
             new { profile = profile.Name, config.AcProfile, config.BatteryProfile, steps }, incomplete ? 3 : 0);
+    }
+
+    static int NewProfile(string name, string? from)
+    {
+        ModeProfile? created = null;
+        AppConfig.Update(c => created = c.AddProfile(name, from));
+        NotifyTray();
+        var profile = created!;
+        return Reply("new", "created", new { profile = profile.Name, profile.Description, settings = ReadFields(profile, ProfileFields) });
+    }
+
+    static int DeleteProfile(string name)
+    {
+        ModeProfile? removed = null;
+        var config = AppConfig.Update(c => removed = c.RemoveProfile(name));
+        NotifyTray();
+        return Reply("delete", "deleted", new { profile = removed!.Name, currentProfile = config.CurrentMode, config.AcProfile, config.BatteryProfile });
     }
 
     internal static void ApplyPatch(AppConfig config, string? profile, JsonElement patch)

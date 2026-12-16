@@ -247,6 +247,114 @@ public class ConfigTests
         Assert.Equal("Performance", cfg.CurrentMode);
     }
 
+    [Fact]
+    public void AddProfile_CopiesTheCurrentProfileUnderTheNewName()
+    {
+        var cfg = new AppConfig { CurrentMode = "Performance" };
+        var p = cfg.AddProfile("  Render  ");
+        var perf = cfg.Find("Performance")!;
+        Assert.Equal("Render", p.Name);
+        Assert.Same(p, cfg.Find("render"));
+        Assert.Equal("Render", cfg.Modes[^1].Name);
+        Assert.Equal("Copy of Performance", p.Description);
+        Assert.Equal(perf.Overlay, p.Overlay);
+        Assert.Equal(perf.EppAc, p.EppAc);
+        Assert.Equal(perf.CpuFreqMaxAc, p.CpuFreqMaxAc);
+        Assert.Equal(perf.GpuMaxClockMHz, p.GpuMaxClockMHz);
+        Assert.NotNull(p.ThermalPreset);
+        Assert.Equal(perf.ThermalPreset, p.ThermalPreset);
+        p.EppAc = 50;
+        Assert.Equal(0u, perf.EppAc);   // an independent copy
+    }
+
+    [Fact]
+    public void AddProfile_CopiesANamedSource()
+    {
+        var cfg = new AppConfig();
+        var p = cfg.AddProfile("Quiet desk", from: "battery saver");
+        var saver = cfg.Find("Battery Saver")!;
+        Assert.Equal(saver.CpuFreqMaxAc, p.CpuFreqMaxAc);
+        Assert.Equal(saver.GpuMaxClockMHz, p.GpuMaxClockMHz);
+        Assert.Equal(4, cfg.Modes.Count);
+        Assert.Throws<ArgumentException>(() => cfg.AddProfile("Other", from: "Nope"));
+        Assert.Equal(4, cfg.Modes.Count);
+        Assert.Equal(AppConfig.MaxProfileNameLength, cfg.AddProfile(new string('x', AppConfig.MaxProfileNameLength)).Name.Length);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("efficient")]
+    [InlineData(" Battery Saver ")]
+    [InlineData("--from")]
+    [InlineData("tab\tname")]
+    [InlineData("0123456789012345678901234567890123456789x")]
+    public void AddProfile_RejectsBadNames(string name)
+    {
+        var cfg = new AppConfig();
+        Assert.Throws<ArgumentException>(() => cfg.AddProfile(name));
+        Assert.Equal(3, cfg.Modes.Count);
+    }
+
+    [Fact]
+    public void RemoveProfile_MovesAutoSwitchAssignmentsBackToBuiltIns()
+    {
+        var cfg = new AppConfig();
+        cfg.AddProfile("Desk", from: "Performance");
+        cfg.AddProfile("Travel", from: "Battery Saver");
+        cfg.AcProfile = "Desk";
+        cfg.BatteryProfile = "Desk";
+        Assert.Equal("Desk", cfg.RemoveProfile("desk").Name);
+        Assert.Null(cfg.Find("Desk"));
+        Assert.NotNull(cfg.Find("Travel"));
+        Assert.Equal(ModeProfile.DefaultModeName, cfg.AcProfile);
+        Assert.Equal("Battery Saver", cfg.BatteryProfile);
+        Assert.Equal(ModeProfile.DefaultModeName, cfg.CurrentMode);
+    }
+
+    [Fact]
+    public void RemoveProfile_RefusesBuiltInsTheProfileInEffectAndUnknownNames()
+    {
+        var cfg = new AppConfig();
+        cfg.AddProfile("Desk");
+        cfg.CurrentMode = "Desk";
+        Assert.True(AppConfig.IsBuiltIn("performance"));
+        Assert.False(AppConfig.IsBuiltIn("Desk"));
+        Assert.Throws<ArgumentException>(() => cfg.RemoveProfile("Performance"));
+        Assert.Throws<ArgumentException>(() => cfg.RemoveProfile("Desk"));
+        Assert.Throws<ArgumentException>(() => cfg.RemoveProfile("Nope"));
+        Assert.Equal(4, cfg.Modes.Count);
+
+        // After an exit or a restore Windows defaults are in effect, so the remembered profile can go.
+        cfg.Suspended = true;
+        cfg.RemoveProfile("Desk");
+        Assert.Equal(ModeProfile.DefaultModeName, cfg.CurrentMode);
+        Assert.Equal(3, cfg.Modes.Count);
+    }
+
+    [Fact]
+    public void RemoveProfile_KeepsTheLastProfile()
+    {
+        var cfg = new AppConfig { Modes = [new ModeProfile { Name = "Only" }], CurrentMode = "Only", Suspended = true };
+        Assert.Throws<ArgumentException>(() => cfg.RemoveProfile("Only"));
+        Assert.Single(cfg.Modes);
+    }
+
+    [Fact]
+    public void CustomProfile_SurvivesASaveAndMigration()
+    {
+        var cfg = new AppConfig();
+        AppConfig.Migrate(cfg, FakeOriginals);
+        var p = cfg.AddProfile("Render", from: "Performance");
+        p.GpuMaxClockMHz = 2400;
+        cfg.AcProfile = "Render";
+        var back = AppConfig.FromJson(cfg.ToJson());
+        Assert.False(AppConfig.Migrate(back, FakeOriginals));
+        Assert.Equal(2400u, back.Find("Render")!.GpuMaxClockMHz);
+        Assert.Equal(cfg.Find("Performance")!.ThermalPreset, back.Find("Render")!.ThermalPreset);
+        Assert.Equal("Render", back.AcProfile);
+    }
+
     [Theory]
     [InlineData(LidAction.DoNothing, LidAction.Sleep)]   // a first-run capture of "Do nothing" must not stick forever
     [InlineData(null, LidAction.Sleep)]

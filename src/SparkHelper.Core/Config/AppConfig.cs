@@ -545,4 +545,64 @@ public sealed class AppConfig
     }
 
     public ModeProfile? Find(string name) => Modes.FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Longest name accepted for a new profile, so it stays readable in the tray menu and on-screen notices.</summary>
+    public const int MaxProfileNameLength = 40;
+
+    /// <summary>Performance, Efficient and Battery Saver can be edited but not deleted.</summary>
+    public static bool IsBuiltIn(string name) =>
+        ModeProfile.Defaults().Any(d => d.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Adds a custom profile that copies every saved setting of <paramref name="from"/>, or of the current profile when
+    /// it is null, under <paramref name="name"/>. Throws <see cref="ArgumentException"/> for a blank, overlong or
+    /// duplicate name, or for an unknown source. Returns the new profile.
+    /// </summary>
+    public ModeProfile AddProfile(string name, string? from = null)
+    {
+        name = CheckNewProfileName(name);
+        var source = from is null
+            ? Find(CurrentMode) ?? Find(ModeProfile.DefaultModeName) ?? Modes.FirstOrDefault()
+            : Find(from.Trim()) ?? throw new ArgumentException($"No profile named '{from}' to copy. Run settings get for available profiles.");
+        if (source is null) throw new ArgumentException("There is no profile to copy.");
+        // A serializer round trip copies every saved field, including the thermal preset and fields added later.
+        var copy = JsonSerializer.Deserialize<ModeProfile>(JsonSerializer.Serialize(source, Json), Json)!;
+        copy.Name = name;
+        copy.Description = $"Copy of {source.Name}";
+        Modes.Add(copy);
+        return copy;
+    }
+
+    string CheckNewProfileName(string name)
+    {
+        string trimmed = name.Trim();
+        if (trimmed.Length == 0) throw new ArgumentException("A profile name can't be blank.");
+        if (trimmed.Length > MaxProfileNameLength)
+            throw new ArgumentException($"A profile name can be at most {MaxProfileNameLength} characters.");
+        if (trimmed.Any(char.IsControl)) throw new ArgumentException("A profile name can't contain control characters.");
+        if (trimmed.StartsWith('-')) throw new ArgumentException("A profile name can't start with '-', so it isn't read as an option.");
+        if (Find(trimmed) is { } existing) throw new ArgumentException($"A profile named '{existing.Name}' already exists.");
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Removes a custom profile. Built-in profiles, the last profile and the profile in effect are refused (apply another
+    /// one first). AC and battery assignments that named it move back to Efficient and Battery Saver, and a remembered
+    /// current profile (after an exit or a restore) moves to Efficient. Returns the removed profile.
+    /// </summary>
+    public ModeProfile RemoveProfile(string name)
+    {
+        var profile = Find(name.Trim()) ?? throw new ArgumentException($"No profile named '{name}'. Run settings get for available profiles.");
+        if (IsBuiltIn(profile.Name)) throw new ArgumentException($"'{profile.Name}' is a built-in profile and can't be deleted.");
+        if (Modes.Count == 1) throw new ArgumentException($"'{profile.Name}' is the only profile and can't be deleted.");
+        bool current = profile.Name.Equals(CurrentMode, StringComparison.OrdinalIgnoreCase);
+        if (current && !Suspended)
+            throw new ArgumentException($"'{profile.Name}' is the profile in effect. Apply another profile first.");
+        Modes.Remove(profile);
+        string fallback = Find(ModeProfile.DefaultModeName)?.Name ?? Modes[0].Name;
+        if (current) CurrentMode = fallback;
+        if (Find(AcProfile) is null) AcProfile = fallback;
+        if (Find(BatteryProfile) is null) BatteryProfile = Find("Battery Saver")?.Name ?? AcProfile;
+        return profile;
+    }
 }
