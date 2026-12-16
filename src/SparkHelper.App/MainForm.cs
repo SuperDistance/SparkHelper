@@ -13,7 +13,7 @@ namespace SparkHelper.App;
 /// Compact main window: profiles, auto-switch, four live tiles + graphs, memory, quick toggles.
 /// Everything else lives in <see cref="AdvancedForm"/>. Closing hides to the tray.
 /// </summary>
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     internal AppConfig Cfg = AppConfig.Load();
     readonly SensorHub _hub = new(cpuPower: false);   // CPU watts only while something shows or logs them
@@ -53,7 +53,7 @@ internal sealed class MainForm : Form
     string? _sustainedTip;
     bool _loading;
 
-    public MainForm(bool startHidden)
+    public MainForm(bool startHidden, bool afterUpdate = false)
     {
         _suppressInitialShow = startHidden;
         SuspendLayout();
@@ -80,6 +80,7 @@ internal sealed class MainForm : Form
         SyncHoverBall();
         _ballToggle.SetQuiet(_ball is not null);   // the controls were loaded before the ball existed: the switch read "off"
         StartSustained();
+        StartUpdates(afterUpdate);
         // A previous run that crashed (or a reset) while the sleep guard was engaged: put the power button / lid back.
         try { if (SleepGuard.RestoreSaved()) Status("Restored the power button and lid actions left by an interrupted run."); } catch { }
 
@@ -99,7 +100,7 @@ internal sealed class MainForm : Form
     internal const string WindowTitle = "SparkHelper";
     internal const string ShowEvent = @"Local\SparkHelper.Show", ExitEvent = @"Local\SparkHelper.Exit",
         SettingsEvent = @"Local\SparkHelper.OpenSettings", SustainedEvent = @"Local\SparkHelper.OpenSustained",
-        MemoryEvent = @"Local\SparkHelper.OpenMemory";
+        MemoryEvent = @"Local\SparkHelper.OpenMemory", UpdateEvent = @"Local\SparkHelper.OpenUpdate";
     readonly List<(EventWaitHandle Event, RegisteredWaitHandle Wait)> _signals = new();
 
     /// <summary>A second launch shows this window; <c>SparkHelper.exe --exit</c> quits cleanly (closes the FrameView session).</summary>
@@ -110,6 +111,7 @@ internal sealed class MainForm : Form
             (ShowEvent, ShowWindow), (ExitEvent, ExitWithCleanup), (AppConfig.SettingsChangedEvent, ReloadSettings),
             (SettingsEvent, () => { ShowWindow(); OpenAdvanced(); }), (SustainedEvent, OpenSustained),
             (MemoryEvent, () => { ShowWindow(); OpenMemoryPlanner(); }),
+            (UpdateEvent, OpenUpdate),
         })
         {
             var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
@@ -142,11 +144,18 @@ internal sealed class MainForm : Form
         const int P = 14, W = DashboardWidth - 2 * P;
         var logo = Add(new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Bg }, P, 12, 30, 30);
         logo.Image = Branding.RenderAppIcon((int)(30 * DeviceDpi / 96f) + 2);
-        _title = Add(new Label { Text = "SparkHelper", Font = new Font("Segoe UI Semibold", 13f), ForeColor = Theme.Fg, BackColor = Theme.Bg, AutoSize = false }, 52, 9, 250, 24);
+        _title = Add(new Label { Text = "SparkHelper", Font = new Font("Segoe UI Semibold", 13f), ForeColor = Theme.Fg, BackColor = Theme.Bg, AutoSize = false }, 52, 9, 116, 24);
         _subtitle = Add(new Label { Font = new Font("Segoe UI", 8f), ForeColor = Theme.Dim, BackColor = Theme.Bg, AutoSize = false }, 53, 36, 380, 16);
         _pin = Add(new PillToggle { Text = "Always on top" }, P + W - 136, 9, 136, 26);
         _pin.CheckedChanged += (_, _) => SetAlwaysOnTop(_pin.Checked);
         Tip(_pin, "Keeps this window above other windows, so you can watch the readings next to a workload.");
+        // Shown only when GitHub lists a newer release; the tray menu has the same entry.
+        _updateButton = Add(new FlatButton { Text = "Update", Primary = true, Visible = false }, 170, 9, 90, 26);
+        _updateButton.Click += (_, _) => OpenUpdate();
+        Tip(_updateButton, "A newer release is on GitHub. Opens the update window with the version numbers and release notes; nothing is installed until you confirm there.");
+        var github = Add(new FlatButton { Text = "SparkHelper on GitHub", Glyph = Branding.GitHubMark }, P + W - 136 - 8 - 26, 9, 26, 26);
+        github.Click += (_, _) => OpenUrl(Core.Update.UpdateClient.ProjectUrl);
+        Tip(github, "Opens SparkHelper's page on GitHub in your browser: source, releases and issues.");
 
         Add(new Caption("Profile"), P, 58, 200, 16);
         int cw = (W - 16) / 3;
@@ -347,6 +356,8 @@ internal sealed class MainForm : Form
         var ball = new ToolStripMenuItem("Hover ball", null, (_, _) => ShowBall(_ball is null));
         menu.Items.Add(ball);
         menu.Items.Add(new ToolStripSeparator());
+        _trayUpdate = new ToolStripMenuItem("Check for updates…", null, (_, _) => OpenUpdate());
+        menu.Items.Add(_trayUpdate);
         menu.Items.Add("Restore Windows defaults", null, async (_, _) => await RestoreDefaultsAsync());
         var exit = menu.Items.Add("Exit", null, (_, _) => ExitWithCleanup());
         exit.ToolTipText = "Closes SparkHelper and puts the Windows power settings back. Profiles return the next time it starts.";
@@ -639,6 +650,7 @@ internal sealed class MainForm : Form
         _exiting = true;
         _timer.Stop();
         _positionTimer.Dispose();
+        _updateTimer.Dispose();
         foreach (var (ev, wait) in _signals) { wait.Unregister(null); ev.Dispose(); }
         _signals.Clear();
         if (IsHandleCreated) UnregisterHotKey(Handle, HotkeyId);

@@ -24,4 +24,5 @@ For a normal firmware preset, the helper identifies a single local provider from
 ## Supply chain
 
 - The release workflow builds a draft from a version tag and attaches the ZIPs and `SHA256SUMS.txt`.
+- The in-app updater installs only after a click in its window. It reads the latest release from `api.github.com`, downloads only from `https://github.com/SuperDistance/SparkHelper/releases/download/`, and installs a ZIP only when its SHA-256 matches the checksum the release publishes (GitHub's asset digest, otherwise `SHA256SUMS.txt`). It runs without elevation, writes only to the app's own folder and doesn't touch the tuning helper. The checksum comes from the same release as the ZIP, so it guards against a damaged or swapped download, not against a compromised GitHub account; the executables aren't code-signed.
 - No third-party runtime dependencies besides Microsoft's `System.Management`.

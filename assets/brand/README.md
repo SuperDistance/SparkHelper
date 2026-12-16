@@ -28,6 +28,10 @@ The palette is intentionally distinct from NVIDIA's brand green; SparkHelper is 
 **Tray icon:** the spark glyph alone (no tile, the taskbar is the background) in the active profile's colour, with a
 thin dark rim so it reads on light and dark taskbars, rendered at the exact small-icon size for the current DPI.
 
+**GitHub button:** the dashboard's link to the project page draws GitHub's mark (the Invertocat, from GitHub's Octicons, MIT) in the text colour.
+It is GitHub's logo, used unmodified and only to link to the repository on GitHub, as [GitHub's logo guidelines](https://github.com/logos) allow;
+it is not part of SparkHelper's brand.
+
 Regenerate all PNG/ICO assets after changing `Branding.cs`:
 
 ```

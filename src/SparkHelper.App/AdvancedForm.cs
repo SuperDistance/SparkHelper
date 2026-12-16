@@ -317,8 +317,10 @@ internal sealed class AdvancedForm : Form
             _ = Task.Run(() => { try { if (on) Core.Power.BackgroundEfficiency.Apply(names); else Core.Power.BackgroundEfficiency.Clear(names); } catch { } });
         };
         // The build, for bug reports and to tell an updated app from an old tuning helper.
-        var about = Text9($"SparkHelper {AppVersion}", L, 548, CW, 18, dim: true);
+        var about = Text9($"SparkHelper {AppVersion}", L, 548, CW - 158, 18, dim: true);
         about.AccessibleDescription = "The version of this build. Include it in bug reports.";
+        var update = Add(new FlatButton { Text = "Check for updates…", AccessibleDescription = "Compares this build with the latest release on GitHub and offers to install a newer one." }, L + CW - 150, 543, 150, 26);
+        update.Click += (_, _) => _main.OpenUpdate();
 
         // Two lines, and the whole text in the tooltip: results such as the helper's answer are longer than one line.
         _status = Add(new Label { ForeColor = Theme.Fg, BackColor = Theme.Bg, Font = new Font("Segoe UI", 8.5f),

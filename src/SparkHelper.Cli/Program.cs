@@ -12,6 +12,7 @@ using SparkHelper.Core.NvApp;
 using SparkHelper.Core.Platform;
 using SparkHelper.Core.Power;
 using SparkHelper.Core.Sensors;
+using SparkHelper.Core.Update;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 var a = args.Select(x => x.Trim()).ToList();
@@ -62,6 +63,7 @@ try
         case "gpu-clock": GpuClock(); break;
         case "restore": foreach (var l in ModeManager.RestoreWindowsDefaults(AppConfig.Load())) Console.WriteLine(l); break;
         case "selftest": return SelfTest();
+        case "update": return await Update();
         case "help":
             if (a.Count < 2) { Help(); break; }
             string topic = a[1].ToLowerInvariant() == "profile" ? "mode" : a[1].ToLowerInvariant();
@@ -87,9 +89,42 @@ catch (Exception e)
 static string UnknownCommand(string name)
 {
     string[] commands = ["status", "monitor", "mode", "profile", "cpu", "lid", "battery-boost", "memory", "probe", "fan", "stress", "powertest", "perftest",
-        "draintest", "events", "tune", "service", "auto", "gpu-clock", "restore", "selftest", "help", "settings", "sustained", "undervolt", "efficiency"];
+        "draintest", "events", "tune", "service", "auto", "gpu-clock", "restore", "selftest", "help", "settings", "sustained", "undervolt", "efficiency", "update"];
     string hint = CliText.Suggest(name, commands) is string near ? $" Did you mean 'spark {near}'?" : "";
     return $"Unknown command '{name}'.{hint} Run 'spark help' for the list of commands.";
+}
+
+/// <summary>Compares this build with the latest GitHub release. It only reports: the tray app installs updates.</summary>
+async Task<int> Update()
+{
+    using var client = new UpdateClient();
+    var check = await client.CheckAsync(UpdateClient.InstalledVersion);
+    if (Flag("--json"))
+    {
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            installed = check.Installed?.ToString(),
+            latest = check.Latest?.Version.ToString(),
+            state = check.State switch { UpdateState.Available => "available", UpdateState.UpToDate => "upToDate", _ => "unknown" },
+            page = check.Latest?.PageUrl,
+            published = check.Latest?.Published,
+            problem = check.Problem,
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        return check.State == UpdateState.Unknown ? 1 : 0;
+    }
+    Console.WriteLine($"Installed  {check.Installed?.ToString() ?? "(unknown build)"}");
+    if (check.Latest is not { } latest)
+    {
+        Console.Error.WriteLine($"Latest     unknown: {check.Problem}");
+        Console.Error.WriteLine($"Releases   {UpdateClient.ReleasesUrl}");
+        return 1;
+    }
+    Console.WriteLine($"Latest     {latest.Version}{(latest.Published is { } at ? $"  (released {at.LocalDateTime:yyyy-MM-dd})" : "")}");
+    Console.WriteLine($"Page       {latest.PageUrl}");
+    Console.WriteLine(check.State == UpdateState.Available
+        ? $"An update is available. In the tray menu choose \"Update to {latest.Version}…\", or download the ZIP from the page above."
+        : "This is the latest release.");
+    return 0;
 }
 
 /// <summary>Prints the help lines of one command. False when the help has none for it.</summary>
@@ -109,6 +144,7 @@ SparkHelper CLI (RTX Spark / Windows on ARM)
   spark --version                      show the build version for a device or bug report
   spark help [command]                 this list, or only one command's lines (also: spark <command> --help)
   spark selftest                       run built-in checks without touching hardware
+  spark update [--json]                compare this build with the latest release on GitHub (installs nothing)
   spark status                         one-shot sensors, power settings and memory split
   spark settings schema|get            JSON settings contract or saved profiles and live Windows values
   spark settings set [--profile NAME]  save a JSON settings patch from stdin

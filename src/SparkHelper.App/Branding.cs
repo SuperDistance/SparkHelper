@@ -137,6 +137,38 @@ internal static class Branding
         return bmp;
     }
 
+    // GitHub's mark in a 16-unit box, from GitHub's Octicons: a first absolute cubic segment from (8, 0), then relative
+    // ones up to the outer circle, which an arc and one last segment close.
+    static readonly float[] GitHubCubics = System.Text.RegularExpressions.Regex.Matches(
+        "3.58 0 0 3.58 0 8 0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13" +
+        "-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15" +
+        "-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15" +
+        " 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38",
+        @"[-+]?(?:\d+\.?\d*|\.\d+)").Select(m => float.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>GitHub's mark scaled into the square <paramref name="r"/>. It is used only on the button that opens the project's GitHub page.</summary>
+    public static GraphicsPath GitHubMark(RectangleF r)
+    {
+        float k = Math.Min(r.Width, r.Height) / 16f, ox = r.X + (r.Width - 16 * k) / 2, oy = r.Y + (r.Height - 16 * k) / 2;
+        PointF P(float x, float y) => new(ox + x * k, oy + y * k);
+        var path = new GraphicsPath();
+        float x = 8, y = 0;
+        for (int i = 0; i + 5 < GitHubCubics.Length; i += 6)
+        {
+            // The first segment's numbers are absolute, the rest are offsets from the segment's start.
+            float bx = i == 0 ? 0 : x, by = i == 0 ? 0 : y;
+            float ex = bx + GitHubCubics[i + 4], ey = by + GitHubCubics[i + 5];
+            path.AddBezier(P(x, y), P(bx + GitHubCubics[i], by + GitHubCubics[i + 1]), P(bx + GitHubCubics[i + 2], by + GitHubCubics[i + 3]), P(ex, ey));
+            x = ex; y = ey;
+        }
+        // Along the outer circle (centre 8,8, radius 8) back to its rightmost point, then the top-right quarter.
+        float start = (float)(Math.Atan2(y - 8, x - 8) * 180 / Math.PI);
+        path.AddArc(ox, oy, 16 * k, 16 * k, start, -start);
+        path.AddBezier(P(16, 8), P(16, 3.58f), P(12.42f, 0), P(8, 0));
+        path.CloseFigure();
+        return path;
+    }
+
     /// <summary>
     /// Tray glyph: no tile (the taskbar is the background), spark in the profile colour with a thin dark rim so it
     /// reads on both light and dark taskbars. Rendered at the exact pixel size Windows asks for.

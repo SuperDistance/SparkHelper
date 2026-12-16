@@ -133,13 +133,13 @@ Use `probe` and `tune` for a device report. The CLI also supports live monitorin
 ## Restore, update or remove
 
 - **Restore:** Click **Restore Windows defaults** in the main window or the tray menu and confirm, to restore the captured Windows power settings and suspend profile switching until you select a profile again. With the tuning helper installed, SparkHelper queues a GPU clock reset and returns the firmware thermal preset to its default (Adaptive on HP), where SparkHelper is allowed to set it. Use `spark service status` from the CLI to check the helper's results.
-- **Update:** Choose **Exit** from the tray, replace the extracted files with the new ZIP contents, then open `SparkHelper.exe`. If you use the tuning helper, the dashboard then reports that the helper is an older build: choose **Tuning & settings… → GPU → Update helper** to update its copied executable.
+- **Update:** SparkHelper asks GitHub for the latest release when it starts and once a day. When a newer one exists, an **Update** button with the version number appears on the dashboard and the tray menu shows **Update to …**. Either opens the update window with the installed and the new version and the release notes. Click **Update to …** there to confirm: SparkHelper downloads the ZIP from this repository's releases, checks its SHA-256 checksum, replaces its own files and restarts with the same profile. Nothing is downloaded or installed before that click. To check at any time, choose **Check for updates…** in the tray menu or in **Tuning & settings…**, or run `spark update`. [Turn the automatic check off or update by hand](docs/FAQ.md#how-do-updates-work) If you use the tuning helper, the dashboard then reports that the helper is an older build: choose **Tuning & settings… → GPU → Update helper** to update its copied executable.
 - **Remove:** Restore Windows defaults first, and give any queued tuning-helper work time to finish. In **Tuning & settings…**, turn off **System → Start with Windows** and select **GPU → Remove** if you installed the helper. Then choose **Exit** from the tray and delete the extracted folder. Delete `%APPDATA%\SparkHelper` if you also want to remove your preferences and logs.
 
 ## Get help
 
 - Read the [FAQ](docs/FAQ.md) or check [what has been tested on your hardware](docs/COMPATIBILITY.md).
-- Open [Issues](../../issues) on GitHub for bug reports and feature requests. [What to include in a report](CONTRIBUTING.md#reporting-problems)
+- Open [Issues](../../issues) on GitHub for bug reports and feature requests; the GitHub button at the top of the dashboard opens the project page. [What to include in a report](CONTRIBUTING.md#reporting-problems)
 - Share diagnostics from another RTX Spark laptop. [How to submit a device report](CONTRIBUTING.md#device-reports)
 - Add support for your laptop: firmware thermal presets, tuned profiles or a sustained-performance provider. [Provider guide with a worked example](docs/THERMAL-PROVIDERS.md)
 - Report vulnerabilities privately. [Security policy](SECURITY.md)

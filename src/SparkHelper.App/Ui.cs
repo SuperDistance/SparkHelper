@@ -329,6 +329,8 @@ internal sealed class PillToggle : CheckBox
 internal sealed class FlatButton : Button
 {
     public bool Primary { get; set; }
+    /// <summary>A shape drawn in place of the text (the text stays as the accessible name), given the square to draw in.</summary>
+    public Func<RectangleF, GraphicsPath>? Glyph { get; set; }
     bool _selected;
     public bool Selected
     {
@@ -366,8 +368,15 @@ internal sealed class FlatButton : Button
         Color border = _selected ? Theme.Accent : FlatAppearance.BorderColor.IsEmpty ? Theme.Border : FlatAppearance.BorderColor;
         if (!Primary) using (var pen = new Pen(Enabled ? border : Theme.Border, _selected ? 1.5f * s : 1f)) g.DrawPath(pen, path);
         Theme.DrawFocus(g, this, r, 7 * s);
-        using var f = new Font("Segoe UI", 8.75f, Primary ? FontStyle.Bold : FontStyle.Regular);
         using var fg = new SolidBrush(!Enabled ? Theme.Faint : Primary ? Color.FromArgb(10, 30, 22) : Theme.Fg);
+        if (Glyph is not null)
+        {
+            float side = Math.Min(Width, Height) - 10 * s;
+            using var glyph = Glyph(new RectangleF((Width - side) / 2f, (Height - side) / 2f, side, side));
+            g.FillPath(fg, glyph);
+            return;
+        }
+        using var f = new Font("Segoe UI", 8.75f, Primary ? FontStyle.Bold : FontStyle.Regular);
         g.DrawString(Text, f, fg, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
     }

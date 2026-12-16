@@ -320,6 +320,10 @@ public sealed class AppConfig
     public string CycleHotkey { get; set; } = "Ctrl+Alt+Shift+P";
     /// <summary>Show a short on-screen notice when the profile changes.</summary>
     public bool ShowOsd { get; set; } = true;
+    /// <summary>Ask GitHub at start and once a day whether a newer release exists. Nothing is downloaded or installed without a click.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>The newest version a notification was shown for, so each release is announced once.</summary>
+    public string? UpdateNotifiedVersion { get; set; }
 
     static readonly JsonSerializerOptions Json = new()
     {

@@ -134,4 +134,21 @@ connection makes the display driver re-initialise each time), keep the NVIDIA dr
 
 ### Where do logs and settings go?
 
-SparkHelper stores settings and diagnostic logs locally under `%APPDATA%\SparkHelper`. It sends no telemetry. The NVIDIA app integration can use the local endpoint on `127.0.0.1` for Battery Boost.
+SparkHelper stores settings and diagnostic logs locally under `%APPDATA%\SparkHelper`. It sends no telemetry. Its one internet request is the update check: the tray app asks `api.github.com` for this project's latest release when it starts and once a day, and sends nothing about you or your laptop with it ([how updates work](#how-do-updates-work)). The NVIDIA app integration can use the local endpoint on `127.0.0.1` for Battery Boost.
+
+### How do updates work?
+
+The tray app asks GitHub for the latest published release when it starts and once a day while it runs. Pre-releases are never offered. When the release is newer than the installed build, the dashboard shows an **Update** button with the version number, the tray menu shows **Update to …**, and a notification appears once for that version.
+
+The update window shows the installed version, the new version with its date and download size, and the release notes. **Update to …** is the confirmation. SparkHelper then:
+
+1. Downloads the ZIP that matches your install (self-contained or `-fx`) from `github.com/SuperDistance/SparkHelper/releases`. It refuses any other address.
+2. Compares the file's SHA-256 with the checksum the release publishes, and stops if they differ or if the release publishes none.
+3. Replaces the files in its own folder. Files in use are moved aside first; if any file can't be placed, everything is put back.
+4. Restarts. The active profile and your settings stay as they are, and the moved-aside files and the download are deleted.
+
+The update needs no administrator rights and doesn't touch the tuning helper: update that with **Tuning & settings… → GPU → Update helper** when the dashboard says it is an older build.
+
+To turn the automatic check off, switch **Check daily** off in the update window or run `'{"checkForUpdates":false}' | .\spark.exe settings set`. **Check for updates…** and `spark update` keep working. `spark update` only compares versions; it installs nothing.
+
+To update by hand, choose **Exit** from the tray, replace the extracted files with the new ZIP's contents and open `SparkHelper.exe`. Do the same when SparkHelper can't write to its own folder; the update window says so and links to the release page.

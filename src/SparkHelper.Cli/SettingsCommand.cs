@@ -35,6 +35,8 @@ internal static class SettingsCommand
             nullable: false),
         Boolean<AppConfig>("stallAlerts", c => c.StallAlerts, (c, v) => c.StallAlerts = v, "Show display-driver stall alerts."),
         Boolean<AppConfig>("showOsd", c => c.ShowOsd, (c, v) => c.ShowOsd = v, "Show on-screen profile notices."),
+        Boolean<AppConfig>("checkForUpdates", c => c.CheckForUpdates, (c, v) => c.CheckForUpdates = v,
+            "Ask GitHub at start and once a day whether a newer release exists. Installing one always needs a click."),
         Boolean<AppConfig>("keepDisplayOnGpuBusy", c => c.KeepDisplayOnGpuBusy, (c, v) => c.KeepDisplayOnGpuBusy = v,
             "Keep the display on while the GPU is busy (the tray app holds a display-required request). Waking the screen under full CUDA load can hang the NVIDIA display driver (bug check 0x19C)."),
         Boolean<AppConfig>("noSleepOnGpuBusy", c => c.NoSleepOnGpuBusy, (c, v) => c.NoSleepOnGpuBusy = v,

@@ -40,6 +40,14 @@ On a Windows Arm64 RTX Spark machine, use `dotnet run --project src/SparkHelper.
 
 Build outputs go to `./artifacts`, or to `%LOCALAPPDATA%\SparkHelper-dev\artifacts` when the checkout is inside OneDrive (so builds are not uploaded); releases likewise go to `dist/` or `%LOCALAPPDATA%\SparkHelper-dev\dist`. Prefer a checkout outside OneDrive: git deletes a lock file on almost every command, and OneDrive rescans its whole folder after each delete. For a checkout that has to stay there, `git init --separate-git-dir C:\Users\you\source\SparkHelper.git` moves the git data out. If long paths are disabled, set `$env:SPARKHELPER_ARTIFACTS = 'C:\shb'` to use a short build output directory. Native calls live in `src/SparkHelper.Core/Native`. Keep the Arm64 ABI in mind when editing interop, especially the `ref Guid` parameter to `PowerSetActiveOverlayScheme`. [Architecture](docs/ARCHITECTURE.md)
 
+### Testing the updater
+
+Debug builds can take releases from a server on your own machine instead of GitHub, so the whole update flow can be tested without publishing anything. Release builds ignore the variable.
+
+1. Serve a folder with `latest.json` (the shape of GitHub's `releases/latest` answer, with `browser_download_url`s under `http://127.0.0.1:PORT/download/`) and the ZIP plus `SHA256SUMS.txt` under `download/<tag>/`, for example with `python -m http.server PORT --bind 127.0.0.1`.
+2. Start a Debug build with `SPARKHELPER_UPDATE_TEST_BASE=http://127.0.0.1:PORT` set. Only loopback addresses are accepted.
+3. Open the update window (`SparkHelper.exe --update`) and install. A wrong line in `SHA256SUMS.txt` must leave the install untouched.
+
 ## Pull requests
 
 - Probe hardware capabilities before using them. Keep shared controls on NVIDIA and Windows interfaces, and put anything tied to one vendor, model or firmware in a built-in provider. A firmware interface being present is not enough to write to it: values measured on one model are experimental on every other. [What runs where](docs/COMPATIBILITY.md)

@@ -9,6 +9,8 @@ internal static class Program
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint processId);
 
     internal const string GpuProfileArg = "--gpu-profile=";
+    /// <summary>Passed to the copy that an update just installed, started by the copy it replaces.</summary>
+    internal const string AfterUpdateArg = "--after-update";
     internal const string StaleGpuRequest = "The active profile or saved GPU clock cap changed. Try applying it again.";
 
     internal static bool IsCurrentGpuRequest(string expectedProfile, uint cap)
@@ -53,8 +55,16 @@ internal static class Program
         using var settingsSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.SettingsEvent);
         using var sustainedSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.SustainedEvent);
         using var memorySignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.MemoryEvent);
+        using var updateSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MainForm.UpdateEvent);
         using var mutex = new Mutex(true, @"Local\SparkHelper.SingleInstance", out bool first);
         bool exit = args.Contains("--exit");
+        bool afterUpdate = args.Contains(AfterUpdateArg);
+        // Started by the copy this one replaces: wait for it to leave instead of handing over to it.
+        if (!first && afterUpdate && !exit)
+        {
+            try { first = mutex.WaitOne(TimeSpan.FromSeconds(20)); }
+            catch (AbandonedMutexException) { first = true; }
+        }
         if (!first)
         {
             // Already running: "--exit" asks it to quit cleanly (installers/updaters), otherwise bring its window up.
@@ -65,9 +75,9 @@ internal static class Program
                 var hwnd = FindWindow(null, MainForm.WindowTitle);
                 if (hwnd != IntPtr.Zero && GetWindowThreadProcessId(hwnd, out uint pid) != 0) AllowSetForegroundWindow(pid);
             }
-            // "--settings", "--sustained" and "--memory" open that window in the running app (for shortcuts).
+            // "--settings", "--sustained", "--memory" and "--update" open that window in the running app (for shortcuts).
             (exit ? exitSignal : args.Contains("--settings") ? settingsSignal : args.Contains("--sustained") ? sustainedSignal
-                : args.Contains("--memory") ? memorySignal : showSignal).Set();
+                : args.Contains("--memory") ? memorySignal : args.Contains("--update") ? updateSignal : showSignal).Set();
             return;
         }
         if (exit) return;
@@ -80,6 +90,6 @@ internal static class Program
         catch (Exception e) { System.Diagnostics.Debug.WriteLine($"dark mode: {e.Message}"); }
 #pragma warning restore WFO5001
         Application.AddMessageFilter(new Theme.FocusCueFilter());
-        Application.Run(new MainForm(startHidden: args.Contains("--tray")));
+        Application.Run(new MainForm(startHidden: args.Contains("--tray"), afterUpdate));
     }
 }

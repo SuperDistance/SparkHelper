@@ -30,6 +30,7 @@ SparkHelper.exe (tray, WinForms)      spark.exe (CLI)            Scheduled task 
 | `Sustained/` | Platform identity, sustained-performance providers and registry, the guarded controller, telemetry and diagnostics | The provider's firmware call on validated hardware, Windows event data, NVIDIA and Windows sensors |
 | `Service/` | Elevated tuning helper install / apply | Task Scheduler (`schtasks /xml`) |
 | `Diagnostics/` | probe, CPU stress, power and performance tests | WSL + PyTorch for GPU load |
+| `Update/` | Version comparison, latest-release lookup, verified download, file swap with rollback | GitHub REST API (`releases/latest`), release downloads over HTTPS |
 | `Config/` | `config.json` model, versioned migrations, captured Windows defaults | `%APPDATA%\SparkHelper` |
 
 ## Laptop-specific code

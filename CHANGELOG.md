@@ -4,6 +4,20 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-16
+
+### Added
+
+- **Updates from inside the app.** SparkHelper asks GitHub for the latest release when it starts and once a day. When a newer release exists, the dashboard shows an **Update** button with the version number, the tray menu shows **Update to …** and a notification appears once per version. The update window shows the installed and the new version, the release date, the download size and the release notes. **Update to …** downloads the ZIP, checks its SHA-256 against the release's checksum, replaces the app's files and restarts with the same profile; a failed install puts every file back. Nothing is downloaded or installed without that click, and no administrator rights are needed.
+- **Check for updates…** in the tray menu and in **Tuning & settings…**, `SparkHelper.exe --update` to open the update window, and `spark update [--json]` to compare versions from the command line.
+- The `checkForUpdates` setting (**Check daily** in the update window) turns the automatic check off.
+- A GitHub button at the top of the dashboard opens the project page.
+
+### Notes
+
+- Releases up to 0.3.0 have no updater: replace their files by hand once ([how](docs/FAQ.md#how-do-updates-work)), later versions update themselves.
+- The update check is SparkHelper's only internet request. It sends no information about you or your laptop.
+
 ## [0.3.0] - 2026-12-16
 
 The first release that is not a preview. It contains everything from the eight previews below.
