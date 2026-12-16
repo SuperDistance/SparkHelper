@@ -363,4 +363,42 @@ public class ConfigTests
     [InlineData(LidAction.ShutDown, LidAction.ShutDown)]
     public void LidKeepOnOff_NeverLeavesTheLidDoingNothing(LidAction? original, LidAction expected) =>
         Assert.Equal(expected, OriginalSettings.LidWhenNotKeptOn(original));
+
+    [Theory]
+    [InlineData(10, 0)]    // the old default, saved in every config: the pause is now off unless chosen
+    [InlineData(30, 30)]   // a rate the user set stays
+    [InlineData(0, 0)]
+    public void MigrationTurnsTheDefaultChargerPauseOff(double saved, double after)
+    {
+        var cfg = new AppConfig { ConfigVersion = 9, Originals = FakeOriginals(), Modes = ModeProfile.Defaults() };
+        cfg.Sustained.ChargerPauseW = saved;
+        Assert.True(AppConfig.Migrate(cfg, FakeOriginals));
+        Assert.Equal(AppConfig.CurrentConfigVersion, cfg.ConfigVersion);
+        Assert.Equal(after, cfg.Sustained.ChargerPauseW);
+        // Already migrated: a pause of 10 W chosen afterwards is left alone.
+        var chosen = new AppConfig { ConfigVersion = AppConfig.CurrentConfigVersion, Originals = FakeOriginals(), Modes = ModeProfile.Defaults() };
+        chosen.Sustained.ChargerPauseW = 10;
+        AppConfig.Migrate(chosen, FakeOriginals);
+        Assert.Equal(10, chosen.Sustained.ChargerPauseW);
+    }
+
+    [Fact]
+    public void SettingsFromANewerBuildSurviveASave()
+    {
+        // The tuning helper is an older copy of spark.exe. When it saved the config, settings it did not know were
+        // dropped and came back as their defaults (2026-12: the charger pause turned itself on again).
+        const string json = """
+            {"ConfigVersion":99,"FutureSwitch":true,"FutureList":[1,2],
+             "Sustained":{"ChargerPauseW":0,"FutureGuardW":42},
+             "Modes":[{"Name":"Performance","FutureKnob":"x"}]}
+            """;
+        var saved = AppConfig.FromJson(AppConfig.FromJson(json).ToJson());
+        using var doc = System.Text.Json.JsonDocument.Parse(saved.ToJson());
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("FutureSwitch").GetBoolean());
+        Assert.Equal(2, root.GetProperty("FutureList").GetArrayLength());
+        Assert.Equal(42, root.GetProperty("Sustained").GetProperty("FutureGuardW").GetInt32());
+        Assert.Equal("x", root.GetProperty("Modes")[0].GetProperty("FutureKnob").GetString());
+        Assert.Equal(99, root.GetProperty("ConfigVersion").GetInt32());
+    }
 }

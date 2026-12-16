@@ -19,6 +19,8 @@ public sealed class ModeProfile
     ThermalPresetSelection? _thermalPreset;
     bool _thermalPresetSpecified;
 
+    /// <summary>Profile settings a newer build wrote that this build does not know; kept so that saving does not drop them.</summary>
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; set; }
     public string Name { get; set; } = "";
     /// <summary>efficiency | balanced | performance (the Windows power-mode slider).</summary>
     public string Overlay { get; set; } = "balanced";
@@ -226,7 +228,7 @@ public sealed class AppConfig
     public bool CsvLogging { get; set; }
     /// <summary>Bumped when built-in mode defaults gain new fields, so older config files get migrated.</summary>
     public int ConfigVersion { get; set; }
-    public const int CurrentConfigVersion = 9;
+    public const int CurrentConfigVersion = 10;
 
     /// <summary>Switch profile automatically when the power source changes (applied by the tuning helper / tray app).</summary>
     public bool AutoSwitch { get; set; } = true;
@@ -324,6 +326,12 @@ public sealed class AppConfig
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>The newest version a notification was shown for, so each release is announced once.</summary>
     public string? UpdateNotifiedVersion { get; set; }
+    /// <summary>
+    /// Settings a newer build wrote that this build does not know. The tuning helper is a copy of spark.exe that stays
+    /// at the build it was installed from; when it saved the config, settings added since then fell back to their
+    /// defaults. Kept here, they are written back unchanged.
+    /// </summary>
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; set; }
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -476,6 +484,14 @@ public sealed class AppConfig
             // v9: sustained-performance trigger hold 20 → 10 s (measured: the decline costs ~1 W per 10 s of waiting).
             if (cfg.Sustained.TriggerHoldSec == 20) cfg.Sustained.TriggerHoldSec = 10;
             cfg.ConfigVersion = 9;
+            dirty = true;
+        }
+        if (cfg.ConfigVersion < 10)
+        {
+            // v10: the charger pause is off by default. 10 W was the old default, saved in every config; a rate the
+            // user chose themself (any other value) stays.
+            if (cfg.Sustained.ChargerPauseW == SparkHelper.Core.Sustained.SustainedController.ChargerBusyW) cfg.Sustained.ChargerPauseW = 0;
+            cfg.ConfigVersion = 10;
             dirty = true;
         }
         // Profiles referenced by auto-switch must exist (a custom one may have been deleted).

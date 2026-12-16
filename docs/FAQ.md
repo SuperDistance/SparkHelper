@@ -28,21 +28,24 @@ So a low GPU wattage during LLM work does not mean a low drain. Judge battery co
 
 ### What does "Paused · Charger at its limit" mean?
 
-The battery is charging at 10 W or more, or it is losing charge while plugged in. Either way the charger has no power
-to spare. In Experimental mode a re-send raises the GPU's power by 30 to 40 W within seconds. On the tested laptop the
-charger cut out when that happened while it was also charging the battery, and the laptop fell back to battery power.
-So automatic re-sends wait.
+You turned the charger pause on (`spark sustained guard --charger W`), and the battery is charging at that rate or
+more, or it is losing charge while plugged in. Either way the charger has no power to spare. In Experimental mode a
+re-send raises the GPU's power by 30 to 40 W within seconds. On the tested laptop the charger cut out once when that
+happened while it was also charging the battery, and the laptop fell back to battery power. With the pause on,
+automatic re-sends wait.
+
+The pause is off by default since 0.3.2. Under GPU load a 100 W charger is at its limit most of the time, so the pause
+kept re-sends from happening exactly when they were wanted, and the charger also cut out under load without any
+re-send. Settings saved by earlier versions with the old 10 W default are switched to off once.
 
 - Only the automatic re-sends are paused. The profile, its thermal preset, clock caps and monitoring keep working.
-- It ends by itself 3 minutes after charging drops below 10 W. On the tested laptop that is above about 95 % charge,
-  roughly an hour after plugging in with a low battery.
-- `spark sustained resend` sends the preset once, whatever the charger is doing. If the charger cuts out, the laptop
-  runs on battery and the GPU drops to its battery limits.
-- `spark sustained guard --charger 30` moves the limit from 10 W to 30 W, and `--charger 0` turns it off, so that
-  charging alone no longer pauses re-sends. They still wait while the battery loses charge on AC and for 30 minutes
-  after the charger cut out. Expect the charger to cut out more often with a higher limit if it is a small one.
-- If it shows for long with a full battery, the charger is too small for the load. Use the original charger and
-  cable, directly on the laptop.
+- It ends by itself 3 minutes after the charger has power to spare again.
+- `spark sustained guard --charger 0` turns the pause off. `--charger 30` sets it to 30 W of charging (5 to 100).
+- `spark sustained resend` sends the preset once, whatever the charger is doing.
+- With the pause off, a charger that is too small can cut out under load: the laptop then runs on battery and the GPU
+  drops to its battery limits until the charger returns. After two cut-outs within 5 minutes, or one within 90 seconds
+  of a re-send, re-sends stop for 30 minutes ("Paused · Charger unstable"). That hold can't be turned off. If you see
+  it often, turn the pause on, or use the original charger and cable directly on the laptop.
 
 Versions up to 0.3.0-preview.6 call this state "Charger busy".
 

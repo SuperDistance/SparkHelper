@@ -61,12 +61,14 @@ public sealed class SustainedSettings
     /// </summary>
     public double BatteryMaxC { get; set; } = 45;
     /// <summary>
-    /// No automatic re-sends while the battery charges at this many watts or more (5..100; 0 = charging alone never
-    /// pauses them). A re-send raises GPU power by 30 to 40 W, and a charger that is busy charging may cut out under
-    /// that. Whatever this is set to, re-sends still wait while the battery loses charge on AC and after the charger
-    /// has cut out.
+    /// The charger pause, off by default (0). Set to 5..100: no automatic re-sends while the battery charges at this
+    /// many watts or more, or while it loses charge on AC. A re-send raises GPU power by 30 to 40 W, and a small
+    /// charger that is busy charging may cut out under that. Whatever this is set to, re-sends wait for 30 minutes
+    /// after the charger has cut out.
     /// </summary>
-    public double ChargerPauseW { get; set; } = SustainedController.ChargerBusyW;
+    public double ChargerPauseW { get; set; }
+    /// <summary>Settings a newer build wrote that this build does not know; kept so that saving does not drop them.</summary>
+    [System.Text.Json.Serialization.JsonExtensionData] public Dictionary<string, System.Text.Json.JsonElement>? Unknown { get; set; }
     /// <summary>Consecutive failed recoveries before the controller faults and waits for the user (1..5).</summary>
     public int MaxFailures { get; set; } = 3;
     /// <summary>Hard cap on writes per hour (1..60).</summary>

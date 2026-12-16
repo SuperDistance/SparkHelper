@@ -14,7 +14,7 @@ internal static class SustainedCommand
       spark sustained mode monitor|oem|experimental
       spark sustained approve --i-understand [--live]   allow experimental writes (dry run unless --live)
       spark sustained revoke | stop        withdraw approval / emergency stop (monitor only, dry run)
-      spark sustained guard [--warn C] [--suspend C] [--resume C] [--battery C] [--interval s] [--rate N/h] [--keepalive on|off] [--charger W]   thermal guards, write pacing, charging limit (0 = off)
+      spark sustained guard [--warn C] [--suspend C] [--resume C] [--battery C] [--interval s] [--rate N/h] [--keepalive on|off] [--charger W]   thermal guards, write pacing, charger pause (0 = off, the default)
       spark sustained watch [--minutes N]  run the controller in this console (records telemetry + events)
       spark sustained bench --label NAME [--minutes 30] [--gemm] [--cmd "..."] [--epp 0-100] [--out dir]
       spark sustained compare summary1.json summary2.json ...
@@ -97,12 +97,15 @@ internal static class SustainedCommand
                         : $"Battery     temperature not read yet (the tuning helper reads it on each run)");
         var flow = Core.Platform.BatteryCharge.Read();
         if (last.OnAc == true && flow.ChargeW is double chg)
-            Console.WriteLine(flow.DischargeW is >= 1
-                ? $"Charger     maxed out: the battery supplies {flow.DischargeW:0.0} W on AC (no re-sends)"
-                : s.ChargerPauseW > 0 && chg >= s.ChargerPauseW
-                ? $"Charger     {chg:0.0} W into the battery: automatic re-sends wait until charging drops below {s.ChargerPauseW:0} W (a re-send would push the draw past the charger; `spark sustained guard --charger W` changes the limit)"
-                : s.ChargerPauseW > 0 ? $"Charger     {chg:0.0} W into the battery: below the {s.ChargerPauseW:0} W limit, re-sends allowed"
-                : $"Charger     {chg:0.0} W into the battery: the charging limit is off, re-sends allowed");
+            Console.WriteLine(s.ChargerPauseW <= 0
+                ? flow.DischargeW is >= 1
+                    ? $"Charger     the battery supplies {flow.DischargeW:0.0} W on AC; the charger pause is off, re-sends allowed"
+                    : $"Charger     {chg:0.0} W into the battery; the charger pause is off, re-sends allowed"
+                : flow.DischargeW is >= 1
+                ? $"Charger     maxed out: the battery supplies {flow.DischargeW:0.0} W on AC, automatic re-sends wait (`spark sustained guard --charger 0` turns the pause off)"
+                : chg >= s.ChargerPauseW
+                ? $"Charger     {chg:0.0} W into the battery: automatic re-sends wait until charging drops below {s.ChargerPauseW:0} W (`spark sustained guard --charger W` changes the limit, 0 turns the pause off)"
+                : $"Charger     {chg:0.0} W into the battery: below the {s.ChargerPauseW:0} W limit, re-sends allowed");
         var cls = support.Classify(samples, mode?.GpuMaxClockMHz, mode?.ThermalPreset);
         Console.WriteLine($"Bottleneck  {cls.Kind}: {cls.Explanation}  (3 samples; `spark sustained watch` classifies over 2 min)");
         Console.WriteLine($"Controller  mode {s.Mode} | approved {s.ExperimentalApproved} | dry run {s.DryRun} | interval ≥{s.MinIntervalSec} s | warn {s.WarnC:0} °C, hold {s.SuspendC:0} °C, resume <{s.ResumeC:0} °C, battery <{s.BatteryMaxC:0} °C");
@@ -139,7 +142,7 @@ internal static class SustainedCommand
             c.Sustained.BatteryMaxC = n.BatteryMaxC; c.Sustained.MaxWritesPerHour = n.MaxWritesPerHour; c.Sustained.ChargerPauseW = n.ChargerPauseW;
         });
         var s = cfg.Sustained;
-        Console.WriteLine($"Guard: warning {s.WarnC:0} °C, no writes at ≥{s.SuspendC:0} °C, resume after {s.ResumeHoldSec} s below {s.ResumeC:0} °C; battery limit {s.BatteryMaxC:0} °C; ≥{s.MinIntervalSec} s between writes; ≤{s.MaxWritesPerHour}/h (paced every {s.PacedIntervalSec} s); keep-alive {(s.KeepAlive ? "on" : "off")}; {(s.ChargerPauseW > 0 ? $"no re-sends while the battery charges at ≥{s.ChargerPauseW:0} W" : "charging does not pause re-sends")}.");
+        Console.WriteLine($"Guard: warning {s.WarnC:0} °C, no writes at ≥{s.SuspendC:0} °C, resume after {s.ResumeHoldSec} s below {s.ResumeC:0} °C; battery limit {s.BatteryMaxC:0} °C; ≥{s.MinIntervalSec} s between writes; ≤{s.MaxWritesPerHour}/h (paced every {s.PacedIntervalSec} s); keep-alive {(s.KeepAlive ? "on" : "off")}; {(s.ChargerPauseW > 0 ? $"charger pause on: no re-sends while the battery charges at ≥{s.ChargerPauseW:0} W or loses charge on AC" : "charger pause off")}.");
         Console.WriteLine("Ranges: suspend 85–95 °C, resume 75–90 °C (≤ suspend − 3), warning 80 °C–suspend, battery 40–50 °C, interval 30–900 s, charger 5–100 W (0 = off).");
         return 0;
     }

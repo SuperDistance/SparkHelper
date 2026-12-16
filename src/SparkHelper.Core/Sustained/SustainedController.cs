@@ -57,12 +57,15 @@ public sealed class SustainedController
     /// <summary>Samples since the last write (at most this far back) that decline detection compares against.</summary>
     public static readonly TimeSpan DeclineWindow = TimeSpan.FromMinutes(5);
     /// <summary>
-    /// Re-sends need headroom on the charger. A re-send raises the GPU budget by 30–40 W within seconds, and the
-    /// charge current does not back off that fast: on 2026-11-27 the charger was feeding the pack at 15–35 W when a
-    /// re-send took the GPU from 25 to 60 W, and it cut out within 20 s. So no writes while the pack charges at
-    /// ≥ <see cref="ChargerBusyW"/>, or while it loses charge on AC (the charger is already maxed out); the hold lasts
-    /// <see cref="ChargerBusyHold"/> after the last such sample. Writes resume once charging tapers (battery nearly full).
-    /// This is the default of <see cref="SustainedSettings.ChargerPauseW"/>, which the user can raise or turn off.
+    /// The optional charger pause (<see cref="SustainedSettings.ChargerPauseW"/>, off by default). A re-send raises the
+    /// GPU budget by 30–40 W within seconds, and the charge current does not back off that fast: on 2026-11-27 the
+    /// charger was feeding the pack at 15–35 W when a re-send took the GPU from 25 to 60 W, and it cut out within 20 s.
+    /// With the pause on, no writes while the pack charges at the chosen rate or more, or while it loses charge on AC
+    /// (the charger is already maxed out); the hold lasts <see cref="ChargerBusyHold"/> after the last such sample.
+    /// It is off by default since 0.3.2: under GPU load a 100 W charger is at its limit most of the time, so the pause
+    /// kept re-sends from ever happening when they were wanted, and cut-outs also came without any re-send. A charger
+    /// that really cuts out is still caught afterwards (<see cref="ChargerHold"/>). This is the rate the pause used by
+    /// default before, and a sensible one to start from when turning it on.
     /// </summary>
     public const double ChargerBusyW = 10;
     /// <summary>A battery-energy drop faster than this is a gauge re-sync, not a discharge rate (the laptop peaks near 120 W).</summary>
@@ -98,7 +101,7 @@ public sealed class SustainedController
     readonly List<DateTime> _acDrops = [];
     bool? _lastAc;
     DateTime? _chargerHoldUntil, _chargerBusyUntil, _lastTempWarning;
-    double _chargerPauseSeen = ChargerBusyW;
+    double _chargerPauseSeen;
     string? _chargerBusyWhy, _chargerBusyResume;
     public int ChargerDrops { get; private set; }
     /// <summary>Every failure of the current run was a verified non-recovery (not a write error or a helper timeout).</summary>
@@ -227,21 +230,26 @@ public sealed class SustainedController
         if (_chargerBusyUntil is DateTime busy && now < busy)
             return $"charger at its limit: {_chargerBusyWhy}. Automatic re-sends wait, because a re-send raises GPU power " +
                    "by 30 to 40 W and the charger cut out under that before. They resume by themselves 3 minutes after the " +
-                   $"charger has power to spare{_chargerBusyResume}. The profile stays active.";
+                   $"charger has power to spare{_chargerBusyResume}. The profile stays active." +
+                   (_chargerBusyResume is { Length: > 0 } ? "" : " `spark sustained guard --charger 0` turns this pause off.");
         if (_revalidateUntil is DateTime until && now < until) return $"revalidating telemetry ({(until - now).TotalSeconds:0} s)";
         _revalidateUntil = null;
         return null;
     }
 
-    /// <param name="pauseW">Charging at this many watts or more pauses re-sends; 0 = charging alone does not.</param>
+    /// <param name="pauseW">
+    /// The charger pause: charging at this many watts or more, or losing charge on AC, pauses re-sends. 0 = no such
+    /// pause; only a charger that actually cut out holds them.
+    /// </param>
     void TrackCharger(SustainedSample s, double pauseW)
     {
         var now = s.Time;
-        if (s.OnAc == true)
+        if (pauseW <= 0) { _chargerBusyUntil = null; _chargerPauseSeen = pauseW; }
+        else if (s.OnAc == true)
         {
             string? why = null;
             string resume = "";
-            if (pauseW > 0 && s.BatteryChargeW is double chg && chg >= pauseW)
+            if (s.BatteryChargeW is double chg && chg >= pauseW)
             {
                 why = $"the battery is taking {chg:0} W of the charger's output";
                 resume = $" (charging below {pauseW:0} W" + (pauseW <= 15 ? ", usually above 95 % charge)" : ")") +
@@ -260,8 +268,8 @@ public sealed class SustainedController
                     : $"the battery lost {then - mwh:0} mWh in {sec:0} s on AC: the charger is maxed out";
             }
             if (why is not null) { _chargerBusyUntil = now + ChargerBusyHold; _chargerBusyWhy = why; _chargerBusyResume = resume; _keepAliveArmed = false; }
-            // Turning the limit off (or raising it past the present rate) ends a pause that only charging had caused.
-            else if (_chargerBusyResume is { Length: > 0 } && (pauseW <= 0 || s.BatteryChargeW is double now2 && now2 < pauseW) && pauseW != _chargerPauseSeen)
+            // Raising the limit past the present rate ends a pause that only charging had caused.
+            else if (_chargerBusyResume is { Length: > 0 } && s.BatteryChargeW is double now2 && now2 < pauseW && pauseW != _chargerPauseSeen)
                 _chargerBusyUntil = null;
             _chargerPauseSeen = pauseW;
         }

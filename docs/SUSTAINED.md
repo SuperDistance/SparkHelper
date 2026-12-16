@@ -270,9 +270,9 @@ It writes only when all of these hold:
   charging is normally limited above ~45 °C. The app holds the controller until the battery is 3 °C below the limit.
   The elevated helper reads the battery itself before every re-send and refuses one when it is hot **or unreadable**.
   A refusal is logged, not counted as a failure.
-- The charger has power to spare. No re-sends while the battery charges at 10 W or more, while it loses charge on AC,
-  or for 30 minutes after the charger cut out under load. `spark sustained guard --charger 30` raises the charging
-  limit (5 to 100 W) and `--charger 0` turns it off; the other two conditions always apply.
+- The charger did not just cut out: no re-sends for 30 minutes after it cut out twice within 5 minutes, or once within
+  90 seconds of a re-send. The optional charger pause (`spark sustained guard --charger 10`, 5 to 100 W, off by default)
+  also holds re-sends while the battery charges at that rate or more, or loses charge on AC.
   [What the pause means](FAQ.md#what-does-paused--charger-at-its-limit-mean)
 - Decline or platform-limit signature held for 20 s, judged only on samples after the previous write.
 - ≥ 60 s since the last write (configurable 30–900 s) and ≤ 30 writes per hour.

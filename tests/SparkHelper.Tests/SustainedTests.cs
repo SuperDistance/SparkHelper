@@ -221,6 +221,9 @@ public class ControllerTests
     static SustainedSettings Live => new() { Mode = SustainedMode.Experimental, ExperimentalApproved = true, DryRun = false, MinIntervalSec = 60, TriggerHoldSec = 20, VerifySec = 20, MaxWritesPerHour = 60, KeepAlive = false };
     static readonly SustainedSupport Ok = new(new HpN1xSustainedProvider(), new(CompatibilityLevel.Validated, "test"));
 
+    /// <summary>The charger pause at the rate that was the default before it became opt-in.</summary>
+    static SustainedSettings PauseOn(SustainedSettings s) { s.ChargerPauseW = SustainedController.ChargerBusyW; return s; }
+
     static (SustainedController C, FakeReasserter W) Make(SustainedSettings? s = null, Compatibility? compat = null)
     {
         var w = new FakeReasserter();
@@ -719,7 +722,8 @@ public class ControllerTests
     public void FloorWhileTheBatteryChargesHardIsNotReSent()
     {
         // 2026-11-27: back on AC after two hours on battery, 35 W into the pack, game GPU at 9–20 W with 0x400.
-        var (c, w) = Make();
+        var on = Live; on.ChargerPauseW = SustainedController.ChargerBusyW;
+        var (c, w) = Make(on);
         Feed(c, 0, 300, t => Floor(t) with { BatteryChargeW = 35 });
         Assert.Equal(0, w.Starts);
         Assert.Equal(0, c.TotalFailures);
@@ -730,10 +734,11 @@ public class ControllerTests
     }
 
     [Fact]
-    public void ChargingDoesNotPauseReSendsWhenTheLimitIsOff()
+    public void ChargingDoesNotPauseReSendsByDefault()
     {
-        var s = Live; s.ChargerPauseW = 0;
-        var (c, w) = Make(s);
+        Assert.Equal(0, new SustainedSettings().ChargerPauseW);
+        Assert.Equal(0, Live.Normalized().ChargerPauseW);
+        var (c, w) = Make();
         Feed(c, 0, 300, t => Floor(t) with { BatteryChargeW = 35 });
         Assert.True(w.Starts >= 1);
     }
@@ -752,13 +757,32 @@ public class ControllerTests
     }
 
     [Fact]
-    public void AMaxedOutChargerStillPausesReSendsWhenTheChargingLimitIsOff()
+    public void AMaxedOutChargerPausesReSendsOnlyWhileTheChargerPauseIsOn()
     {
-        var s = Live; s.ChargerPauseW = 0;
+        var s = Live; s.ChargerPauseW = 10;
         var (c, w) = Make(s);
         Feed(c, 0, 120, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
         Assert.Equal(0, w.Starts);
         Assert.Contains("charger at its limit", c.StateReason);
+        Assert.Contains("--charger 0", c.StateReason);
+
+        // Off (the default): the battery helping out on AC is no reason to wait.
+        var (off, w2) = Make();
+        Feed(off, 0, 300, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
+        Assert.True(w2.Starts >= 1);
+        Assert.DoesNotContain("charger at its limit", off.StateReason);
+    }
+
+    [Fact]
+    public void TurningTheChargerPauseOffEndsAPauseAtOnce()
+    {
+        var s = Live; s.ChargerPauseW = 10;
+        var (c, w) = Make(s);
+        Feed(c, 0, 60, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
+        Assert.Contains("charger at its limit", c.StateReason);
+        s.ChargerPauseW = 0;
+        Feed(c, 60, 64, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
+        Assert.DoesNotContain("charger at its limit", c.StateReason);
     }
 
     [Theory]
@@ -776,7 +800,7 @@ public class ControllerTests
     [Fact]
     public void KeepAliveStopsWhileTheChargerFeedsTheBattery()
     {
-        var (c, w) = Make(KeepAliveOn);
+        var (c, w) = Make(PauseOn(KeepAliveOn));
         Feed(c, 0, 26, Floor);
         Feed(c, 26, 120, Full);                                            // recovered, keep-alive armed
         int writes = w.Starts;
@@ -787,13 +811,13 @@ public class ControllerTests
     [Fact]
     public void BatteryLosingChargeOnAcMeansTheChargerIsMaxedOut()
     {
-        var (c, w) = Make();
+        var (c, w) = Make(PauseOn(Live));
         // 2026-11-27 between the cut-outs: "charging" 0–25 W, yet the pack lost ~450 mWh in 90 s.
         Feed(c, 0, 60, t => Idle(t) with { BatteryChargeW = 2, BatteryMwh = 45400 - 5 * t });
         Feed(c, 60, 200, t => Floor(t) with { BatteryChargeW = 2, BatteryMwh = 45400 - 5 * t });
         Assert.Equal(0, w.Starts);
         Assert.Contains("maxed out", c.StateReason);
-        var (c2, w2) = Make();
+        var (c2, w2) = Make(PauseOn(Live));
         Feed(c2, 0, 60, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 12 });
         Assert.Equal(0, w2.Starts);
     }
@@ -803,7 +827,7 @@ public class ControllerTests
     {
         // 2026-12-09 16:48: the gauge held 77,734 mWh all day, then showed 73,444 in the next sample. The log said
         // "lost 4290 mWh in 88 s" (175 W). The hold is right (the pack had been discharging); the rate was not.
-        var (c, w) = Make();
+        var (c, w) = Make(PauseOn(Live));
         Feed(c, 0, 60, t => Idle(t) with { BatteryChargeW = 0, BatteryDischargeW = 0, BatteryMwh = 77734 });
         Feed(c, 60, 64, t => Floor(t) with { BatteryChargeW = 0, BatteryDischargeW = 0, BatteryMwh = 73444 });
         Assert.Contains("one step", c.StateReason);

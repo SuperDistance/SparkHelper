@@ -4,6 +4,16 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-16
+
+### Changed
+
+- **Sustained performance: the charger pause is off by default.** "Paused · Charger at its limit" stopped automatic re-sends whenever the battery charged at 10 W or more or lost charge on AC. Under GPU load a 100 W charger is at its limit most of the time, so re-sends rarely happened when they were wanted. Now re-sends continue; `spark sustained guard --charger W` turns the pause on for chargers that need it. Saved settings with the old 10 W default are switched to off once; a rate you chose yourself stays. The 30-minute hold after the charger actually cut out ("Paused · Charger unstable") remains.
+
+### Fixed
+
+- **Settings no longer fall back to their defaults after the tuning helper ran.** The helper is a copy of `spark.exe` that stays at the build it was installed from. When that older copy saved `config.json`, settings added in later versions were dropped and came back as defaults; this is how a charger pause that had been turned off turned itself on again. Settings a build does not know are now kept and written back unchanged. This protects from 0.3.2 on: update the helper once (**Tuning & settings… → GPU → Update helper**).
+
 ## [0.3.1] - 2026-12-16
 
 ### Added
