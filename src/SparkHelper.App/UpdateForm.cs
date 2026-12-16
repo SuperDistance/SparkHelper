@@ -32,8 +32,13 @@ internal sealed class UpdateForm : Form
     bool _busy, _loading, _installing;
 
     static string AppFolder => AppContext.BaseDirectory;
-    /// <summary>A single-file build that carries its own .NET runtime has no file for the core library.</summary>
+    /// <summary>
+    /// A single-file build that carries its own .NET runtime has no file for the core library; the framework-dependent
+    /// build loads it from the installed runtime. That the path is empty in a single file is the point here (IL3000).
+    /// </summary>
+#pragma warning disable IL3000
     static bool SelfContained => string.IsNullOrEmpty(typeof(object).Assembly.Location);
+#pragma warning restore IL3000
 
     public UpdateForm(MainForm main, UpdateCheck? known)
     {
