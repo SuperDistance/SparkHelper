@@ -4,9 +4,13 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+The first release that is not a preview. It contains everything from the eight previews below.
+
 ### Added
 
-- `spark settings new NAME [--from PROFILE]` copies a profile under a new name, and `spark settings delete NAME` removes a custom profile. Built-in profiles and the profile in effect can't be deleted, and AC or battery assignments that named a deleted profile move back to Efficient and Battery Saver. The tray menu picks up added and deleted profiles without a restart.
+- `spark settings new NAME [--from PROFILE]` copies a profile under a new name, and `spark settings delete NAME` removes a custom profile. Built-in profiles and the profile in effect can't be deleted, and AC or battery assignments that named a deleted profile move back to Efficient and Battery Saver. The tray menu and the hover ball's menu pick up added and deleted profiles without a restart.
 
 ## [0.3.0-preview.8] - 2026-12-13
 

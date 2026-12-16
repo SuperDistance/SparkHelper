@@ -15,6 +15,7 @@
 </p>
 
 <p align="center">
+  <b><a href="https://github.com/SuperDistance/SparkHelper/releases/latest">⬇ Download for Windows Arm64</a></b> ·
   <a href="#install">Install</a> · <a href="#which-profile-should-you-use">Which profile?</a> · <a href="#features">Features</a> · <a href="docs/CLI.md">CLI</a> · <a href="docs/FAQ.md">FAQ</a> · <a href="#get-help">Get help</a>
 </p>
 
@@ -72,9 +73,10 @@ One run per profile on the HP OmniBook X 14-ks, so treat single numbers as about
 
 ## Install
 
-1. Open [Releases](../../releases) on the project's GitHub page and download `SparkHelper-<version>-win-arm64.zip` under **Assets**. This ZIP includes the .NET runtime. The smaller `-win-arm64-fx.zip` requires the **Windows Arm64 .NET 10 Desktop Runtime**. [Microsoft .NET downloads](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
+1. Open the [latest release](https://github.com/SuperDistance/SparkHelper/releases/latest) and download `SparkHelper-<version>-win-arm64.zip` under **Assets**. This ZIP includes the .NET runtime. The smaller `-win-arm64-fx.zip` requires the **Windows Arm64 .NET 10 Desktop Runtime**. [Microsoft .NET downloads](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 2. If you downloaded `SHA256SUMS.txt`, compare its entry for your ZIP with the output of `Get-FileHash .\SparkHelper-*-win-arm64*.zip -Algorithm SHA256` in PowerShell from the download folder.
 3. Extract the entire ZIP to a folder you can keep, such as `%LOCALAPPDATA%\Programs\SparkHelper`. Open `SparkHelper.exe` from the extracted folder. Keep `spark.exe` next to it for the CLI and optional tuning helper.
+4. The first time, Windows may show **Windows protected your PC**, because the executables are not code-signed. If the checksum matched, choose **More info → Run anyway**.
 
 If you already have a release ZIP, start with the checksum or extraction step. This README describes the current checkout. For an older download, use the docs at its matching Git tag. If Releases has no published archive, [build from source](#build-from-source).
 
@@ -106,6 +108,7 @@ These are the profiles on the HP OmniBook X 14-ks, where the caps were measured.
 
 ## Features
 
+- **Your own profiles.** `spark settings new NAME` copies a profile under a new name and `spark settings set --profile NAME` tunes it. The tray and hover-ball menus list every profile; the dashboard's cards show the first three. [Custom profiles](docs/CLI.md#json-settings-for-automation)
 - **Live sensors and logging.** The dashboard graphs GPU watts, SoC temperature, CPU utilization and system draw when available. CPU watts depend on a readable power source. Use **Tuning & settings… → System → Log sensors to CSV** to record the available measurements, including NPU watts, in `%APPDATA%\SparkHelper\logs`.
 - **Unified memory planner.** Open **Plan split…** to see the GPU allocation a workload needs, compare it with the current split and check for a pending restart. The recommendation is sized for the workload and the installed memory (games: 16 GB of 32, 24 GB of 64, 32 GB of 128), not for what is set now. Apply an allocation change in the NVIDIA app. [Unified memory FAQ](docs/FAQ.md#why-doesnt-it-change-the-ramvram-split-itself)
 - **Cooling and sustained performance.** Firmware fan modes are available where a built-in provider knows the laptop: validated on the HP OmniBook X 14-ks, experimental and opt-in on other HP models. Open **Sustained performance…** from the tray menu to inspect power history and the likely bottleneck, export diagnostics, or compare saved benchmark runs. Its **Load test** runs every CPU core, the GPU, or both at full load for a set time, so you can see what cooling and a tuning change do under the same load. **Monitor only** is the default. The experimental controller requires validated firmware and explicit approval. [Fan modes](docs/FAN.md) · [Sustained performance](docs/SUSTAINED.md)

@@ -54,7 +54,7 @@ internal sealed class HoverBall : Form
         Location = Clamp(pos);
         var menu = new ContextMenuStrip();
         // The profile entries sit above the first separator; they are rebuilt each time the menu opens, so added and
-        // deleted profiles show and an entry never applies a profile that has since been changed.
+        // deleted profiles show.
         var profiles = new List<ToolStripMenuItem>();
         void FillProfiles()
         {
