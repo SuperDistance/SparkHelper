@@ -117,20 +117,6 @@ try {
         '-p:RuntimeIdentifier=win-arm64', '-p:PublishSingleFile=true', '-p:DebugType=none', "-p:Version=$Version"
     )
 
-    # Resolve the exact packs used by publish once (the same for every flavour), including installations with a custom NuGet cache.
-    $assetJson = & $Dotnet msbuild src/SparkHelper.App -nologo -v:q -clp:ErrorsOnly `
-        '-t:ResolveFrameworkReferences,ResolvePackageAssets' '-getItem:ResolvedRuntimePack,RuntimeCopyLocalItems' `
-        -p:Configuration=Release -p:SelfContained=true @publishProperties
-    if ($LASTEXITCODE -ne 0) {
-        $assetJson | Out-Host
-        throw 'Could not locate .NET redistribution notices.'
-    }
-    $assets = ($assetJson -join "`n" | ConvertFrom-Json).Items
-    $dotnetRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.NETCore.App').PackageDirectory
-    $desktopRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.WindowsDesktop.App').PackageDirectory
-    $management = $assets.RuntimeCopyLocalItems | Where-Object NuGetPackageId -EQ 'System.Management'
-    $managementPackage = $management.FullPath.Substring(0, $management.FullPath.Length - $management.PathInPackage.Length)
-
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archives = foreach ($f in $flavours) {
         $name = "SparkHelper-$Version-win-arm64$($f.Suffix)"
@@ -149,6 +135,23 @@ try {
             $destination = Join-Path $package $file
             [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
             Copy-Item -LiteralPath $file -Destination $destination
+        }
+
+        if (-not $dotnetRuntime) {
+            # Resolve the exact packs used by publish once (they are the same for every flavour), including installations with a custom NuGet cache.
+            # Needs the win-arm64 restore that the first publish performs, so it cannot run before the loop.
+            $assetJson = & $Dotnet msbuild src/SparkHelper.App -nologo -v:q -clp:ErrorsOnly `
+                '-t:ResolveFrameworkReferences,ResolvePackageAssets' '-getItem:ResolvedRuntimePack,RuntimeCopyLocalItems' `
+                -p:Configuration=Release -p:SelfContained=true @publishProperties
+            if ($LASTEXITCODE -ne 0) {
+                $assetJson | Out-Host
+                throw 'Could not locate .NET redistribution notices.'
+            }
+            $assets = ($assetJson -join "`n" | ConvertFrom-Json).Items
+            $dotnetRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.NETCore.App').PackageDirectory
+            $desktopRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.WindowsDesktop.App').PackageDirectory
+            $management = $assets.RuntimeCopyLocalItems | Where-Object NuGetPackageId -EQ 'System.Management'
+            $managementPackage = $management.FullPath.Substring(0, $management.FullPath.Length - $management.PathInPackage.Length)
         }
 
         if ($f.SelfContained -eq 'true') {
