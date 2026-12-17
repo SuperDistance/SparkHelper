@@ -414,7 +414,7 @@ Nothing in the system, BIOS, drivers or NVPCF is changed. A reboot also returns 
 Use it to see what a profile, a clock cap, a fan mode or the controller does under a load that is the same every time.
 The button of the running load reads **Stop**. When the load ends, the line below shows its averages.
 
-<img src="images/load-test.png" width="444" alt="Load test section with the buttons CPU + GPU, CPU only and GPU only, a duration list, and the averages of a stopped GPU-only run">
+<img src="images/load-test.png" width="444" alt="Load test section with the buttons CPU + GPU, CPU only, GPU only and GPU memory, a duration list set to 5 minutes, and a note to expect fan noise and heat">
 
 ```powershell
 spark load both --seconds 300              (CPU + GPU for five minutes)
