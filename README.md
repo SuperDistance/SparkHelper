@@ -16,7 +16,7 @@
 
 <p align="center">
   <b><a href="https://github.com/SuperDistance/SparkHelper/releases/latest">⬇ Download for Windows Arm64</a></b> ·
-  <a href="#install">Install</a> · <a href="#three-profiles">Profiles</a> · <a href="#sustained-performance">Sustained performance</a> · <a href="#contribute">Contribute</a> · <a href="docs/CLI.md">CLI</a> · <a href="docs/FAQ.md">FAQ</a>
+  <a href="#get-started">Get started</a> · <a href="#three-profiles">Profiles</a> · <a href="#sustained-performance">Sustained performance</a> · <a href="#contribute">Contribute</a> · <a href="docs/CLI.md">CLI</a> · <a href="docs/FAQ.md">FAQ</a>
 </p>
 
 <p align="center">
@@ -93,14 +93,20 @@ For when the maker's power policy is more conservative than the cooling needs it
 
 To turn it on: install the tuning helper (**Tuning & settings… → GPU → Install helper**), click the **Sustained performance** row on the dashboard and choose **Experimental**. It starts as a dry run that only logs what it would do. **Approve…** and switch **Dry run** off to let it write. **Emergency stop** returns it to monitoring.
 
-## Install
+## Get started
 
-1. Download `SparkHelper-<version>-win-arm64.zip` from the [latest release](https://github.com/SuperDistance/SparkHelper/releases/latest). It includes the .NET runtime; the smaller `-fx.zip` needs the Windows Arm64 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
-2. Optional: check it against `SHA256SUMS.txt` with `Get-FileHash .\SparkHelper-*-win-arm64*.zip -Algorithm SHA256`.
-3. Extract the whole ZIP to a folder you keep, such as `%LOCALAPPDATA%\Programs\SparkHelper`, and open `SparkHelper.exe`.
-4. The executables are not code-signed, so Windows may show **Windows protected your PC** the first time: choose **More info → Run anyway**.
+1. **Download** `SparkHelper-<version>-win-arm64.zip` from the [latest release](https://github.com/SuperDistance/SparkHelper/releases/latest) and extract the whole ZIP to a folder you keep, such as `%LOCALAPPDATA%\Programs\SparkHelper`.
+2. **Open `SparkHelper.exe`.** The executables are not code-signed, so Windows may show **Windows protected your PC** the first time: choose **More info → Run anyway**.
+3. **Pick a profile.** That is all it needs. SparkHelper first saves the Windows power settings you had, so **Restore Windows defaults** can always put them back.
 
-On first launch SparkHelper saves your current Windows power settings, so **Restore Windows defaults** can always put them back. Click a profile card to apply it. For GPU caps and firmware fan modes, install the optional tuning helper under **Tuning & settings… → GPU**; it asks for administrator approval once. [What the helper installs](SECURITY.md)
+<p align="center"><img src="docs/images/welcome.png" width="567" alt="The welcome dialog on first launch: pick a profile, the optional tuning helper for GPU clock caps and firmware fan modes, and closing the window keeps SparkHelper in the notification area. A checkbox starts SparkHelper with Windows and a button opens the tuning settings."></p>
+
+When you want more:
+
+- **GPU clock caps and firmware fan modes** need the tuning helper: **Tuning & settings… → GPU → Install helper**. It asks for administrator approval once. [What the helper installs](SECURITY.md)
+- **Start with Windows** is a checkbox in the welcome dialog and under **Tuning & settings… → System**.
+- **Check the download** against `SHA256SUMS.txt` with `Get-FileHash .\SparkHelper-*-win-arm64*.zip -Algorithm SHA256`.
+- **A smaller download:** the `-fx.zip` needs the Windows Arm64 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
 
 ## Everyday use
 
@@ -114,6 +120,12 @@ On first launch SparkHelper saves your current Windows power settings, so **Rest
 .\spark.exe probe
 .\spark.exe tune
 ```
+
+## Tuning & settings
+
+Every CPU, GPU, cooling and system option is in one window. Each has an **ⓘ**: hover it to read what the option does and when it takes effect.
+
+<a href="docs/images/settings.png"><img src="docs/images/settings.png" width="760" alt="The Tuning and settings window: CPU sliders for maximum processor state and energy preference, boost policy and frequency cap; GPU clock cap and tuning helper; refresh rate, Windows cooling policy and firmware thermal preset; system switches. Every option has a small information icon."></a>
 
 ## More features
 
