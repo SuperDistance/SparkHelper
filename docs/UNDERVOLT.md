@@ -65,10 +65,10 @@ A 40 s sample during a real QFN/vLLM workload with the sustained controller live
 - The driver itself reports offsets as locked (0..0) on both NVAPI and NVML, and reports no voltage domain. A write
   would at best be rejected or clamped. At worst it would use an undocumented path in an unexpected way on an SoC
   with shared memory, where silent compute errors are the failure mode.
-- Your brief rules out raw EC, physical-memory and kernel writes, and so does SparkHelper's security model.
+- SparkHelper's security model rules out raw EC, physical-memory and kernel writes.
 - The probe re-checks on every run. If a future driver opens a non-zero range or a voltage domain, it reports
-  **Possible**, and the experiment harness below is ready. A write path would still need your explicit approval and
-  readback validation before first use.
+  **Possible**, and the experiment harness below is ready. A write path would still be opt-in, needing the user's
+  explicit approval and readback validation before first use.
 
 ## 5. What SparkHelper ships
 

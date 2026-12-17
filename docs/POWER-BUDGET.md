@@ -1,8 +1,8 @@
 # Power budget: holding total draw under a target (design, not implemented)
 
 **Status: design only, recorded 2026-12-16. Nothing here is built.** The budget would be a new loop that changes
-hardware settings by itself, so it needs the owner's approval before any code is written, and a dry-run stage before
-it writes anything.
+hardware settings by itself. It would be opt-in (off by default), and it would start with a dry-run stage that logs
+its decisions before it writes anything.
 
 **In one paragraph:** the RTX Spark N1X has no native watt or TDP limit. The only official GPU control is a clock
 lock. A power budget can still be built as a slow closed loop: read the laptop's total draw, and step the GPU clock
