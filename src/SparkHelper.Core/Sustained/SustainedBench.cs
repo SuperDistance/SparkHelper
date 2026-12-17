@@ -84,6 +84,7 @@ public static class SustainedBenchRunner
         uint? eppE = null, eppP = null;
         if (epp is uint e) { eppE = Power.PowerControl.GetEpp(true); eppP = Power.PowerControl.GetEpp(true, true); Power.PowerControl.SetEpp(true, e, false); Power.PowerControl.SetEpp(true, e, true); }
         Process? work = null, py = null;
+        WorkloadLog? log = null;
         var tflops = new List<(DateTime, double)>();
         var samples = new List<SustainedSample>();
         using var rec = new SustainedRecorder(outDir, stem);
@@ -93,15 +94,14 @@ public static class SustainedBenchRunner
             if (gemm) py = StartGemm(minutes, tflops, progress);
             if (command is not null)
             {
-                var psi = new ProcessStartInfo("cmd.exe", "/c " + command)
+                // cmd.exe from System32 by full path: a bare name is looked up in the application folder first.
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/c " + command)
                 { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+                var workLog = log = new WorkloadLog(Path.Combine(outDir, $"workload-{stem}.log"));
                 work = Process.Start(psi)!;
-                var log = new StreamWriter(Path.Combine(outDir, $"workload-{stem}.log")) { AutoFlush = true };
-                work.OutputDataReceived += (_, a) => { if (a.Data is not null) lock (log) log.WriteLine(a.Data); };
-                work.ErrorDataReceived += (_, a) => { if (a.Data is not null) lock (log) log.WriteLine(a.Data); };
+                work.OutputDataReceived += (_, a) => workLog.Write(a.Data);
+                work.ErrorDataReceived += (_, a) => workLog.Write(a.Data);
                 work.BeginOutputReadLine(); work.BeginErrorReadLine();
-                work.Exited += (_, _) => { lock (log) log.Dispose(); };
-                work.EnableRaisingEvents = true;
             }
             var start = DateTime.Now;
             progress($"recording {minutes:0.#} min → {rec.CsvPath}");
@@ -124,6 +124,11 @@ public static class SustainedBenchRunner
         {
             try { if (py is { HasExited: false }) py.Kill(true); } catch { }
             try { if (work is { HasExited: false }) work.Kill(true); } catch { }
+            // The output handlers can still be draining after the workload exits: give them a moment, then close the
+            // log. A line that arrives later is dropped instead of written to a disposed writer.
+            try { work?.WaitForExit(TimeSpan.FromSeconds(5)); } catch { }
+            log?.Dispose();
+            work?.Dispose();
             if (eppE is uint re) Power.PowerControl.SetEpp(true, re, false);
             if (eppP is uint rp) Power.PowerControl.SetEpp(true, rp, true);
         }
@@ -133,7 +138,7 @@ public static class SustainedBenchRunner
     {
         string? script = Diagnostics.PerfTest.FindGpuScript();
         if (script is null) { progress("tools/gpu_load.py not found: GEMM skipped"); return null; }
-        var psi = new ProcessStartInfo("wsl.exe") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true };
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wsl.exe")) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { "-d", Diagnostics.PerfTest.WslDistro, "--cd", "/tmp", "--", Diagnostics.PerfTest.WslPython, "-", ((int)(minutes * 60) + 30).ToString(CultureInfo.InvariantCulture) })
             psi.ArgumentList.Add(a);
         var py = Process.Start(psi)!;
@@ -150,4 +155,30 @@ public static class SustainedBenchRunner
     }
 
     static string Sanitize(string s) => new(s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-').ToArray());
+
+    /// <summary>
+    /// The workload's output file. Lines arrive on thread-pool threads, possibly after the process has exited, so
+    /// writes and closing share a lock and a write after closing is ignored instead of throwing.
+    /// </summary>
+    internal sealed class WorkloadLog(string path) : IDisposable
+    {
+        readonly StreamWriter _writer = new(path) { AutoFlush = true };
+        bool _closed;
+
+        public void Write(string? line)
+        {
+            if (line is null) return;
+            lock (_writer) { if (!_closed) _writer.WriteLine(line); }
+        }
+
+        public void Dispose()
+        {
+            lock (_writer)
+            {
+                if (_closed) return;
+                _closed = true;
+                _writer.Dispose();
+            }
+        }
+    }
 }

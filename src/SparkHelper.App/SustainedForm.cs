@@ -309,7 +309,8 @@ internal sealed class SustainedForm : Form
             try
             {
                 Directory.CreateDirectory(SustainedRecorder.Folder);
-                System.Diagnostics.Process.Start("explorer.exe", SustainedRecorder.Folder);
+                // Opened through the shell, like the settings data folder: no executable is looked up by bare name.
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(SustainedRecorder.Folder) { UseShellExecute = true });
             }
             catch (Exception ex) { Status(ex.Message); }
         }, "Opens the folder with the recorded samples, benchmark summaries and exported diagnostics.");

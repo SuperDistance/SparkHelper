@@ -1073,6 +1073,24 @@ public class BenchSummaryTests
 public class RecorderTests
 {
     [Fact]
+    public void WorkloadLog_IgnoresLinesThatArriveAfterItIsClosed()
+    {
+        string dir = Directory.CreateTempSubdirectory("sh-workload-").FullName;
+        try
+        {
+            string path = Path.Combine(dir, "workload.log");
+            var log = new SustainedBenchRunner.WorkloadLog(path);
+            log.Write("first");
+            log.Write(null);   // end of stream
+            log.Dispose();
+            log.Write("late line");   // an output handler still draining: dropped, no ObjectDisposedException
+            log.Dispose();
+            Assert.Equal(["first"], File.ReadAllLines(path));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void OlderHeaderStartsANewFile()
     {
         string dir = Path.Combine(Path.GetTempPath(), "sh-rec-" + Guid.NewGuid().ToString("N"));

@@ -106,11 +106,13 @@ public static class PerfTest
         {
             // The script is piped over stdin ("python -") instead of passed as /mnt/c/... path: WSL does not see every
             // Windows folder (e.g. it could not see %LOCALAPPDATA%\shb from an elevated run), and paths may contain spaces.
-            var psi = new ProcessStartInfo("wsl.exe")
+            // System32 by full path: perftest switches modes and can run elevated, and a bare name is looked up in the
+            // application folder first.
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wsl.exe"))
             {
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true,
             };
-            foreach (var a in new[] { "-d", WslDistro, "-u", "root", "--cd", "/tmp", "--", WslPython, "-", (seconds + 8).ToString(CultureInfo.InvariantCulture) })
+            foreach (var a in new[] { "-d", WslDistro, "--cd", "/tmp", "--", WslPython, "-", (seconds + 8).ToString(CultureInfo.InvariantCulture) })
                 psi.ArgumentList.Add(a);
             py = Process.Start(psi)!;
             await py.StandardInput.WriteAsync(await File.ReadAllTextAsync(gpuScript, ct));

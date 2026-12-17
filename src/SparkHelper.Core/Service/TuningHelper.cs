@@ -343,9 +343,13 @@ public static class TuningHelper
         return result;
     }
 
+    /// <summary>
+    /// Runs schtasks.exe from System32 by full path. Install and uninstall run elevated, possibly from a portable,
+    /// user-writable folder, and a bare name is looked up in the application folder first.
+    /// </summary>
     static (int Code, string Output) Schtasks(params string[] args)
     {
-        var psi = new ProcessStartInfo("schtasks.exe") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe")) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
