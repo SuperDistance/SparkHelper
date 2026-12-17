@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SparkHelper: G-Helper-style tool for RTX Spark (N1X) laptops</title>
+<meta name="description" content="Free, open-source tray app for NVIDIA RTX Spark (N1X) laptops on Windows on Arm: full GPU power through long AI jobs, and up to 3× longer on battery.">
+<link rel="canonical" href="https://superdistance.github.io/SparkHelper/">
+<meta name="theme-color" content="#0e1013">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="logo-512.png" type="image/png" sizes="512x512">
+<link rel="apple-touch-icon" href="logo-512.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SparkHelper">
+<meta property="og:title" content="SparkHelper: your RTX Spark laptop as a 24/7 local AI node">
+<meta property="og:description" content="Sustained GPU performance, three self-switching power profiles and live watts for NVIDIA RTX Spark (N1X) laptops on Windows on Arm. Free and open source.">
+<meta property="og:url" content="https://superdistance.github.io/SparkHelper/">
+<meta property="og:image" content="https://superdistance.github.io/SparkHelper/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="SparkHelper logo with the line: Your RTX Spark laptop as a 24/7 local AI node">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "SparkHelper",
+  "description": "G-Helper-style tray app and CLI for NVIDIA RTX Spark (N1X) laptops on Windows on Arm: sustained GPU performance, self-switching power profiles, live CPU, GPU and system watts.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 11 on Arm (Arm64)",
+  "softwareVersion": "0.3.6",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://superdistance.github.io/SparkHelper/",
+  "downloadUrl": "https://github.com/SuperDistance/SparkHelper/releases/latest",
+  "codeRepository": "https://github.com/SuperDistance/SparkHelper",
+  "image": "https://superdistance.github.io/SparkHelper/screenshot.png",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Is there a G-Helper for RTX Spark laptops?",
+      "acceptedAnswer": { "@type": "Answer", "text": "SparkHelper is a G-Helper-style tray app for NVIDIA RTX Spark (N1X) laptops on Windows on Arm. It runs natively on Arm64, manages power profiles, shows live CPU, GPU and system watts, and on the HP OmniBook X 14 keeps the GPU at full power through long jobs. It installs no kernel driver and no Windows service." } },
+    { "@type": "Question", "name": "Why does the GPU of my RTX Spark laptop drop to about 28 W during long jobs?",
+      "acceptedAnswer": { "@type": "Answer", "text": "On the HP OmniBook X 14 the firmware lowers the SoC power limit a few minutes into a load, from about 80 W to 45 W, and the GPU follows it from about 57 W to 28 W. It is a timed power policy, not heat. Re-sending HP's thermal-profile command restarts the full budget, which SparkHelper does automatically under temperature guards." } },
+    { "@type": "Question", "name": "Can I set a TDP limit or undervolt the NVIDIA N1X?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Not today. NVIDIA's driver offers no power limit or voltage control for the N1X, and Windows has none either. SparkHelper uses CPU and GPU clock caps, Windows power settings and firmware modes instead, and will add power limits and undervolting once the driver supports them." } },
+    { "@type": "Question", "name": "Which laptops does SparkHelper support?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Profiles, clock caps and sensors work on any RTX Spark laptop running Windows 11 on Arm. Sustained performance needs a provider for the laptop model; the HP OmniBook X 14-ks000 on BIOS F.06 is validated. What is known about ASUS, MSI, Lenovo and Microsoft models is collected in issue 3 on GitHub." } },
+    { "@type": "Question", "name": "Does SparkHelper collect data or install a driver?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. There is no telemetry, no kernel driver and no Windows service. GPU clock caps and firmware writes go through an optional tuning helper, a scheduled task you approve once. The only network request is the update check against GitHub, which can be turned off." } }
+  ]
+}
+</script>
+<style>
+:root{--bg:#0e1013;--panel:#171a1f;--line:#262b33;--text:#eceef1;--dim:#9aa1ab;--mint:#3fe0a8;--mint-ink:#08251a;--ember:#ff6b4a;--sky:#5aa9ff;--warn:#ffb347;color-scheme:dark}
+@media (prefers-color-scheme:light){:root{--bg:#f7f8f9;--panel:#ffffff;--line:#e2e5e9;--text:#15181c;--dim:#5b636e;--mint:#0f8f68;--mint-ink:#ffffff;--warn:#9a5b00;color-scheme:light}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--mint)}
+img{max-width:100%;height:auto;display:block}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+header.top{display:flex;align-items:center;justify-content:space-between;padding:18px 0}
+header.top .brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--text);text-decoration:none;font-size:18px}
+header.top nav a{color:var(--dim);text-decoration:none;margin-left:20px;font-size:15px}
+header.top nav a:hover{color:var(--text)}
+.hero{display:grid;grid-template-columns:1.25fr .75fr;gap:48px;align-items:center;padding:40px 0 56px}
+.hero h1{font-size:clamp(32px,4.6vw,52px);line-height:1.1;margin:0 0 18px;letter-spacing:-.02em}
+.hero p.lead{font-size:19px;color:var(--dim);margin:0 0 28px}
+.hero .shot{border-radius:14px;border:1px solid var(--line);box-shadow:0 24px 60px rgba(0,0,0,.35);max-height:620px;width:auto;margin-left:auto}
+.btns{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-block;padding:12px 20px;border-radius:10px;font-weight:600;text-decoration:none;border:1px solid var(--line);color:var(--text)}
+.btn.primary{background:var(--mint);border-color:var(--mint);color:var(--mint-ink)}
+.small{font-size:14px;color:var(--dim);margin-top:14px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:0 0 72px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+.stat b{display:block;font-size:28px;line-height:1.2;letter-spacing:-.01em}
+.stat span{color:var(--dim);font-size:14px}
+section{padding:8px 0 64px}
+section h2{font-size:30px;line-height:1.2;margin:0 0 14px;letter-spacing:-.01em}
+section p{max-width:72ch}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:start}
+table{border-collapse:collapse;width:100%;margin:18px 0;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600}
+.panelimg{border-radius:12px;border:1px solid var(--line)}
+.note{border-left:3px solid var(--warn);background:var(--panel);padding:14px 18px;border-radius:0 10px 10px 0;margin:20px 0;max-width:80ch}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}
+.card h3{margin:0 0 6px;font-size:17px}
+.card p{margin:0;color:var(--dim);font-size:15px}
+ol.steps{padding-left:22px}
+ol.steps li{margin:8px 0}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:10px 0}
+summary{cursor:pointer;font-weight:600}
+details p{margin:10px 0 0;color:var(--dim)}
+code{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:.92em;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+footer{border-top:1px solid var(--line);padding:28px 0 48px;color:var(--dim);font-size:14px}
+@media (max-width:860px){.hero,.two{grid-template-columns:1fr}.hero .shot{margin:0 auto;max-height:520px}.stats{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}header.top nav a{margin-left:12px}}
+@media (max-width:600px){header.top nav a:not(:last-child){display:none}.wrap{padding:0 18px}table{font-size:14px}th,td{padding:8px 6px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="./"><img src="logo.svg" width="32" height="32" alt="">SparkHelper</a>
+  <nav><a href="#sustained">Sustained performance</a><a href="#profiles">Profiles</a><a href="#faq">FAQ</a><a href="https://github.com/SuperDistance/SparkHelper">GitHub</a></nav>
+</header>
+
+<main>
+<div class="hero">
+  <div>
+    <h1>Turn your RTX Spark laptop into a 24/7 local AI node</h1>
+    <p class="lead">SparkHelper keeps an NVIDIA RTX Spark (N1X) laptop at full GPU power through long AI jobs, and makes a charge last up to 3× longer on battery. A G-Helper-style tray app, native on Windows on Arm.</p>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/SuperDistance/SparkHelper/releases/latest">Download for Windows Arm64</a>
+      <a class="btn" href="https://github.com/SuperDistance/SparkHelper">View on GitHub</a>
+    </div>
+    <p class="small">Free and open source (MIT) · no kernel driver · no Windows service · no telemetry</p>
+  </div>
+  <img class="shot" src="screenshot.png" width="815" height="1275" alt="SparkHelper dashboard with three power profiles, live CPU, GPU and system watts, sustained performance armed, and unified memory.">
+</div>
+
+<div class="stats" aria-label="Measured results on an HP OmniBook X 14">
+  <div class="stat"><b>28.7 → 49 W</b><span>GPU power after 10 minutes of load, stock firmware vs sustained performance</span></div>
+  <div class="stat"><b>+33–65 %</b><span>long-run throughput: 49 → 65–81 TFLOPS in fp16 matrix runs</span></div>
+  <div class="stat"><b>31 → 10 W</b><span>light-use draw on battery, Performance vs Battery Saver</span></div>
+  <div class="stat"><b>2.6 → 7.9 h</b><span>estimated runtime from a 79.6 Wh battery</span></div>
+</div>
+
+<section id="sustained">
+  <h2>Full power for as long as the job runs</h2>
+  <div class="two">
+    <div>
+      <p>RTX Spark laptops are tuned for short bursts. On the HP OmniBook X 14 the firmware gives the chip its full budget for about two minutes, then steps it down: eight minutes into a load the GPU has gone from 57 W to 28.7 W, even as the chip cools. It is a timed power policy, not heat.</p>
+      <p>Re-sending HP's own thermal-profile command restarts the full budget. SparkHelper watches for the decline while the GPU is busy and re-sends the command, paced and under temperature guards, in user space.</p>
+      <table>
+        <thead><tr><th>After the first 10 minutes, on AC</th><th>Stock</th><th>Sustained</th></tr></thead>
+        <tbody>
+          <tr><td>GPU power, fp16 matrix benchmark</td><td>28.7 W</td><td>~49 W</td></tr>
+          <tr><td>Throughput in the same runs</td><td>49 TFLOPS</td><td>65–81 TFLOPS</td></tr>
+          <tr><td>GPU power, three weeks of LLM serving</td><td>24 W median</td><td>42 W median</td></tr>
+        </tbody>
+      </table>
+      <div class="note"><b>Experimental.</b> Holding the full budget keeps the chip in the high 80s to low 90s °C with loud fans, and relies on an undocumented firmware command. Guards pause it at 92 °C SoC or 45 °C battery, it only runs on AC, and it stays off until you approve it. Use the laptop's own charger.</div>
+    </div>
+    <img class="panelimg" src="sustained.png" width="1494" height="1604" loading="lazy" alt="Sustained performance window: automatic firmware writes armed, live readings, recovery activity, load test buttons and a 30-minute history of GPU and CPU watts.">
+  </div>
+</section>
+
+<section id="profiles">
+  <h2>Three profiles that switch themselves</h2>
+  <p>Give AC and battery a profile each, and SparkHelper applies it when you plug in or unplug: Windows power mode, CPU and GPU clock caps, energy preference and cooling policy together, not just the power slider. <b>On battery, pick Efficient</b>: it matched Performance under every full load we tested, at about half the draw in light use.</p>
+  <table>
+    <thead><tr><th>You want</th><th>Profile</th><th>Measured on battery</th></tr></thead>
+    <tbody>
+      <tr><td>Full speed while plugged in</td><td>Performance</td><td>No caps. 31 W in light use (~2.6 hours).</td></tr>
+      <tr><td>Full speed under load, half the idle draw</td><td><b>Efficient</b></td><td>100–106 % of Performance under full CPU, GPU and LLM loads. 16 W in light use (~4.9 hours).</td></tr>
+      <tr><td>The longest runtime</td><td>Battery Saver</td><td>10 W in light use (~7.9 hours). 56–75 % of the speed under load.</td></tr>
+    </tbody>
+  </table>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="chart-efficiency-dark.svg">
+    <img src="chart-efficiency-light.svg" width="760" height="370" loading="lazy" alt="Bar chart of what a charge buys relative to Performance: estimated light-use runtime 2.6, 4.9 and 7.9 hours for Performance, Efficient and Battery Saver.">
+  </picture>
+</section>
+
+<section id="features">
+  <h2>Made for long unattended runs</h2>
+  <div class="cards">
+    <div class="card"><h3>Every watt on screen</h3><p>CPU, GPU and whole-laptop draw, SoC temperature and the exact limit holding the GPU back, in the dashboard, a floating ball or <code>spark.exe</code>.</p></div>
+    <div class="card"><h3>Crash guards</h3><p>Keeps Windows away from the screen-wake and standby transitions that crash this chip under GPU load (bug checks 0x19C and 0x14F).</p></div>
+    <div class="card"><h3>GPU first</h3><p>While the GPU is busy, the CPU drops to its most efficient setting, so the GPU gets more of the power budget the two share. Works on every RTX Spark laptop.</p></div>
+    <div class="card"><h3>Quiet background apps</h3><p>One switch keeps OneDrive in Windows Efficiency mode; on the test laptop a busy sync cost about 15 W.</p></div>
+    <div class="card"><h3>Unified memory planner</h3><p>How much of the shared memory to reserve for the GPU for a game or a local model.</p></div>
+    <div class="card"><h3>Built-in load tests and CLI</h3><p>Stress CPU, GPU or both to compare tuning, and script everything from a terminal with JSON output.</p></div>
+  </div>
+  <img class="panelimg" style="margin-top:24px" src="settings.png" width="1452" height="1268" loading="lazy" alt="Tuning and settings window: CPU sliders, boost, frequency cap, GPU clock cap, cooling policy, firmware thermal preset and system switches, each with an info icon.">
+</section>
+
+<section id="how">
+  <h2>How it works</h2>
+  <p>The N1X cannot be undervolted, and neither NVIDIA's driver nor Windows exposes a power or TDP limit for it. SparkHelper uses the three interfaces that are left:</p>
+  <ul>
+    <li><b>Windows</b> for the profiles: power mode, CPU clock cap and energy preference, boost and cooling policy. No administrator rights needed.</li>
+    <li><b>The NVIDIA driver</b> for the GPU: watts, clocks, temperatures, throttle reasons and the GPU clock cap.</li>
+    <li><b>The laptop's firmware</b> for thermal presets and sustained performance, through a provider per model. The HP OmniBook X 14 is the first.</li>
+  </ul>
+  <p>GPU clock caps and firmware writes go through an optional tuning helper, a scheduled task you approve once. <b>Restore Windows defaults</b> undoes everything. Power limits and undervolting will be added once NVIDIA's driver supports them.</p>
+</section>
+
+<section id="start">
+  <h2>Get started</h2>
+  <ol class="steps">
+    <li>Download <code>SparkHelper-&lt;version&gt;-win-arm64.zip</code> from the <a href="https://github.com/SuperDistance/SparkHelper/releases/latest">latest release</a> and extract it to a folder you keep.</li>
+    <li>Open <code>SparkHelper.exe</code>. It is not code-signed, so Windows may show <i>Windows protected your PC</i>: choose <b>More info → Run anyway</b>.</li>
+    <li>Pick a profile. A short welcome shows the rest; updates install from inside the app.</li>
+  </ol>
+  <p>Requires Windows 11 on Arm and an NVIDIA RTX Spark (N1X) laptop. Developed and measured on the HP OmniBook X 14-ks000; profiles and sensors work on any RTX Spark laptop. Own an ASUS, MSI, Lenovo, Microsoft or other N1X laptop? <a href="https://github.com/SuperDistance/SparkHelper/issues/3">Help bring sustained performance to it.</a></p>
+</section>
+
+<section id="faq">
+  <h2>Questions</h2>
+  <details><summary>Is there a G-Helper for RTX Spark laptops?</summary><p>SparkHelper is a G-Helper-style tray app for NVIDIA RTX Spark (N1X) laptops on Windows on Arm. It runs natively on Arm64, manages power profiles, shows live CPU, GPU and system watts, and on the HP OmniBook X 14 keeps the GPU at full power through long jobs. It installs no kernel driver and no Windows service.</p></details>
+  <details><summary>Why does the GPU of my RTX Spark laptop drop to about 28 W during long jobs?</summary><p>On the HP OmniBook X 14 the firmware lowers the SoC power limit a few minutes into a load, from about 80 W to 45 W, and the GPU follows it from about 57 W to 28 W. It is a timed power policy, not heat. Re-sending HP's thermal-profile command restarts the full budget, which SparkHelper does automatically under temperature guards.</p></details>
+  <details><summary>Can I set a TDP limit or undervolt the NVIDIA N1X?</summary><p>Not today. NVIDIA's driver offers no power limit or voltage control for the N1X, and Windows has none either. SparkHelper uses CPU and GPU clock caps, Windows power settings and firmware modes instead, and will add power limits and undervolting once the driver supports them.</p></details>
+  <details><summary>Which laptops does SparkHelper support?</summary><p>Profiles, clock caps and sensors work on any RTX Spark laptop running Windows 11 on Arm. Sustained performance needs a provider for the laptop model; the HP OmniBook X 14-ks000 on BIOS F.06 is validated. What is known about ASUS, MSI, Lenovo and Microsoft models is collected in <a href="https://github.com/SuperDistance/SparkHelper/issues/3">issue 3</a>.</p></details>
+  <details><summary>Does SparkHelper collect data or install a driver?</summary><p>No. There is no telemetry, no kernel driver and no Windows service. GPU clock caps and firmware writes go through an optional tuning helper, a scheduled task you approve once. The only network request is the update check against GitHub, which can be turned off.</p></details>
+  <p>More in the <a href="https://github.com/SuperDistance/SparkHelper/blob/main/docs/FAQ.md">full FAQ</a>, the <a href="https://github.com/SuperDistance/SparkHelper/blob/main/docs/CLI.md">CLI reference</a> and the <a href="https://github.com/SuperDistance/SparkHelper/blob/main/docs/SUSTAINED.md">sustained-performance write-up</a>.</p>
+</section>
+</main>
+
+<footer>
+  <p>SparkHelper is free software under the <a href="https://github.com/SuperDistance/SparkHelper/blob/main/LICENSE">MIT license</a>. LLM numbers were measured with <a href="https://github.com/SuperDistance/basalt-rtx-spark">Basalt</a>, an inference engine for RTX Spark laptops. The firmware decline and its reset were first worked out in <a href="https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1521">NVIDIA/open-gpu-kernel-modules issue 1521</a>.</p>
+  <p>Not affiliated with NVIDIA, HP, ASUS or Microsoft. NVIDIA, RTX and RTX Spark are trademarks of NVIDIA Corporation; other names belong to their owners.</p>
+</footer>
+</div>
+</body>
+</html>

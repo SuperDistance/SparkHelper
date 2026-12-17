@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/Windows%2011-Arm64-0078D4" alt="Windows 11 on Arm64">
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license"></a>
+  <a href="https://superdistance.github.io/SparkHelper/"><img src="https://img.shields.io/badge/website-superdistance.github.io-3fe0a8" alt="Website"></a>
 </p>
 
 <p align="center">

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://superdistance.github.io/SparkHelper/sitemap.xml
