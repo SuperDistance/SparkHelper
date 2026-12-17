@@ -14,6 +14,8 @@ using SparkHelper.Core.Power;
 using SparkHelper.Core.Sensors;
 using SparkHelper.Core.Update;
 
+// Before any P/Invoke: native libraries come from System32 only (the tuning helper runs elevated).
+SparkHelper.Core.Native.SystemLibraries.Protect(typeof(Program).Assembly);
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 var a = args.Select(x => x.Trim()).ToList();
 string cmd = a.Count > 0 ? a[0].ToLowerInvariant() : "status";
@@ -88,7 +90,8 @@ catch (Exception e)
 
 static string UnknownCommand(string name)
 {
-    string[] commands = ["status", "monitor", "mode", "profile", "cpu", "lid", "battery-boost", "memory", "probe", "fan", "stress", "powertest", "perftest",
+    // Every command in 'spark help'. "apply-tuning" is left out on purpose: the scheduled task runs it, people do not.
+    string[] commands = ["status", "monitor", "mode", "profile", "cpu", "lid", "battery-boost", "memory", "probe", "fan", "stress", "load", "powertest", "perftest",
         "draintest", "events", "tune", "service", "auto", "gpu-clock", "restore", "selftest", "help", "settings", "sustained", "undervolt", "efficiency", "update"];
     string hint = CliText.Suggest(name, commands) is string near ? $" Did you mean 'spark {near}'?" : "";
     return $"Unknown command '{name}'.{hint} Run 'spark help' for the list of commands.";

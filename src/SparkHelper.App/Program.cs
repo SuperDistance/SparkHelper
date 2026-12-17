@@ -23,6 +23,8 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // Before any P/Invoke: native libraries come from System32 only (this mode can run elevated, see below).
+        Core.Native.SystemLibraries.Protect(typeof(Program).Assembly);
         int eb = Array.IndexOf(args, "--export-brand");
         if (eb >= 0) { Branding.ExportAll(eb + 1 < args.Length ? args[eb + 1] : "brand"); return; }
 
