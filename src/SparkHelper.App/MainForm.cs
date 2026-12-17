@@ -811,7 +811,7 @@ internal sealed partial class MainForm : Form
         _tips.SetToolTip(_profileResult, _profileResult.Text);
     }
 
-    static string ProfileSummary(IReadOnlyList<ProfileApplyStep> steps)
+    internal static string ProfileSummary(IReadOnlyList<ProfileApplyStep> steps)
     {
         var pending = steps.Where(step => step.Status != ProfileStepStatus.Applied).ToArray();
         if (pending.Length == 0) return "Profile applied";
@@ -954,7 +954,12 @@ internal sealed partial class MainForm : Form
                 case "alt": mods |= 0x1; break;
                 case "shift": mods |= 0x4; break;
                 case "win": mods |= 0x8; break;
-                default: if (!Enum.TryParse(part, true, out key)) return null; break;
+                // A digit is the key on the top row ("Ctrl+Alt+1"). Enum.TryParse would read "1" as the numeric value of Keys
+                // (1 is the left mouse button) and also accepts "-1", "0x41" and "A,B": only key names are taken.
+                case [var digit] when char.IsAsciiDigit(digit): key = Keys.D0 + (digit - '0'); break;
+                default:
+                    if (!char.IsAsciiLetter(part[0]) || !part.All(char.IsAsciiLetterOrDigit) || !Enum.TryParse(part, true, out key)) return null;
+                    break;
             }
         }
         return key == Keys.None ? null : (mods, (uint)key);

@@ -264,7 +264,7 @@ internal sealed class UpdateForm : Form
         s = Regex.Replace(s, @"\[([^\]]+)\]\([^)]*\)", "$1");
         s = Regex.Replace(s, @"(\*\*|__)(.+?)\1", "$2");
         s = Regex.Replace(s, @"`([^`]*)`", "$1");
-        s = Regex.Replace(s, @"(?m)^#{1,6}\s*", "");
+        s = Regex.Replace(s, @"(?m)^#{1,6}(?:[ \t]+|$)", "");   // a heading mark is followed by a space: "#42" stays
         s = Regex.Replace(s, @"(?m)^(\s*)[-*]\s+", "$1•  ");
         return s.Trim().Replace("\n", "\r\n");
     }
