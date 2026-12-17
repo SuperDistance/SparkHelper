@@ -339,6 +339,13 @@ internal sealed class AdvancedForm : Form
     }
 
     /// <summary>
+    /// How far below a label's top its 15-unit "i" starts, so the circle's centre sits on the middle of the label's
+    /// letters (between the top of a capital and the baseline). Measured on screen: 2 for the 9 pt titles, 0 for the
+    /// 8 pt ones.
+    /// </summary>
+    static int InfoOffset(Font font) => font.SizeInPoints >= 8.75f ? 2 : 0;
+
+    /// <summary>
     /// Puts an "i" after an option's label. Hovering or clicking it shows the option's description, the same text a
     /// screen reader gets from the option itself.
     /// </summary>
@@ -351,7 +358,7 @@ internal sealed class AdvancedForm : Form
         title.Width = Math.Min(title.Width, text + 8);
         string description = Theme.Wrap(option.AccessibleDescription);
         var dot = Add(new InfoDot { AccessibleName = $"About {option.AccessibleName ?? title.Text}", AccessibleDescription = option.AccessibleDescription },
-            title.Right, title.Top + 1, 15, 15);
+            title.Right, title.Top + InfoOffset(title.Font), 15, 15);
         dot.Click += (_, _) => _tips.Show(description, dot, dot.Width + 6, 0, _tips.AutoPopDelay);
     }
 

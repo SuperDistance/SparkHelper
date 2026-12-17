@@ -4,6 +4,12 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-16
+
+### Fixed
+
+- **The "i" icons in Tuning & settings were off-centre.** The letter sat left of the circle's middle, and the icon sat about one unit above its label's text on the larger labels and one below on the smaller ones. The letter is now drawn around the circle's centre, and the icon lines up with the middle of the label's letters.
+
 ### Changed
 
 - **README.** Shorter, and it leads with what the tool is for: a laptop that runs as an always-on local AI node when plugged in, and lasts longer on battery. The welcome dialog's picture is gone, the per-profile settings table is folded away, and the screenshots are at full resolution.

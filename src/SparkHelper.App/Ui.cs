@@ -32,15 +32,20 @@ internal static class Theme
 
     public static float S(Control c) => c.DeviceDpi / 96f;
 
-    /// <summary>The "i" in a circle that marks a setting whose description shows on hover.</summary>
+    /// <summary>
+    /// The "i" in a circle that marks a setting whose description shows on hover. The letter is drawn as a dot and a
+    /// stem around the circle's centre: as text it sat wherever the font's side bearings put it, visibly off-centre.
+    /// </summary>
     public static void DrawInfo(Graphics g, RectangleF r, Color color, float s)
     {
         using var pen = new Pen(color, 1.1f * s);
         g.DrawEllipse(pen, r);
-        using var font = new Font("Segoe UI Semibold", 7.25f);
         using var brush = new SolidBrush(color);
-        g.DrawString("i", font, brush, new RectangleF(r.X + 0.5f * s, r.Y + 0.5f * s, r.Width, r.Height),
-            new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+        float d = r.Width, cx = r.X + d / 2, cy = r.Y + d / 2;
+        float stem = Math.Max(1.2f * s, d * 0.11f), dot = stem * 1.25f;
+        // The letter spans 0.30 d above and below the centre: dot on top, a gap, then the stem.
+        g.FillEllipse(brush, cx - dot / 2, cy - d * 0.30f, dot, dot);
+        g.FillRectangle(brush, cx - stem / 2, cy - d * 0.30f + dot + d * 0.07f, stem, d * 0.60f - dot - d * 0.07f);
     }
 
     public static void StyleAction(ButtonBase button)
