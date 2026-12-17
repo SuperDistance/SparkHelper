@@ -1,6 +1,6 @@
 # Research notes
 
-Findings from the HP OmniBook X 14-ks000 (BIOS F.05, NVIDIA driver 617.21 → 621.24, Windows 11 Home 28000, ARM64).
+Findings from the HP OmniBook X 14-ks000 (BIOS F.05, later F.06, NVIDIA driver 617.21 → 621.24, Windows 11 Home 28000, ARM64).
 
 ## 1. What the hardware exposes (no admin)
 
@@ -16,7 +16,7 @@ Findings from the HP OmniBook X 14-ks000 (BIOS F.05, NVIDIA driver 617.21 → 62
 | NVML clock-event bit `0x400` | not in public headers; set whenever `nvidia-smi` prints "Reliability: Active" |
 | DXGI `IDXGIAdapter3` | dedicated = carve-out (62.5 GiB), shared = 47.9 GiB, local budget ≈ 109.7 GiB |
 | Power overlays (`PowerSetActiveOverlayScheme`) | work; **ignored while Energy Saver is on** (`EnergySaverState=1`) |
-| HP BIOS WMI (`root\HP\InstrumentedBIOS`, `root\wmi hpCpsPub*`, `hpqBIntM`) | present, **access denied without admin**; not explored further (no documented fan/power commands) |
+| HP BIOS WMI (`root\HP\InstrumentedBIOS`, `root\wmi hpCpsPub*`, `hpqBIntM`) | present, **access denied without admin**. Explored later with an elevated helper: the thermal-profile command (`0x4C`) is what the HP thermal presets send, see [Fan control](FAN.md) |
 | NVIDIA app MCP (`127.0.0.1:13508/mcp`, advertised in `%LOCALAPPDATA%\NVIDIA Corporation\NVIDIA App\McpServer\server.json`) | 12 tools: overlay, games, driver, game presets, Battery Boost / Whisper Mode. No memory, fan or power tools |
 
 ### ARM64 gotcha
@@ -316,21 +316,24 @@ A separate finding: on battery the first `SetGpuLockedClocks` after the GPU powe
 
 | G-Helper | SparkHelper |
 |---|---|
-| Silent/Balanced/Turbo with power limits + fan curves | Performance / Efficient / Battery Saver (EPP, CPU+GPU clock caps; no power limit/fan curve on N1X) |
+| Silent/Balanced/Turbo with power limits + fan curves | Performance / Efficient / Battery Saver (EPP, CPU+GPU clock caps, firmware thermal presets on HP; no power limit/fan curve on N1X) |
 | Auto-switch on AC/battery | ✅ (per-source memory) |
 | Auto screen refresh (60 Hz on battery) | ✅ opt-in (display transitions trigger driver stalls) |
 | Temperatures, battery status | ✅ + battery health, drain test, runtime estimate |
 | NVIDIA OC / undervolt | GPU clock cap (offsets locked 0..0 by driver) |
 | Metrics overlay | Hover ball (live bubble) |
 | Hotkeys | ✅ Ctrl+Alt+Shift+P cycles profiles |
-| Driver/BIOS updates | — (idea: SparkHelper self-update check) |
+| Driver/BIOS updates | SparkHelper updates itself from GitHub releases (in-app updater). Driver and BIOS updates are not handled. |
 | Charge limit, RGB, Anime Matrix, peripherals, GPU modes | ✗ OEM/dGPU-specific |
 
 ### Fan levers
 
 * ACPI **system cooling policy** (`SYSCOOLPOL`, per power scheme, no admin): Windows default Active on AC, Passive on battery.
-  Turbo now sets Active on both (fan ramps before CPU throttling on battery too); Silent sets Passive.
+  Turbo now sets Active on both (fan ramps before CPU throttling on battery too); Silent sets Passive. (Profile names
+  of that time; they became Performance, Efficient and Battery Saver.)
 * (OEM-specific, not shipped) HP BIOS **Fan Always On** via `SetBIOSSetting`. Removed to keep SparkHelper vendor-neutral.
+* Later: firmware **thermal presets** through a provider, which on the HP OmniBook is the HP BIOS WMI thermal-profile
+  command. They select one of the firmware's own fan and power tables. [Fan control](FAN.md)
 * No fan curve / RPM interface exists on this model.
 
 ## 4. Case studies
@@ -353,7 +356,7 @@ The goal: a G-Helper for RTX Spark laptops, one native Windows on Arm tray app t
 - [ ] Power budget: hold total draw under a target with the GPU clock cap. [Design](POWER-BUDGET.md)
 - [ ] Providers for other makers' laptops. [Guide](THERMAL-PROVIDERS.md)
 - [x] Firmware allocation info (read-only, via NVIDIA app console.log).
-- [ ] Verify the console.log format against a real entry (open System — Advanced once).
+- [x] Verified the console.log format against a real entry (NVIDIA app 11.0.9.588, 2026-11-21); a unit test uses it.
 - [ ] Ask NVIDIA (feedback / forum) for MCP tools: GPU memory allocation get/set, perf stats incl. CPU power, fan settings.
 - [x] Elevated one-shot HP BIOS WMI inventory (read-only) to look for thermal-profile settings.
 - [x] Elevated tuning helper via Task Scheduler (logon + resume + on-demand), like G-Helper.
@@ -366,4 +369,3 @@ The goal: a G-Helper for RTX Spark laptops, one native Windows on Arm tray app t
 - [ ] Localization.
 - [x] Battery-drain comparison of the profiles (needs an unplugged run: `spark powertest`).
 - [ ] Per-process GPU memory (gputaskman approach).
-- [x] Auto-switch modes on AC/battery change.
