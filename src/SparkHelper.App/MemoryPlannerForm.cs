@@ -9,6 +9,7 @@ internal sealed class MemoryPlannerForm : Form
 {
     readonly MemoryReport _m;
     readonly AllocationView _fw;
+    readonly ToolTip _tips = Theme.NewToolTip();
     readonly ComboBox _preset = new() { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Workload" };
     readonly NumericUpDown _custom = new() { Minimum = 1, Maximum = 128, Value = 24, AccessibleName = "GPU memory to plan for (GB)" };
     readonly NumericUpDown _os = new() { Minimum = 4, Maximum = 64, Value = 16, AccessibleName = "Keep for Windows (GB)" };
@@ -69,6 +70,13 @@ internal sealed class MemoryPlannerForm : Form
         ResumeLayout(true);
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        // The planner is created for each opening: its tooltip is not owned by any container, so release it here.
+        if (disposing) _tips.Dispose();
+        base.Dispose(disposing);
+    }
+
     void BuildUi()
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 4 };
@@ -107,7 +115,7 @@ internal sealed class MemoryPlannerForm : Form
         _preset.Items.Add("Custom");
         _preset.SelectedIndex = 0;
         _os.Value = Math.Clamp((decimal)MemoryPlanner.DefaultOsReserveGB(installed), _os.Minimum, _os.Maximum);
-        Theme.NewToolTip().SetToolTip(_custom, Theme.Wrap(
+        _tips.SetToolTip(_custom, Theme.Wrap(
             "Dedicated GPU memory to plan for. It follows the selected workload; type a value to plan for your own."));
         layout.Controls.Add(inputs, 0, 0);
 

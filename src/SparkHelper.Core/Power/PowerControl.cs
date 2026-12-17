@@ -185,6 +185,9 @@ public static class PowerControl
         if (status != 0 || original == (uint)policy) return status;
         status = WriteIndex((uint)policy);
         if (status != 0) return status;
+        // Inside BeginBatch() the scope re-activates the scheme once at the end, as for every other setting; the
+        // activate-or-roll-back below is for a change on its own (the cooling policy picker).
+        if (_batchDepth > 0) { _batchDirty = true; return 0; }
         const uint ErrorRetry = 1237;
         status = ActiveScheme() == scheme ? Win32.PowerSetActiveScheme(IntPtr.Zero, ref scheme) : ErrorRetry;
         if (status != 0) WriteIndex(original);
