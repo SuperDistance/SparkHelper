@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * hp_ec_ffa - READ-ONLY explorer for the embedded controller (EC) of the HP OmniBook X 14 (NVIDIA RTX Spark N1X).
+ * hp_ec_ffa - explorer for the embedded controller (EC) of the HP OmniBook X 14 (NVIDIA RTX Spark N1X). Read-only by
+ * default; it can write only when loaded with allow_write=1 (see Safety below). Writing to the EC can leave a laptop
+ * unbootable and may void its warranty.
  *
  * The laptop's ACPI firmware (DSDT, \_SB.FFA0) reaches the EC through an FF-A secure-partition service:
  *   EC service      884a63a0-3285-4120-83aa-eec008a0a546   0x13 = read  [cmd][addr u32 LE][len]  (0x12 = write)

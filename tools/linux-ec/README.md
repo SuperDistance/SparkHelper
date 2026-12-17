@@ -19,10 +19,18 @@ result is `hp_ec_ffa.ko`.
 
 ## Risks, and what you do yourself
 
+- **Warning: writing to the embedded controller can leave a laptop unbootable and may void your warranty.** The EC runs
+  the fan, power and battery logic. A wrong write can stop the laptop from starting, and there may be no way to undo it
+  without the maker's service. The default mode only reads. Load the module with `allow_write=1` only if you accept
+  that risk, and use `poke` only on bytes you have analysed. Everything here is provided as is, with no warranty.
+
 - **BitLocker:** turning Secure Boot off changes the boot measurements, so Windows asks for the recovery key unless
   BitLocker is suspended first (steps 1–2).
-- **Linux on N1X laptops is community-only.** There are no public HP OmniBook X N1X reports. The stick may not boot or
-  may show only part of the RAM. Neither matters here. Bring a USB keyboard in case the built-in one doesn't work.
+- **Linux on N1X laptops is community-only.** The public Linux reports for the HP OmniBook X 14 so far describe the GPU
+  power decline (NVIDIA/open-gpu-kernel-modules issue 1521, see
+  [Sustained performance, section 1](../../docs/SUSTAINED.md#1-what-is-verified-where)). We know of no public report
+  of reading the EC on this laptop, which is what this folder is for. The stick may not boot or may show only part of
+  the RAM. Neither matters here. Bring a USB keyboard in case the built-in one doesn't work.
 - **Fan-table switching** uses the BIOS's exact sequence and values, the same thing SparkHelper does through HP's WMI
   in Windows. `ec_control.sh` stops the load and switches to the Performance table if any sensor reaches 95 °C. It
   always ends on Performance.
@@ -80,3 +88,8 @@ sudo insmod hp_ec_ffa.ko allow_write=1 write_ranges=0x5b0-0x5b0
 echo "0x5b0 0xc0" | sudo tee /sys/kernel/debug/hp_ec/poke     # watch /sys/kernel/debug/hp_ec/rpm
 echo 1 | sudo tee /sys/kernel/debug/hp_ec/restore             # put it back (also happens on rmmod and reboot)
 ```
+
+## Licence
+
+`hp_ec_ffa.c` is a Linux kernel module and is licensed GPL-2.0 (see its SPDX line and `MODULE_LICENSE`). The rest of
+the repository is under the MIT licence in the top-level `LICENSE` file.
