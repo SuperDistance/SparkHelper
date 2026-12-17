@@ -18,6 +18,8 @@
 param(
     [string]$Version,
     [switch]$SkipFramework,
+    # Only verify that the packaged documentation links resolve inside the package; build nothing.
+    [switch]$CheckOnly,
     [string]$Dotnet = 'dotnet',
     # Inside OneDrive the release zips (~1 GB per build) would be uploaded on every build: default to a local folder.
     [string]$OutputDirectory = $(if ((Split-Path $PSScriptRoot -Parent) -like '*\OneDrive*' -and $env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'SparkHelper-dev\dist' } else { Join-Path (Split-Path $PSScriptRoot -Parent) 'dist' })
@@ -36,6 +38,61 @@ if ($Version -cnotmatch "\Av?($versionNumber\.$versionNumber\.$versionNumber(?:-
     throw "Invalid release version '$Version'. Use 0.3.0 or v0.3.0, optionally with a suffix such as -rc.1."
 }
 $Version = $Matches[1]
+
+# The documentation shipped inside both ZIPs.
+$packageFiles = @(
+    'README.md', 'CHANGELOG.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md'
+    'assets/brand/logo.svg'
+    'docs/ARCHITECTURE.md', 'docs/CLI.md', 'docs/COMPATIBILITY.md', 'docs/FAQ.md', 'docs/FAN.md'
+    'docs/POWER-BUDGET.md', 'docs/RESEARCH.md', 'docs/SUSTAINED.md', 'docs/THERMAL-PROVIDERS.md', 'docs/UNDERVOLT.md'
+    'docs/images/screenshot.png', 'docs/images/settings.png', 'docs/images/sustained.png', 'docs/images/load-test.png'
+    'docs/images/chart-speed-light.svg', 'docs/images/chart-speed-dark.svg', 'docs/images/chart-draw-light.svg'
+    'docs/images/chart-draw-dark.svg', 'docs/images/chart-efficiency-light.svg', 'docs/images/chart-efficiency-dark.svg'
+    'tools/readme_charts.py'
+    'tools/gpu_load.py', 'tools/gpu_verify.py'
+    'tools/linux-ec/README.md'
+)
+# Every relative link or image in a packaged Markdown file must point at something that is in the package, otherwise the
+# link is dead inside an extracted release. Checked against the file list, before anything is built.
+function Test-PackageLinks([string]$Root, [string[]]$Files) {
+    $packaged = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $Files) {
+        $path = $file.Replace('\', '/')
+        [void]$packaged.Add($path)
+        while ($path.Contains('/')) { $path = $path.Substring(0, $path.LastIndexOf('/')); [void]$packaged.Add($path) }
+    }
+    $missing = foreach ($file in $Files | Where-Object { $_ -like '*.md' }) {
+        $fullPath = Join-Path $Root $file
+        if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { throw "Packaged file '$file' does not exist." }
+        $text = [IO.File]::ReadAllText($fullPath)
+        $text = [regex]::Replace($text, '(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*$', '')   # fenced code
+        $text = [regex]::Replace($text, '`[^`\r\n]*`', '')                                # inline code
+        $targets = @([regex]::Matches($text, '\]\(\s*(<[^>\r\n]*>|[^)\s]*)') | ForEach-Object { $_.Groups[1].Value.Trim('<', '>') }) +
+            @([regex]::Matches($text, '(?i)\b(?:href|src)\s*=\s*["'']([^"'']*)["'']') | ForEach-Object { $_.Groups[1].Value })
+        $directory = [IO.Path]::GetDirectoryName($file)
+        foreach ($target in $targets | Sort-Object -Unique) {
+            if ($target -eq '' -or $target.StartsWith('#') -or $target.StartsWith('//') -or $target -match '\A[A-Za-z][A-Za-z0-9+.-]*:') { continue }
+            $relative = [Uri]::UnescapeDataString(($target -split '[#?]')[0])
+            $parts = [Collections.Generic.List[string]]::new()
+            if (-not $relative.StartsWith('/') -and $directory) { $parts.AddRange([string[]]($directory.Replace('\', '/') -split '/')) }
+            $climbs = $false
+            foreach ($part in $relative.Replace('\', '/') -split '/') {
+                if ($part -eq '' -or $part -eq '.') { continue }
+                if ($part -eq '..') { if ($parts.Count -eq 0) { $climbs = $true; break }; $parts.RemoveAt($parts.Count - 1) }
+                else { $parts.Add($part) }
+            }
+            if ($climbs) { continue }   # leaves the repository, e.g. ../../issues
+            $resolved = $parts -join '/'
+            if ($resolved -ne '' -and -not $packaged.Contains($resolved)) { "$file -> $target (expected $resolved)" }
+        }
+    }
+    if ($missing) {
+        throw "Packaged Markdown links to files that are not in the package. Add them to `$packageFiles or fix the links:`n  " + ($missing -join "`n  ")
+    }
+}
+
+Test-PackageLinks $root $packageFiles
+if ($CheckOnly) { Write-Host "Package links OK ($($packageFiles.Count) files)."; return }
 
 $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $dist = [IO.Directory]::CreateDirectory($outputPath)
@@ -56,20 +113,23 @@ try {
         @{ Path = 'src/SparkHelper.App'; Exe = 'SparkHelper.exe' }
         @{ Path = 'src/SparkHelper.Cli'; Exe = 'spark.exe' }
     )
-    $packageFiles = @(
-        'README.md', 'CHANGELOG.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md'
-        'assets/brand/logo.svg'
-        'docs/ARCHITECTURE.md', 'docs/CLI.md', 'docs/COMPATIBILITY.md', 'docs/FAQ.md', 'docs/FAN.md'
-        'docs/RESEARCH.md', 'docs/SUSTAINED.md', 'docs/THERMAL-PROVIDERS.md', 'docs/UNDERVOLT.md'
-        'docs/images/screenshot.png', 'docs/images/sustained.png', 'docs/images/load-test.png'
-        'docs/images/chart-speed-light.svg', 'docs/images/chart-speed-dark.svg', 'docs/images/chart-draw-light.svg'
-        'docs/images/chart-draw-dark.svg', 'docs/images/chart-efficiency-light.svg', 'docs/images/chart-efficiency-dark.svg'
-        'tools/readme_charts.py'
-        'tools/gpu_load.py', 'tools/gpu_verify.py'
-    )
     $publishProperties = @(
         '-p:RuntimeIdentifier=win-arm64', '-p:PublishSingleFile=true', '-p:DebugType=none', "-p:Version=$Version"
     )
+
+    # Resolve the exact packs used by publish once (the same for every flavour), including installations with a custom NuGet cache.
+    $assetJson = & $Dotnet msbuild src/SparkHelper.App -nologo -v:q -clp:ErrorsOnly `
+        '-t:ResolveFrameworkReferences,ResolvePackageAssets' '-getItem:ResolvedRuntimePack,RuntimeCopyLocalItems' `
+        -p:Configuration=Release -p:SelfContained=true @publishProperties
+    if ($LASTEXITCODE -ne 0) {
+        $assetJson | Out-Host
+        throw 'Could not locate .NET redistribution notices.'
+    }
+    $assets = ($assetJson -join "`n" | ConvertFrom-Json).Items
+    $dotnetRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.NETCore.App').PackageDirectory
+    $desktopRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.WindowsDesktop.App').PackageDirectory
+    $management = $assets.RuntimeCopyLocalItems | Where-Object NuGetPackageId -EQ 'System.Management'
+    $managementPackage = $management.FullPath.Substring(0, $management.FullPath.Length - $management.PathInPackage.Length)
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archives = foreach ($f in $flavours) {
@@ -91,20 +151,7 @@ try {
             Copy-Item -LiteralPath $file -Destination $destination
         }
 
-        # Resolve the exact packs used by publish, including installations with a custom NuGet cache.
         if ($f.SelfContained -eq 'true') {
-            $assetJson = & $Dotnet msbuild src/SparkHelper.App -nologo -v:q -clp:ErrorsOnly `
-                '-t:ResolveFrameworkReferences,ResolvePackageAssets' '-getItem:ResolvedRuntimePack,RuntimeCopyLocalItems' `
-                -p:Configuration=Release -p:SelfContained=true @publishProperties
-            if ($LASTEXITCODE -ne 0) {
-                $assetJson | Out-Host
-                throw 'Could not locate .NET redistribution notices.'
-            }
-            $assets = ($assetJson -join "`n" | ConvertFrom-Json).Items
-            $dotnetRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.NETCore.App').PackageDirectory
-            $desktopRuntime = ($assets.ResolvedRuntimePack | Where-Object FrameworkName -EQ 'Microsoft.WindowsDesktop.App').PackageDirectory
-            $management = $assets.RuntimeCopyLocalItems | Where-Object NuGetPackageId -EQ 'System.Management'
-            $managementPackage = $management.FullPath.Substring(0, $management.FullPath.Length - $management.PathInPackage.Length)
             Copy-Item -LiteralPath (Join-Path $desktopRuntime 'LICENSE') -Destination (Join-Path $package 'LICENSE-WindowsDesktop.txt')
             Copy-Item -LiteralPath (Join-Path $dotnetRuntime 'THIRD-PARTY-NOTICES.TXT') `
                 -Destination (Join-Path $package 'THIRD-PARTY-NOTICES-DotNet.txt')

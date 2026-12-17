@@ -17,6 +17,14 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Check tag matches Directory.Build.props
+        shell: pwsh
+        run: |
+          $declared = ([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup.Version | Select-Object -First 1
+          if ($env:GITHUB_REF_NAME -cne "v$declared") {
+            throw "Tag $env:GITHUB_REF_NAME does not match <Version>$declared</Version> in Directory.Build.props."
+          }
+
       - name: Build release zips
         id: build
         shell: pwsh
@@ -29,7 +37,7 @@ jobs:
       # Optional: sign the exes before zipping (e.g. SignPath Foundation for OSS) to avoid SmartScreen warnings.
 
       - name: Publish GitHub release (draft)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: true
           prerelease: ${{ steps.build.outputs.prerelease == 'true' }}
