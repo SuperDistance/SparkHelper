@@ -93,6 +93,8 @@ For when the maker's power policy is more conservative than the cooling needs it
 
 To turn it on: install the tuning helper (**Tuning & settings… → GPU → Install helper**), click the **Sustained performance** row on the dashboard and choose **Experimental**. It starts as a dry run that only logs what it would do. **Approve…** and switch **Dry run** off to let it write. **Emergency stop** returns it to monitoring.
 
+<a id="install"></a>
+
 ## Get started
 
 1. **Download** `SparkHelper-<version>-win-arm64.zip` from the [latest release](https://github.com/SuperDistance/SparkHelper/releases/latest) and extract the whole ZIP to a folder you keep, such as `%LOCALAPPDATA%\Programs\SparkHelper`.
