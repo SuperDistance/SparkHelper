@@ -4,6 +4,19 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-16
+
+### Added
+
+- **An "i" on every option in Tuning & settings.** Each slider, list, number box and switch now carries a small "i". Hovering it shows what the option does, and clicking it shows the same text at once. The descriptions were there before, but only as tooltips on the controls themselves, which nothing pointed to. The frequency cap, the GPU clock cap and the thermal preset got fuller descriptions.
+- **A welcome on first launch.** The launch that creates the settings shows one dialog: pick a profile, where the optional tuning helper is, and how to undo everything, with a checkbox for starting with Windows and a button that opens Tuning & settings. It is shown once; `SparkHelper.exe --welcome` shows it again. Existing installs do not get it.
+
+### Changed
+
+- **Tuning & settings is wider** (816 instead of 716 units), so the switch labels keep their full text next to the new "i".
+- **README.** It now opens with why the project exists, leads with the three profiles and sustained performance, shows the Tuning & settings and Sustained performance windows, credits the NVIDIA issue where the firmware re-send was worked out, and says what contributions help most: providers for other laptops and measurements from other machines.
+- **Sustained performance docs** gain three weeks of the development laptop's own telemetry with and without the controller. [Three weeks of use](docs/SUSTAINED.md#26-three-weeks-of-the-laptops-own-use-23-nov-to-13-dec-2026)
+
 ## [0.3.2] - 2026-12-16
 
 ### Changed

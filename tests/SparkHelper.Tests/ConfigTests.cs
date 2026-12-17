@@ -364,6 +364,20 @@ public class ConfigTests
     public void LidKeepOnOff_NeverLeavesTheLidDoingNothing(LidAction? original, LidAction expected) =>
         Assert.Equal(expected, OriginalSettings.LidWhenNotKeptOn(original));
 
+    [Fact]
+    public void OnlyANewConfigAsksForTheWelcome()
+    {
+        var fresh = new AppConfig();
+        Assert.True(AppConfig.Migrate(fresh, FakeOriginals, freshConfig: true));
+        Assert.True(fresh.ShowWelcome);
+
+        // A config from before the welcome existed, and one whose flag an older build dropped on a save: no dialog.
+        var existing = new AppConfig { ConfigVersion = 9, Originals = FakeOriginals(), Modes = ModeProfile.Defaults() };
+        AppConfig.Migrate(existing, FakeOriginals);
+        Assert.False(existing.ShowWelcome);
+        Assert.False(AppConfig.FromJson(existing.ToJson()).ShowWelcome);
+    }
+
     [Theory]
     [InlineData(10, 0)]    // the old default, saved in every config: the pause is now off unless chosen
     [InlineData(30, 30)]   // a rate the user set stays

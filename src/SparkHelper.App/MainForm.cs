@@ -635,6 +635,8 @@ internal sealed partial class MainForm : Form
         if (args.Contains("--sustained")) OpenSustained();
         if (args.Contains("--memory")) BeginInvoke(OpenMemoryPlanner);
         if (args.Contains("--ball") && _ball is null) ShowBall(true);
+        // After the window is up, so the dialog sits over the dashboard it describes.
+        if (Cfg.ShowWelcome || args.Contains(WelcomeArg)) BeginInvoke(ShowWelcome);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

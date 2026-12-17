@@ -14,6 +14,8 @@ internal sealed class AdvancedForm : Form
     readonly MainForm _main;
     AppConfig Cfg => _main.Cfg;
     readonly ToolTip _tips = Theme.NewToolTip();
+    /// <summary>Layout in 96-dpi units: two columns of <see cref="ColW"/> with <see cref="Pad"/> around and 24 between.</summary>
+    const int Pad = 16, ColW = 380;
     FlatButton _helperInstall = null!;
     bool _loading, _tuningBusy, _thermalBusy;
     int _thermalReadbackVersion;
@@ -39,7 +41,7 @@ internal sealed class AdvancedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(716, 688);
+        ClientSize = new Size(2 * Pad + 2 * ColW + 24, 688);
         Icon = main.Icon;
         BuildUi();
         Theme.DescribeAll(_tips, this);   // every explanation written for screen readers is a tooltip too
@@ -112,16 +114,17 @@ internal sealed class AdvancedForm : Form
 
     (TrackBar, Label) Slider(string title, int x, int y, int w, int min, int max, int valueWidth = 50)
     {
-        Text9(title, x, y, w - valueWidth);
+        var name = Text9(title, x, y, w - valueWidth);
         var val = Add(new Label { ForeColor = Theme.Accent, BackColor = Theme.Bg, TextAlign = ContentAlignment.TopRight, AutoSize = false }, x + w - valueWidth, y, valueWidth, 18);
         var tb = Add(new TrackBar { AccessibleName = title, AccessibleDescription = "Applies on release until the next profile switch.",
             Minimum = min, Maximum = max, TickStyle = TickStyle.None, BackColor = Theme.Bg, AutoSize = false }, x - 4, y + 18, w + 8, 26);
+        tb.Tag = name;   // for the "i" that Info() puts after the title
         return (tb, val);
     }
 
     void BuildUi()
     {
-        const int L = 16, R = 370, CW = 330;
+        const int L = Pad, CW = ColW, R = L + CW + 24;
         // ---------------- CPU (left)
         Add(new Caption("CPU"), L, 14, 200, 16);
         (_maxAc, _maxAcLbl) = Slider("Max processor state — plugged in", L, 34, CW, 30, 100);
@@ -137,7 +140,7 @@ internal sealed class AdvancedForm : Form
         _epp.ValueChanged += (_, _) => _eppLbl.Text = EnergyPreference(_epp.Value);
         OnRelease(_epp, () => Apply(PowerControl.SetEpp(true, (uint)_epp.Value, false) | PowerControl.SetEpp(true, (uint)_epp.Value, true), $"Energy preference (plugged in) {_epp.Value}"));
 
-        Text9("Boost policy", L, 192, 120);
+        var boostTitle = Text9("Boost policy", L, 192, 120);
         _boost = Add(new ComboBox { AccessibleName = "CPU boost policy",
             AccessibleDescription = "How eagerly the processor goes above its base speed. Aggressive is fastest; the Efficient modes boost only when it pays off. Applies on selection until the next profile switch.",
             DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg,
@@ -150,9 +153,9 @@ internal sealed class AdvancedForm : Form
             var bm = Enum.Parse<BoostMode>(s);
             Apply(PowerControl.SetBoost(true, bm) | PowerControl.SetBoost(false, bm), $"Boost policy {BoostName(s)}");
         };
-        Text9("Frequency cap, plugged in (MHz)", L, 224, 230);
-        _freq = Add(new NumericUpDown { AccessibleName = "CPU frequency cap, plugged in (MHz)", AccessibleDescription = "0 removes the cap. Use Apply frequency cap to save it to Windows.",
-            Minimum = 0, Maximum = 6000, Increment = 100, BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, L + 236, 221, 94, 24);
+        var freqTitle = Text9("Frequency cap, plugged in (MHz)", L, 224, 230);
+        _freq = Add(new NumericUpDown { AccessibleName = "CPU frequency cap, plugged in (MHz)", AccessibleDescription = "The highest clock speed the processor cores may reach while plugged in. A lower cap cuts power and heat, mostly in light use. 0 removes the cap. Use Apply frequency cap to save it to Windows until the next profile switch.",
+            Minimum = 0, Maximum = 6000, Increment = 100, BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, L + CW - 94, 221, 94, 24);
         var fApply = Add(new FlatButton { Text = "Apply frequency cap" }, L, 250, CW, 28);
         fApply.Click += (_, _) => Apply(PowerControl.SetCpuFreqMax(true, (uint)_freq.Value), $"CPU frequency cap (plugged in) {(_freq.Value == 0 ? "none" : $"{_freq.Value} MHz")}");
         ApplyOnEnter(_freq, fApply);
@@ -175,27 +178,27 @@ internal sealed class AdvancedForm : Form
         var caps = GpuTuning.Capabilities();
         Text9($"Driver support · power limit {(caps.PowerLimit ? "available" : "not exposed")} · clock offsets {(caps.OffsetsUnlocked ? "available" : "locked")} · voltage control {(caps.VoltageControl ? "available" : "not exposed")}", R, 30, CW, 30, dim: true);
         const string clockLabel = "GPU graphics clock cap (MHz)";
-        Text9(clockLabel, R, 65, 230);
+        var gpuTitle = Text9(clockLabel, R, 65, 230);
         bool driverRange = caps.ClockLock && caps.MaxMHz > 0 && caps.MinMHz <= caps.MaxMHz;
-        _gpuMax = Add(new NumericUpDown { AccessibleName = clockLabel, AccessibleDescription = "Use Apply clock cap to save and request the graphics clock change.",
+        _gpuMax = Add(new NumericUpDown { AccessibleName = clockLabel, AccessibleDescription = "The highest clock the GPU may use. A lower cap reduces GPU power and heat under load, and speed with it. Apply clock cap saves it to the selected profile and requests the change through the tuning helper or an administrator prompt.",
             Minimum = driverRange ? caps.MinMHz : 208, Maximum = driverRange ? caps.MaxMHz : 3003, Increment = 100,
-            BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, R + 236, 62, 94, 24);
+            BackColor = Theme.Card, ForeColor = Theme.Fg, BorderStyle = BorderStyle.FixedSingle }, R + CW - 94, 62, 94, 24);
         _gpuProfile = Text9("", R, 89, CW, dim: true);
-        var cap = Add(new FlatButton { Text = "Apply clock cap", Primary = true }, R, 111, 160, 28);
+        var cap = Add(new FlatButton { Text = "Apply clock cap", Primary = true }, R, 111, (CW - 10) / 2, 28);
         cap.Click += async (_, _) => await RunTuningAsync(() => SetGpuCapAsync((uint)_gpuMax.Value));
-        var uncap = Add(new FlatButton { Text = "Remove clock cap" }, R + 170, 111, 160, 28);
+        var uncap = Add(new FlatButton { Text = "Remove clock cap" }, R + (CW - 10) / 2 + 10, 111, (CW - 10) / 2, 28);
         uncap.Click += async (_, _) => await RunTuningAsync(() => SetGpuCapAsync(0));
         ApplyOnEnter(_gpuMax, cap);
         // The cap is an NVML call: without an NVIDIA GPU there is nothing to cap, so the controls say so instead of failing later.
         _gpuCapAvailable = caps.GpuPresent;
         _gpuMax.Enabled = cap.Enabled = uncap.Enabled = _gpuCapAvailable;
-        _helperLbl = Text9("", R, 149, 152, 18);
+        _helperLbl = Text9("", R, 149, CW - 178, 18);
         _helperLbl.AutoEllipsis = true;
         _helperInstall = Add(new FlatButton { Text = "Install helper",
-            AccessibleDescription = "Installs (or updates) a scheduled task that applies GPU and fan settings with administrator rights, so profile switches need no prompt. Asks for administrator approval once." }, R + 156, 143, 94, 28);
+            AccessibleDescription = "Installs (or updates) a scheduled task that applies GPU and fan settings with administrator rights, so profile switches need no prompt. Asks for administrator approval once." }, R + CW - 174, 143, 94, 28);
         _helperInstall.Click += async (_, _) => await RunTuningAsync(() => HelperAsync("install"));
         var rem = Add(new FlatButton { Text = "Remove", AccessibleName = "Remove tuning helper",
-            AccessibleDescription = "Removes the scheduled task and its copy of spark.exe. Asks for administrator approval." }, R + 256, 143, 74, 28);
+            AccessibleDescription = "Removes the scheduled task and its copy of spark.exe. Asks for administrator approval." }, R + CW - 74, 143, 74, 28);
         rem.Click += async (_, _) => await RunTuningAsync(() => HelperAsync("uninstall"));
         Text9("The helper waits for stable power before applying GPU and fan changes. It rechecks tuning at logon, resume and power-source changes without UAC prompts.", R, 176, CW, 44, dim: true);
 
@@ -210,9 +213,9 @@ internal sealed class AdvancedForm : Form
         int pw = (CW - 8) / 2;
         _coolAc = CoolingChoice("Plugged in", R, pw, ac: true);
         _coolDc = CoolingChoice("On battery", R + pw + 8, pw, ac: false);
-        Text9("Saved thermal preset", R, 399, 149);
+        var presetTitle = Text9("Saved thermal preset", R, 399, 149);
         _thermalPreset = Add(new ComboBox { AccessibleName = "Saved firmware thermal preset",
-            AccessibleDescription = "Saves to the active profile and requests a firmware change.",
+            AccessibleDescription = "The firmware's own fan and power mode for the selected profile, such as Performance or Quiet. Saves to that profile and asks the firmware to switch.",
             DisplayMember = nameof(ThermalPreset.Label), DropDownWidth = CW,
             DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, R + 152, 396, CW - 152, 24);
         // Shown in place of the list on a laptop the firmware provider was not validated on, until the user opts in.
@@ -324,16 +327,42 @@ internal sealed class AdvancedForm : Form
 
         // Two lines, and the whole text in the tooltip: results such as the helper's answer are longer than one line.
         _status = Add(new Label { ForeColor = Theme.Fg, BackColor = Theme.Bg, Font = new Font("Segoe UI", 8.5f),
-            AutoSize = false, AutoEllipsis = true, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite, AccessibleName = "Status" }, L, 648, 716 - 2 * L, 34);
+            AutoSize = false, AutoEllipsis = true, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite, AccessibleName = "Status" }, L, 648, 2 * CW + 24, 34);
+
+        // Every option carries an "i": its description is one hover away, and visibly so.
+        foreach (var slider in new[] { _maxAc, _maxDc, _epp }) Info((Label)slider.Tag!, slider);
+        Info(boostTitle, _boost);
+        Info(freqTitle, _freq);
+        Info(gpuTitle, _gpuMax);
+        Info(presetTitle, _thermalPreset);
+        foreach (var toggle in new[] { _refresh, _startup, _stall, _osd, _csv, _keepDisplay, _noSleep, _ecoSync }) toggle.ShowInfo = true;
+    }
+
+    /// <summary>
+    /// Puts an "i" after an option's label. Hovering or clicking it shows the option's description, the same text a
+    /// screen reader gets from the option itself.
+    /// </summary>
+    void Info(Label title, Control option)
+    {
+        if (string.IsNullOrWhiteSpace(option.AccessibleDescription)) return;
+        // The layout is in 96-dpi units until the constructor scales it; the text is measured at the screen's dpi.
+        // The label pads its text, and a label one pixel too narrow wraps its last word out of sight: leave room.
+        int text = (int)Math.Ceiling(TextRenderer.MeasureText(title.Text, title.Font, Size.Empty, TextFormatFlags.NoPrefix).Width / (DeviceDpi / 96f));
+        title.Width = Math.Min(title.Width, text + 8);
+        string description = Theme.Wrap(option.AccessibleDescription);
+        var dot = Add(new InfoDot { AccessibleName = $"About {option.AccessibleName ?? title.Text}", AccessibleDescription = option.AccessibleDescription },
+            title.Right, title.Top + 1, 15, 15);
+        dot.Click += (_, _) => _tips.Show(description, dot, dot.Width + 6, 0, _tips.AutoPopDelay);
     }
 
     ComboBox CoolingChoice(string label, int x, int width, bool ac)
     {
-        Text9(label, x, 350, width, dim: true);
+        var title = Text9(label, x, 350, width, dim: true);
         var choice = Add(new ComboBox { AccessibleName = $"Cooling policy, {label}", AccessibleDescription = "Saves to the active profile and applies to Windows immediately.",
             DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Fg }, x, 368, width, 24);
         choice.AccessibleDescription = "Active speeds the fan up before slowing the processor. Passive slows the processor first and keeps the fan quieter. Windows default uses the setting Windows had when SparkHelper first ran. " +
             "Saves to the active profile and applies to Windows immediately.";
+        Info(title, choice);
         choice.Items.AddRange(new object[] { "Windows default", "Active", "Passive" });
         choice.SelectionChangeCommitted += (_, _) =>
         {

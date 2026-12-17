@@ -255,6 +255,11 @@ public sealed class AppConfig
 
     /// <summary>The "still running in the notification area" hint was shown (it appears once, on the first close of the window).</summary>
     public bool TrayHintShown { get; set; }
+    /// <summary>
+    /// Set when this config is created, cleared when the welcome dialog has been shown. Missing means "do not show", so
+    /// an older build that rewrites the file cannot bring the dialog back.
+    /// </summary>
+    public bool ShowWelcome { get; set; }
 
     /// <summary>
     /// Keep the display on while the GPU is busy: waking the screen under full CUDA load can hang the NVIDIA display driver
@@ -396,6 +401,7 @@ public sealed class AppConfig
                 cfg.Modes = ModeProfile.DefaultsFor(laptop);
                 if (ModeProfile.TunedFor(laptop) is null) cfg.AutoSwitch = false;
             }
+            if (freshConfig && cfg.ConfigVersion == 0) cfg.ShowWelcome = true;
             cfg.Originals = capture();
             cfg.ConfigVersion = CurrentConfigVersion;
             dirty = true;

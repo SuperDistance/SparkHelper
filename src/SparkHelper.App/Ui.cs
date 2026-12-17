@@ -32,6 +32,17 @@ internal static class Theme
 
     public static float S(Control c) => c.DeviceDpi / 96f;
 
+    /// <summary>The "i" in a circle that marks a setting whose description shows on hover.</summary>
+    public static void DrawInfo(Graphics g, RectangleF r, Color color, float s)
+    {
+        using var pen = new Pen(color, 1.1f * s);
+        g.DrawEllipse(pen, r);
+        using var font = new Font("Segoe UI Semibold", 7.25f);
+        using var brush = new SolidBrush(color);
+        g.DrawString("i", font, brush, new RectangleF(r.X + 0.5f * s, r.Y + 0.5f * s, r.Width, r.Height),
+            new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+    }
+
     public static void StyleAction(ButtonBase button)
     {
         button.FlatStyle = FlatStyle.Flat;
@@ -266,6 +277,8 @@ internal sealed class PillToggle : CheckBox
     bool _settingQuietly;
     public new event EventHandler? CheckedChanged;
     public Color Accent { get; set; } = Theme.Accent;
+    /// <summary>Draws an "i" at the right end: the toggle has a description, and hovering shows it.</summary>
+    public bool ShowInfo { get; set; }
 
     public PillToggle() => Theme.StyleAction(this);
 
@@ -317,8 +330,38 @@ internal sealed class PillToggle : CheckBox
         using (var knob = new SolidBrush(Enabled ? Color.White : Theme.Dim)) g.FillEllipse(knob, kx, sy + 2 * s, k, k);
         using var f = new Font("Segoe UI", 8.75f);
         using var fg = new SolidBrush(Enabled ? Theme.Fg : Theme.Dim);
-        g.DrawString(Text, f, fg, new RectangleF(sx + sw + 7 * s, 0, Width - sx - sw - 10 * s, Height),
+        float info = ShowInfo ? 13 * s : 0;
+        if (ShowInfo)
+            Theme.DrawInfo(g, new RectangleF(Width - 9 * s - info, (Height - info) / 2, info, info), Enabled && Theme.Hovered(this) ? Theme.Fg : Theme.Dim, s);
+        g.DrawString(Text, f, fg, new RectangleF(sx + sw + 7 * s, 0, Width - sx - sw - 10 * s - (ShowInfo ? info + 5 * s : 0), Height),
             new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+    }
+}
+
+/// <summary>
+/// A small "i" after a setting's label. Hovering or clicking it shows the setting's description, so the explanation
+/// does not depend on guessing that the control itself has a tooltip.
+/// </summary>
+internal sealed class InfoDot : Control
+{
+    public InfoDot()
+    {
+        SetStyle(ControlStyles.Selectable, false);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        TabStop = false;
+        BackColor = Theme.Bg;
+        Cursor = Cursors.Help;
+        AccessibleRole = AccessibleRole.StaticText;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Theme.Prep(g); g.Clear(BackColor);
+        float s = Theme.S(this), d = Math.Min(Width, Height) - 2 * s;
+        Theme.DrawInfo(g, new RectangleF((Width - d) / 2, (Height - d) / 2, d, d), Theme.Hovered(this) ? Theme.Fg : Theme.Dim, s);
     }
 }
 
