@@ -65,5 +65,14 @@ The tray, CLI and privileged helper share a registry of built-in thermal preset 
 
 ## Config migrations
 
-`AppConfig.ConfigVersion` is bumped whenever defaults change shape (v2 cooling policy, v3 EPP/frequency cap,
-v4 tuned profiles, v5 auto-switch). Each migration only fills missing values and never discards custom profiles.
+`AppConfig.ConfigVersion` (currently 10) is bumped whenever defaults change shape. Migrations run in order when a config is loaded:
+
+- v2 cooling policy per profile, v3 EPP and CPU frequency cap per profile: filled into built-in profiles that were not customised.
+- v4 tuned profiles replace the old Silent, Balanced and Turbo profiles. Custom profiles are kept after the built-in ones.
+- v5 per-power-source profiles with auto-switch.
+- v6 shorter built-in descriptions (only text the user did not edit), v7 HP firmware fan mode for the Performance profile.
+- v8 CPU values captured after a profile was applied are replaced by the power scheme's Windows defaults.
+- v9 the sustained-performance trigger hold goes from 20 to 10 seconds, only if it was still 20.
+- v10 the charger pause goes from the old 10 W default to off. A rate the user chose stays.
+
+Custom profiles are never discarded.

@@ -14,7 +14,7 @@ body:
     attributes:
       label: SparkHelper version, NVIDIA driver, BIOS and Windows build
       description: Include the versions you know. Run `.\spark.exe --version` from the extracted folder, or provide the archive name. Windows `winver` shows the build.
-      placeholder: 0.2.0 / 621.24 / F.06 / 28000
+      placeholder: 0.3.5 / 621.24 / F.06 / 28000
   - type: textarea
     id: probe
     attributes:
@@ -28,6 +28,12 @@ body:
     attributes:
       label: Optional tuning capabilities
       description: Run `.\spark.exe tune` in PowerShell from the extracted folder.
+      render: text
+  - type: textarea
+    id: sustained
+    attributes:
+      label: Optional sustained performance status
+      description: Run `.\spark.exe sustained status` in PowerShell from the extracted folder.
       render: text
   - type: textarea
     id: perf
@@ -44,4 +50,4 @@ body:
         - label: GPU clock cap (with helper)
         - label: Auto-switch on AC/battery
         - label: Memory view shows the right split
-        - label: Firmware fan mode is available
+        - label: Firmware thermal presets are available

@@ -19,7 +19,7 @@ body:
     attributes:
       label: SparkHelper version, NVIDIA driver, BIOS and Windows build
       description: Include the versions you know. Run `.\spark.exe --version` from the extracted folder, or provide the archive name. Windows `winver` shows the build.
-      placeholder: 0.2.0 / 621.24 / F.06 / 28000
+      placeholder: 0.3.5 / 621.24 / F.06 / 28000
   - type: input
     id: setup
     attributes:
