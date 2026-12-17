@@ -1,6 +1,6 @@
 # Contributing
 
-Device reports help establish where SparkHelper works. Fixes and feature proposals are welcome, especially where a feature is unavailable or hard to diagnose. [Compatibility](docs/COMPATIBILITY.md) · [Research and roadmap](docs/RESEARCH.md#5-roadmap)
+SparkHelper was built and measured on one laptop. The contributions that help most are the ones only you can make: support for your laptop's firmware, and measurements from your machine. Fixes and feature proposals are welcome too. [Compatibility](docs/COMPATIBILITY.md) · [Research and roadmap](docs/RESEARCH.md#5-roadmap)
 
 ## Reporting problems
 
@@ -20,9 +20,20 @@ From the extracted folder, run these commands in PowerShell. Paste the version a
 
 If you are comparing profiles, include `spark perftest` results and record your power source, charger wattage and benchmark flags. `spark powertest` uses the battery gauge to measure system draw on battery. GPU benchmark phases use WSL Ubuntu with CUDA PyTorch at `/opt/bench/bin/python`. Pass `--no-gpu` to `perftest` for a CPU-only run. [CLI examples](docs/CLI.md)
 
+## Share your measurements
+
+Numbers from a second laptop, firmware or charger tell us more than another run on ours. Open a device report and attach what you have. [Device report form](../../issues/new?template=device_report.yml)
+
+- **Profiles.** `spark perftest --modes performance,efficient` compares profiles under load, and `spark powertest` measures system draw on battery.
+- **Does your firmware lower its power budget?** Run a steady GPU load for 30 minutes and watch GPU watts: `spark sustained bench --label baseline --minutes 30 --gemm` (needs WSL with CUDA PyTorch), or the **Load test** in the Sustained performance window, which needs nothing extra. A drop that comes while the temperature falls is the firmware's policy. Attach the summary file the bench writes.
+- **With and without sustained performance.** On a laptop with a validated provider, run the same load once in **Monitor only** and once in **Experimental**, each for at least 20 minutes, and compare with `spark sustained compare`. Start both the same time after a profile write: a run that starts within about 8 minutes of one gets part of the budget for free.
+- **LLM runs.** Tokens per second with the GPU's watts and clock logged beside them. We use [Basalt](https://github.com/SuperDistance/basalt-rtx-spark) as the engine; any engine is fine if you name it, the model, the quantisation and the prompt lengths.
+
+Say which model, board, BIOS and NVIDIA driver you have, whether you were on AC or battery, the charger's wattage and roughly how warm the room was. Remove serial numbers, user names and personal paths before you post.
+
 ## Add support for your laptop
 
-Laptop-specific code lives in built-in providers: one class for the firmware's thermal presets, and optionally one for sustained performance. Adding a laptop means adding those classes and one line per registry. Start from the worked example in `tests/SparkHelper.Tests/Examples/ExampleLaptopProviders.cs`, which compiles and is tested on every build. [Provider guide](docs/THERMAL-PROVIDERS.md)
+Implementations for other makers' firmware are the contribution this project needs most: today only the HP OmniBook X 14-ks has one. Laptop-specific code lives in built-in providers: one class for the firmware's thermal presets, and optionally one for sustained performance. Adding a laptop means adding those classes and one line per registry. Start from the worked example in `tests/SparkHelper.Tests/Examples/ExampleLaptopProviders.cs`, which compiles and is tested on every build. [Provider guide](docs/THERMAL-PROVIDERS.md)
 
 A provider's values count as validated only on the exact model you measured. On any other model the same interface is experimental and stays off until the user opts in. Please keep it that way: say in the PR which model, board and firmware you tested on. [Sustained provider steps](docs/THERMAL-PROVIDERS.md#add-a-sustained-performance-provider)
 

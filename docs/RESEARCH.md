@@ -231,6 +231,11 @@ treat single numbers as ±10 %.
   was kept as a battery run. On AC the same loads reach CPU 58 W (`load cpu`) and GPU 48 to 52 W at about 2.2 GHz
   (`load gpu`) in Performance, and the LLM probe 125 tokens/s.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chart-efficiency-dark.svg">
+  <img src="images/chart-efficiency-light.svg" width="760" alt="Bar chart of what a charge buys relative to Performance. Estimated runtime in light use: 2.6, 4.9 and 7.9 hours for Performance, Efficient and Battery Saver. CPU work per watt-hour: 1.00, 1.05 and 1.36 times. GPU work per watt-hour: 1.00, 1.05 and 0.99 times. LLM tokens per watt-hour: 1.00, 1.02 and 0.96 times.">
+</picture>
+
 ### Where the unmetered watts go (2026-12-13)
 
 System draw (battery discharge) minus the CPU-core, GPU and NPU rails is the "unmetered" part. Same day, on battery:

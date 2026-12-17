@@ -56,7 +56,7 @@ Providers are compiled in, never loaded from a file. [Add support for your lapto
 1. **Shared interfaces.** The tray app and CLI use NVIDIA driver and Windows APIs for their common features. The Windows release runs in user space. HP firmware controls are an optional platform extension.
 2. **Capability checks.** `spark probe` and `spark tune` report interfaces found at runtime. Experimental sustained-performance writes additionally require a validated model, board and firmware. [Compatibility](COMPATIBILITY.md)
 3. **Least privilege.** The tray app normally runs as the user. GPU clock locks and HP firmware commands require administrator access. The optional tuning helper is a protected copy of `spark.exe` in Program Files, launched by a scheduled task whose action is fixed. [Security policy](../SECURITY.md)
-4. **Reversible profiles.** The app captures Windows power settings on first run. Restore reapplies the captured settings and queues GPU and HP fan defaults when the helper is installed. GPU clock locks also reset on reboot. [Restore and removal](../README.md#restore-update-or-remove)
+4. **Reversible profiles.** The app captures Windows power settings on first run. Restore reapplies the captured settings and queues GPU and HP fan defaults when the helper is installed. GPU clock locks also reset on reboot. [Restore and removal](../README.md#restore-update-remove)
 5. **Tray polling.** The app slows sensor polling when hidden and releases the CPU power source when the window, hover ball and CSV logging are all inactive.
 
 ## Thermal preset providers

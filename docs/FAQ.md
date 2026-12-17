@@ -107,7 +107,7 @@ Check the selected profile and whether Windows Energy Saver is pinning the power
 
 ### How do I restore my Windows power settings?
 
-Click **Restore Windows defaults** in the main window to reapply captured Windows power settings and pause profile changes until you select a profile. The installed helper handles undoing GPU caps and returning supported HP firmware to Adaptive. Check `spark service status` for the result. **Exit** in the tray also restores your Windows settings and remembers the selected profile for the next launch. [Restore and removal](../README.md#restore-update-or-remove)
+Click **Restore Windows defaults** in the main window to reapply captured Windows power settings and pause profile changes until you select a profile. The installed helper handles undoing GPU caps and returning supported HP firmware to Adaptive. Check `spark service status` for the result. **Exit** in the tray also restores your Windows settings and remembers the selected profile for the next launch. [Restore and removal](../README.md#restore-update-remove)
 
 ### The laptop froze and rebooted (0x14F) after pressing the power button during a GPU job
 

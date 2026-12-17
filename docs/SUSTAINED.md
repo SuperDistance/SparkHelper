@@ -27,10 +27,10 @@ and the 92 °C guard, not HP's policy (§2.5).
 
 | | Source | Status |
 |---|---|---|
-| PL1 starts at ~80 W and falls ~0.05–0.1 W/s to a 45 W floor; PL2 stays at 95 W; GPU falls from ~52 W to ~23 W; NVML reason 0x4 becomes 0x400 while temperatures fall | NVIDIA open-gpu-kernel-modules issue #1521 (lozzamatron, kk1987, 14–16 Nov 2026). HP OmniBook X 14, BIOS F.02 and F.06, **Linux** | Reported by others (Linux) |
+| PL1 starts at ~80 W and falls ~0.05–0.1 W/s to a 45 W floor; PL2 stays at 95 W; GPU falls from ~52 W to ~23 W; NVML reason 0x4 becomes 0x400 while temperatures fall | [NVIDIA open-gpu-kernel-modules issue #1521](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1521), opened by seankd3 (lozzamatron, kk1987, 14–16 Nov 2026). HP OmniBook X 14, BIOS F.02 and F.06, **Linux** | Reported by others (Linux) |
 | Re-sending the thermal profile (even the same value) resets PL1 to ~80 W. 60 s resends let PL1 sag 3–6 W | Same issue (lozzamatron, kk1987) | Reported by others (Linux) |
 | With resends: SoC ~97 °C, fan ~3,900/4,500 rpm, GEMM 73–75 TFLOPS sustained. Panel flicker seen during a firmware cut to ~500 MHz on the default profile | Same issue | Reported by others (Linux) |
-| A daemon reads PL1 from SoC memory at `0x1C238000+0x160` via `/dev/mem` every 5 s and calls STPS through a temporary SSDT when PL1 < 76 W, unless the SoC is ≥ 95 °C | zyyangzy/spark-dashboard `extras/hp-omnibook-x14` (MIT). Audited in §6, no code reused | Third-party workaround (Linux) |
+| A daemon reads PL1 from SoC memory at `0x1C238000+0x160` via `/dev/mem` every 5 s and calls STPS through a temporary SSDT when PL1 < 76 W, unless the SoC is ≥ 95 °C | [zyyangzy/spark-dashboard](https://github.com/zyyangzy/spark-dashboard) `extras/hp-omnibook-x14` (MIT). Audited in §6, no code reused | Third-party workaround (Linux) |
 | **The decline happens on Windows 11 (build 28000) with the stock NVIDIA 621.24 driver and a healthy NVPCF** | This project, HP OmniBook X 14-ks000, BIOS F.06, 22–23 Nov 2026 (§2) | **Reproduced on this machine** |
 | HP WMI 0x4C write → `\_SB.WMID.STPS` runs the EC mailbox sequence (0x95, value, 0x0E) on every call, even when the value doesn't change | Live DSDT (SHA-256 `1b7cdbc1c80179f7…`, byte-identical to the analysed dump) | **Verified from firmware code** |
 | A Windows WMI 0x4C write restores the budget after the decline | This project, 23 Nov 2026: GPU 29 → 59 W, 0x400 100 % → 0 % within 20 s; 18 re-sends over three runs each restored ~57 W (§2.5) | **Reproduced on this machine** |
@@ -169,6 +169,27 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
 The NVIDIA issue reports PL1 = 80 W with the GPU at ~50–53 W while the CPU uses part of the budget. A steady ~50 W GPU
 reading with reason 0x4 (SwPowerCap) is therefore **normal SoC power sharing at the full budget**, and SparkHelper
 classifies it as such and never acts on it. The problem state is GPU ≈ 23–28 W with reason 0x400 while the SoC cools.
+
+### 2.6 Three weeks of the laptop's own use (23 Nov to 13 Dec 2026)
+
+Not an experiment: the sustained telemetry log (a row every 2 s) from the development laptop's ordinary use, which
+was mostly LLM serving with [Basalt](https://github.com/SuperDistance/basalt-rtx-spark) and benchmark runs. Taken
+are the 51 stretches on AC in which the GPU stayed at 80 % utilisation or more for at least 15 minutes (gaps up to
+20 s allowed), without the first 10 minutes of each, split by what the controller was doing in each sample.
+
+| Controller | Hours | GPU W, 10th percentile / median / 90th | CPU+GPU+NPU W, median | GPU clock, median | SoC °C, median / max |
+|---|---|---|---|---|---|
+| Active (armed, recovering or in cooldown) | 5.9 | 23.2 / **42.3** / 54.1 | 49.8 | 2067 MHz | 82 / 95 |
+| Monitoring only, or stopped by a fault | 7.7 | 19.8 / **24.1** / 32.1 | 31.3 | 1709 MHz | 72 / 93 |
+| Thermal hold | 0.5 | 22.6 / 40.6 / 52.6 | 46.6 | 1605 MHz | 89 / 98 |
+
+- By stretch: 19 stretches with the controller active for most of the time had medians of 21.8 to 53.3 W (median
+  42.1 W); 28 monitoring stretches 17.0 to 30.7 W (median 23.3 W).
+- In the same period the event log holds 620 re-sends: 378 verified as recovered, 141 inconclusive and 84 judged
+  failed.
+- The loads were not matched. LLM serving with gaps between requests draws less than a benchmark, and which load ran
+  in which mode was not controlled, so read the two rows as "what the laptop delivered", not as a controlled A/B.
+  The controlled runs are in §2.5.
 
 ## 3. The HP STPS mechanism
 

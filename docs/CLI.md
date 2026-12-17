@@ -53,7 +53,7 @@ Run `.\spark.exe mode` (or `profile`) to list saved profiles and `.\spark.exe se
 - `mode NAME` applies a saved profile and remembers it for the current power source. Quote names with spaces. `auto` changes which profiles are selected when the power source changes.
 - `cpu` changes the selected Windows CPU settings directly. `gpu-clock` sets a temporary GPU clock range directly and requests UAC approval if needed. Use `settings set --profile NAME` to save a cap as part of a profile.
 - `fan mode` sets the current profile's compatible HP firmware fan table (`performance`, `balanced`, `cool`, `quiet` or `adaptive`). `fan policy` changes the current profile's Windows cooling policy for `ac` or `battery`.
-- `service install` and `service uninstall` install and remove the optional privileged scheduled task. `restore` attempts to restore the captured Windows power settings and, via the helper or elevation, the GPU cap and HP fan mode. Check the printed results and any queued helper work. [Restore and removal steps](../README.md#restore-update-or-remove)
+- `service install` and `service uninstall` install and remove the optional privileged scheduled task. `restore` attempts to restore the captured Windows power settings and, via the helper or elevation, the GPU cap and HP fan mode. Check the printed results and any queued helper work. [Restore and removal steps](../README.md#restore-update-remove)
 
 ## Benchmarks
 
