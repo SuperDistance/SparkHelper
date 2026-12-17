@@ -8,6 +8,11 @@
 </p>
 
 <p align="center">
+  SparkHelper is to RTX Spark laptops what G-Helper is to ASUS and ROG laptops: one small tray app instead of a stack of vendor software.<br>
+  It installs no driver and no Windows service. It only uses interfaces that are already on the laptop.
+</p>
+
+<p align="center">
   <a href="../../actions/workflows/ci.yml"><img src="https://github.com/SuperDistance/SparkHelper/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <img src="https://img.shields.io/badge/Windows%2011-Arm64-0078D4" alt="Windows 11 on Arm64">
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
@@ -16,7 +21,7 @@
 
 <p align="center">
   <b><a href="https://github.com/SuperDistance/SparkHelper/releases/latest">⬇ Download for Windows Arm64</a></b> ·
-  <a href="#get-started">Get started</a> · <a href="#three-profiles">Profiles</a> · <a href="#sustained-performance">Sustained performance</a> · <a href="#contribute">Contribute</a> · <a href="docs/CLI.md">CLI</a> · <a href="docs/FAQ.md">FAQ</a>
+  <a href="#get-started">Get started</a> · <a href="#how-it-works">How it works</a> · <a href="#three-profiles">Profiles</a> · <a href="#sustained-performance">Sustained performance</a> · <a href="#contribute">Contribute</a> · <a href="docs/CLI.md">CLI</a> · <a href="docs/FAQ.md">FAQ</a>
 </p>
 
 <p align="center">
@@ -32,6 +37,18 @@ The N1X cannot be undervolted, and neither the NVIDIA driver nor Windows offers 
 - **Sustained performance.** Some firmware gives the chip its full power for a few minutes and then halves it, whatever the temperature. On a supported laptop, SparkHelper keeps it near the full budget for as long as the load runs.
 
 Developed and measured on one laptop, the HP OmniBook X 14-ks000 (128 GB). Profiles, sensors and the memory planner use only Windows and the NVIDIA driver, so they run on any RTX Spark laptop. Firmware features need a provider written for the laptop, and the OmniBook is the only one so far. [What runs where](docs/COMPATIBILITY.md) · [Add your laptop](#contribute)
+
+## How it works
+
+[G-Helper](https://github.com/seerge/g-helper) replaces Armoury Crate by talking to the ASUS firmware directly. SparkHelper does the same job for the N1X, in three layers:
+
+- **Windows** for the profiles: power mode, CPU clock cap and energy preference, boost and cooling policy. These work on any RTX Spark laptop and need no administrator rights.
+- **The NVIDIA driver** for everything about the GPU: watts, clocks, temperatures, the reason the GPU is being held back, and the GPU clock cap.
+- **The laptop's firmware** for fan modes and sustained performance, through a provider written for that laptop. On the HP OmniBook X 14 this is the same thermal-profile command HP's own software sends. Without a provider these controls stay off.
+
+Changing the GPU clock cap or a firmware mode needs administrator rights. For that there is an optional tuning helper: a scheduled task you approve once, which does only those writes. Everything SparkHelper changes is undone by **Restore Windows defaults**.
+
+The difference from G-Helper is what the hardware allows. ASUS laptops expose power limits and fan curves. The N1X has no power limit to set and the OmniBook exposes no fan curve, so SparkHelper works with clock caps, firmware modes and, where the firmware lowers its budget, sustained performance.
 
 ## Three profiles
 
@@ -101,7 +118,7 @@ To turn it on: install the tuning helper (**Tuning & settings… → GPU → Ins
 2. **Open `SparkHelper.exe`.** The executables are not code-signed, so Windows may show **Windows protected your PC** the first time: choose **More info → Run anyway**.
 3. **Pick a profile.** That is all it needs. SparkHelper first saves the Windows power settings you had, so **Restore Windows defaults** can always put them back.
 
-<p align="center"><img src="docs/images/welcome.png" width="567" alt="The welcome dialog on first launch: pick a profile, the optional tuning helper for GPU clock caps and firmware fan modes, and closing the window keeps SparkHelper in the notification area. A checkbox starts SparkHelper with Windows and a button opens the tuning settings."></p>
+<p align="center"><img src="docs/images/welcome.png" width="540" alt="The welcome dialog on first launch: pick a profile, the optional tuning helper for GPU clock caps and firmware fan modes, and closing the window keeps SparkHelper in the notification area. A checkbox starts SparkHelper with Windows and a button opens the tuning settings."></p>
 
 When you want more:
 
