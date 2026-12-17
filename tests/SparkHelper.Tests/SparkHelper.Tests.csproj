@@ -11,5 +11,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\SparkHelper.Core\SparkHelper.Core.csproj" />
+    <!-- The CLI and tray app are referenced for their internal parsing and text helpers only: tests never start them. -->
+    <ProjectReference Include="..\..\src\SparkHelper.Cli\SparkHelper.Cli.csproj" />
+    <ProjectReference Include="..\..\src\SparkHelper.App\SparkHelper.App.csproj" />
   </ItemGroup>
 </Project>

@@ -244,6 +244,7 @@ internal static class SustainedCommand
     internal static List<SustainedSample> ReadCsv(string path)
     {
         var lines = File.ReadAllLines(path);
+        if (lines.Length == 0) return [];   // an empty file has no header and no samples
         var head = lines[0].Split(',').Select((n, i) => (n, i)).ToDictionary(x => x.n.Trim(), x => x.i);
         string? G(string[] f, string n) => head.TryGetValue(n, out int i) && i < f.Length && f[i].Trim().Length > 0 ? f[i].Trim() : null;
         double? D(string[] f, string n) => G(f, n) is string v && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;

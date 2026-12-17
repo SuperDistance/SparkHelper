@@ -6,6 +6,7 @@
     <ApplicationIcon>..\..\assets\brand\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="SparkHelper.Tests" />
     <ProjectReference Include="..\SparkHelper.Core\SparkHelper.Core.csproj" />
   </ItemGroup>
 </Project>
