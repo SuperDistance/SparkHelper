@@ -10,12 +10,13 @@ For tuning problems, `spark service status` prints the helper's latest results. 
 
 ## Device reports
 
-From the extracted folder, run these commands in PowerShell. Paste the version and probe output or relevant error into **Issues → New issue → Device report** on GitHub. Add `tune` output if available and note which features you tried. [Device report form](../../issues/new?template=device_report.yml)
+From the extracted folder, run these commands in PowerShell. Paste the version and probe output or relevant error into **Issues → New issue → Device report** on GitHub. Add `tune` and `sustained status` output if available and note which features you tried. [Device report form](../../issues/new?template=device_report.yml)
 
 ```powershell
 .\spark.exe --version
 .\spark.exe probe
 .\spark.exe tune
+.\spark.exe sustained status
 ```
 
 If you are comparing profiles, include `spark perftest` results and record your power source, charger wattage and benchmark flags. `spark powertest` uses the battery gauge to measure system draw on battery. GPU benchmark phases use WSL Ubuntu with CUDA PyTorch at `/opt/bench/bin/python`. Pass `--no-gpu` to `perftest` for a CPU-only run. [CLI examples](docs/CLI.md)
@@ -24,7 +25,7 @@ If you are comparing profiles, include `spark perftest` results and record your 
 
 Numbers from a second laptop, firmware or charger tell us more than another run on ours. Open a device report and attach what you have. [Device report form](../../issues/new?template=device_report.yml)
 
-- **Profiles.** `spark perftest --modes performance,efficient` compares profiles under load, and `spark powertest` measures system draw on battery.
+- **Profiles.** `spark perftest --profiles performance,efficient` compares profiles under load, and `spark powertest` measures system draw on battery.
 - **Does your firmware lower its power budget?** Run a steady GPU load for 30 minutes and watch GPU watts: `spark sustained bench --label baseline --minutes 30 --gemm` (needs WSL with CUDA PyTorch), or the **Load test** in the Sustained performance window, which needs nothing extra. A drop that comes while the temperature falls is the firmware's policy. Attach the summary file the bench writes.
 - **With and without sustained performance.** On a laptop with a validated provider, run the same load once in **Monitor only** and once in **Experimental**, each for at least 20 minutes, and compare with `spark sustained compare`. Start both the same time after a profile write: a run that starts within about 8 minutes of one gets part of the budget for free.
 - **LLM runs.** Tokens per second with the GPU's watts and clock logged beside them. We use [Basalt](https://github.com/SuperDistance/basalt-rtx-spark) as the engine; any engine is fine if you name it, the model, the quantisation and the prompt lengths.

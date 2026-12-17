@@ -103,7 +103,7 @@ What helped:
 
 ### Performance looks slower than expected
 
-Check the selected profile and whether Windows Energy Saver is pinning the power mode to efficiency. Sustained GPU throughput varies with workload, temperature and firmware policy. Use `spark perftest --modes performance,efficient` to compare profiles on your laptop. [Benchmarks](CLI.md#benchmarks)
+Check the selected profile and whether Windows Energy Saver is pinning the power mode to efficiency. Sustained GPU throughput varies with workload, temperature and firmware policy. Use `spark perftest --profiles performance,efficient` to compare profiles on your laptop. [Benchmarks](CLI.md#benchmarks)
 
 ### How do I restore my Windows power settings?
 

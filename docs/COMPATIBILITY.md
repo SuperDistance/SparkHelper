@@ -43,6 +43,7 @@ The opt-in is stored with the provider, maker, model and board, so a copied `con
 From the extracted ZIP folder, run these in PowerShell. Missing or limited entries indicate features that the current software or hardware does not expose to SparkHelper. An `ADM` entry means that particular probe needs administrator access.
 
 ```powershell
+.\spark.exe --version
 .\spark.exe probe
 .\spark.exe tune
 .\spark.exe sustained status
