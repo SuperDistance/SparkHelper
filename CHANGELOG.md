@@ -4,6 +4,10 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **GPU first** (Tuning & settings, `spark settings set` field `gpuFirst`, off by default): while the GPU is busy, the CPU's energy preference goes to 100, so the CPU takes less of the power budget it shares with the GPU. On an MSI Prestige N16 this gave the GPU about 8 W more. It only writes a Windows power setting, so it works on every RTX Spark laptop. The profile's values come back a minute after the GPU goes idle, on exit, or at the next start after a crash.
+
 ## [0.3.5] - 2026-12-17
 
 ### Security

@@ -63,7 +63,7 @@ public class CliSettingsTests
         var data = (await Run("schema")).Reply.GetProperty("data");
         Assert.Equal(
             ["autoSwitch", "acProfile", "batteryProfile", "autoRefreshRate", "hoverBall", "alwaysOnTop", "hoverBallView", "stallAlerts",
-             "showOsd", "checkForUpdates", "keepDisplayOnGpuBusy", "noSleepOnGpuBusy"],
+             "showOsd", "checkForUpdates", "keepDisplayOnGpuBusy", "noSleepOnGpuBusy", "gpuFirst"],
             Names(data.GetProperty("preferences")));
         Assert.Equal(
             ["overlay", "cpuMaxAc", "cpuMaxDc", "boostAc", "boostDc", "coolingAc", "coolingDc", "eppAc", "eppDc", "cpuFreqMaxAc",

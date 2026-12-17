@@ -277,6 +277,15 @@ public sealed class AppConfig
     public Power.SleepGuardRestore? SleepGuardRestore { get; set; }
 
     /// <summary>
+    /// GPU first: while the GPU is busy, the CPU's energy preference goes to 100 so the GPU gets more of the shared SoC
+    /// power budget. Off by default. See <see cref="Power.GpuFirst"/>.
+    /// </summary>
+    public bool GpuFirst { get; set; }
+
+    /// <summary>Energy preferences GPU first replaced; non-null only while it is engaged (or after a crash, until restored).</summary>
+    public Power.GpuFirstRestore? GpuFirstRestore { get; set; }
+
+    /// <summary>
     /// Background apps kept in Windows Efficiency mode (EcoQoS: efficiency cores, lower clocks), re-applied by the tray app
     /// every 30 s. Process names without ".exe"; a trailing '*' matches a prefix. Empty = off.
     /// </summary>

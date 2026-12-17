@@ -83,6 +83,7 @@ internal sealed partial class MainForm : Form
         StartUpdates(afterUpdate);
         // A previous run that crashed (or a reset) while the sleep guard was engaged: put the power button / lid back.
         try { if (SleepGuard.RestoreSaved()) Status("Restored the power button and lid actions left by an interrupted run."); } catch { }
+        try { if (GpuFirst.RestoreSaved()) Status("Restored the CPU energy preference left by an interrupted run."); } catch { }
 
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _timer.Interval = Math.Max(500, Cfg.RefreshMs);
@@ -667,6 +668,7 @@ internal sealed partial class MainForm : Form
         _hub.Dispose();
         _displayGuard.Dispose();
         try { SleepGuard.RestoreSaved(); } catch { }
+        try { GpuFirst.RestoreSaved(); } catch { }
         _sustained?.Dispose();
         base.OnFormClosing(e);
     }
@@ -746,6 +748,10 @@ internal sealed partial class MainForm : Form
             }
             if (_exiting || IsDisposed) return;
             Cfg = AppConfig.Load();
+            // The profile wrote its own CPU energy preferences: while GPU first is engaged, those become the values it
+            // restores, and the CPU goes back to 100 until the GPU is idle.
+            if (!applyFailed && !Cfg.Suspended)
+                try { _gpuFirst.Reassert(); } catch (Exception e) { Status($"GPU first: {e.Message}"); }
             LoadControls();
             UpdateTrayIcon();
             bool isActive = !Cfg.Suspended && string.Equals(Cfg.CurrentMode, latest.Name, StringComparison.OrdinalIgnoreCase);
@@ -1015,6 +1021,7 @@ internal sealed partial class MainForm : Form
     readonly GpuClampCheck _clamp = new();
     readonly DisplayGuard _displayGuard = new();
     readonly SleepGuard _sleepGuard = new();
+    readonly GpuFirst _gpuFirst = new();
 
     void Tick()
     {
@@ -1036,6 +1043,9 @@ internal sealed partial class MainForm : Form
         if (_displayGuard.Observe(g, DateTime.Now, Cfg.KeepDisplayOnGpuBusy) is string held) Status(held);
         try { if (_sleepGuard.Observe(g, s.Battery?.AcOnline, DateTime.Now, Cfg.NoSleepOnGpuBusy) is string sg) Status(sg); }
         catch (Exception e) { Status($"Sleep guard: {e.Message}"); }
+        // Paused with the profiles after "Restore Windows defaults", like every other change SparkHelper makes.
+        try { if (_gpuFirst.Observe(g, DateTime.Now, Cfg.GpuFirst && !Cfg.Suspended) is string gf) Status(gf); }
+        catch (Exception e) { Status($"GPU first: {e.Message}"); }
         try { _sustained?.Observe(s); } catch (Exception e) { Status($"Sustained: {e.Message}"); }
         KeepBackgroundEfficient();
         UpdateSelfEfficiency();

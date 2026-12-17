@@ -101,6 +101,14 @@ What helped:
   `reg delete "HKLM\SOFTWARE\Policies\Microsoft\OneDrive" /v DisableNucleusSync /f` and another restart undo it.
   This is a Windows policy for the whole machine. SparkHelper does not set it.
 
+### What does GPU first do?
+
+On the N1X the CPU and the GPU share one SoC power limit, and whatever the CPU side draws is not available to the GPU. With **GPU first** on (Tuning & settings → GPU first: GPU busy), SparkHelper sets the CPU's energy preference to 100 (most efficient) once the GPU has been busy for 10 seconds, and puts the profile's values back after a minute of GPU idle.
+
+- **Where it helps:** GPU jobs that need little CPU, on laptops whose SoC sits at its power limit under GPU load. On an MSI Prestige N16 (Linux, the same change) the GPU got about 8 W more and GEMM ran 3–5 % faster ([measurements](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1521#issuecomment-7064414029)).
+- **Where it can hurt:** CPU-heavy work that runs next to the GPU, such as CPU-assisted inference, data loading or compiling. Check your own workload with it on and off.
+- **What it changes:** only the Windows setting "Processor energy performance preference policy" (AC and battery, both core classes). No firmware call, no administrator rights. It pauses with the profiles after **Restore Windows defaults**.
+
 ### Performance looks slower than expected
 
 Check the selected profile and whether Windows Energy Saver is pinning the power mode to efficiency. Sustained GPU throughput varies with workload, temperature and firmware policy. Use `spark perftest --profiles performance,efficient` to compare profiles on your laptop. [Benchmarks](CLI.md#benchmarks)

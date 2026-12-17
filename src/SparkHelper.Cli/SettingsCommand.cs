@@ -41,6 +41,8 @@ internal static class SettingsCommand
             "Keep the display on while the GPU is busy (the tray app holds a display-required request). Waking the screen under full CUDA load can hang the NVIDIA display driver (bug check 0x19C)."),
         Boolean<AppConfig>("noSleepOnGpuBusy", c => c.NoSleepOnGpuBusy, (c, v) => c.NoSleepOnGpuBusy = v,
             "On AC while the GPU is busy, make the power button and lid do nothing (AC values only; restored when the GPU is idle, on exit, or after a crash). A standby under CUDA load hung Windows (bug check 0x14F)."),
+        Boolean<AppConfig>("gpuFirst", c => c.GpuFirst, (c, v) => c.GpuFirst = v,
+            "While the GPU is busy, set the CPU's energy preference to 100 so the GPU gets more of the SoC power budget the two share (restored after a minute of GPU idle, on exit, or after a crash)."),
     ];
 
     static readonly Field<ModeProfile>[] ProfileFields =

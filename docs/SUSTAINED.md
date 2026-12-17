@@ -470,7 +470,7 @@ Still open:
 
 4. **QFN stages A/B/C, 30 min each.** A = original settings, B = OEM Performance, C = Experimental live. Workloads:
    C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs a free GPU.
-5. **CPU EPP A/B** (`--epp 80` vs default) on QFN. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
+5. **CPU EPP A/B** (`--epp 80` vs default) on QFN. The tray app's **GPU first** switch (0.3.6) makes the same change automatically while the GPU is busy. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
    80 W PL1. Whether it helps CPU-assisted MoE decode has to be measured, not assumed.
 
 Expect the SoC to run near the firmware's limits (~95 °C) and the fans to stay loud while the budget is held. The

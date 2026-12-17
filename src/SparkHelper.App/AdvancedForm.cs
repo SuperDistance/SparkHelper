@@ -28,7 +28,7 @@ internal sealed class AdvancedForm : Form
     FlatButton _thermalExperimental = null!;
     bool _gpuCapAvailable;
     NumericUpDown _freq = null!, _gpuMax = null!;
-    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!, _noSleep = null!, _ecoSync = null!;
+    PillToggle _refresh = null!, _startup = null!, _stall = null!, _osd = null!, _csv = null!, _keepDisplay = null!, _noSleep = null!, _gpuFirst = null!, _ecoSync = null!;
 
     public AdvancedForm(MainForm main)
     {
@@ -41,7 +41,7 @@ internal sealed class AdvancedForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Fg;
         Font = new Font("Segoe UI", 9f);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(2 * Pad + 2 * ColW + 24, 688);
+        ClientSize = new Size(2 * Pad + 2 * ColW + 24, 722);
         Icon = main.Icon;
         BuildUi();
         Theme.DescribeAll(_tips, this);   // every explanation written for screen readers is a tooltip too
@@ -305,7 +305,9 @@ internal sealed class AdvancedForm : Form
         _keepDisplay.CheckedChanged += (_, _) => SavePreference(_keepDisplay, (c, on) => c.KeepDisplayOnGpuBusy = on);
         _noSleep = Add(new PillToggle { Text = "No sleep: GPU busy", AccessibleDescription = "On AC while the GPU is busy, the power button and lid do nothing, so the laptop does not sleep mid-job (a standby under CUDA load hung Windows, bug check 0x14F). Restored when the GPU is idle." }, R + half + 8, 593, half, 28);
         _noSleep.CheckedChanged += (_, _) => SavePreference(_noSleep, (c, on) => c.NoSleepOnGpuBusy = on);
-        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 627, CW, 18, dim: true);
+        _gpuFirst = Add(new PillToggle { Text = "GPU first: GPU busy", AccessibleDescription = "While the GPU is busy, the CPU's energy preference goes to 100 (most efficient), so the GPU gets more of the power budget the two share. Helps GPU jobs that need little CPU; can slow CPU-heavy ones. On an MSI Prestige N16 it gave the GPU about 8 W more. Restored a minute after the GPU goes idle." }, R, 627, half, 28);
+        _gpuFirst.CheckedChanged += (_, _) => SavePreference(_gpuFirst, (c, on) => c.GpuFirst = on);
+        Text9(string.IsNullOrEmpty(Cfg.CycleHotkey) ? "" : $"{Cfg.CycleHotkey} cycles profiles · edit CycleHotkey in config.json", R, 661, CW, 18, dim: true);
         Add(new Caption("BACKGROUND APPS"), L, 578, 200, 16);
         _ecoSync = Add(new PillToggle { Text = "Efficiency mode: OneDrive", AccessibleDescription = "Keeps OneDrive and its sync service in Windows Efficiency mode (efficiency cores, low clocks). Syncing still runs, a little slower. On the tested laptop a busy OneDrive held a performance core and cost about 15 W. `spark efficiency add NAME` adds other apps." }, L, 598, CW, 28);
         _ecoSync.CheckedChanged += (_, _) =>
@@ -327,7 +329,7 @@ internal sealed class AdvancedForm : Form
 
         // Two lines, and the whole text in the tooltip: results such as the helper's answer are longer than one line.
         _status = Add(new Label { ForeColor = Theme.Fg, BackColor = Theme.Bg, Font = new Font("Segoe UI", 8.5f),
-            AutoSize = false, AutoEllipsis = true, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite, AccessibleName = "Status" }, L, 648, 2 * CW + 24, 34);
+            AutoSize = false, AutoEllipsis = true, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite, AccessibleName = "Status" }, L, 682, 2 * CW + 24, 34);
 
         // Every option carries an "i": its description is one hover away, and visibly so.
         foreach (var slider in new[] { _maxAc, _maxDc, _epp }) Info((Label)slider.Tag!, slider);
@@ -335,7 +337,7 @@ internal sealed class AdvancedForm : Form
         Info(freqTitle, _freq);
         Info(gpuTitle, _gpuMax);
         Info(presetTitle, _thermalPreset);
-        foreach (var toggle in new[] { _refresh, _startup, _stall, _osd, _csv, _keepDisplay, _noSleep, _ecoSync }) toggle.ShowInfo = true;
+        foreach (var toggle in new[] { _refresh, _startup, _stall, _osd, _csv, _keepDisplay, _noSleep, _gpuFirst, _ecoSync }) toggle.ShowInfo = true;
     }
 
     /// <summary>
@@ -474,6 +476,7 @@ internal sealed class AdvancedForm : Form
             _osd.SetQuiet(Cfg.ShowOsd);
             _keepDisplay.SetQuiet(Cfg.KeepDisplayOnGpuBusy);
             _noSleep.SetQuiet(Cfg.NoSleepOnGpuBusy);
+            _gpuFirst.SetQuiet(Cfg.GpuFirst);
             _ecoSync.SetQuiet(Core.Power.BackgroundEfficiency.Suggested.All(n => Cfg.EfficiencyApps.Contains(n, StringComparer.OrdinalIgnoreCase)));
             _csv.SetQuiet(_main.Csv is not null);
             var bh = BatteryInfo.Read();
