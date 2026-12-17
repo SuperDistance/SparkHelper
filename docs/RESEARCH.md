@@ -347,18 +347,23 @@ SparkHelper is an independent implementation; no source was copied from the GPL 
 
 ## 5. Roadmap
 
+The goal: a G-Helper for RTX Spark laptops, one native Windows on Arm tray app that manages the laptop without the maker's software stack.
+
+- [ ] GPU power (TDP) limit and undervolt, once NVIDIA's driver supports them on the N1X. Both are probed on every run (`spark tune`, `spark undervolt probe`); on driver 621.24 neither is offered.
+- [ ] Power budget: hold total draw under a target with the GPU clock cap. [Design](POWER-BUDGET.md)
+- [ ] Providers for other makers' laptops. [Guide](THERMAL-PROVIDERS.md)
 - [x] Firmware allocation info (read-only, via NVIDIA app console.log).
 - [ ] Verify the console.log format against a real entry (open System — Advanced once).
 - [ ] Ask NVIDIA (feedback / forum) for MCP tools: GPU memory allocation get/set, perf stats incl. CPU power, fan settings.
-- [ ] Elevated one-shot HP BIOS WMI inventory (read-only) to look for thermal-profile settings.
+- [x] Elevated one-shot HP BIOS WMI inventory (read-only) to look for thermal-profile settings.
 - [x] Elevated tuning helper via Task Scheduler (logon + resume + on-demand), like G-Helper.
-- [ ] Start the tray app with Windows (user-level Run key or task).
+- [x] Start the tray app with Windows (user-level Run key or task).
 - [x] Auto-switch profile on AC/battery change (task trigger: System log, Microsoft-Windows-Kernel-Power, event 105).
 - [x] Verified the event trigger with real unplug / replug (6–12 s to switch).
 - [ ] Per-app profiles (e.g. Performance while `ollama` / a game runs).
 - [ ] Show running LLM servers' GPU memory next to the memory planner.
-- [ ] Self-update check against GitHub releases.
+- [x] Self-update check against GitHub releases.
 - [ ] Localization.
-- [ ] Battery-drain comparison of the profiles (needs an unplugged run: `spark powertest`).
+- [x] Battery-drain comparison of the profiles (needs an unplugged run: `spark powertest`).
 - [ ] Per-process GPU memory (gputaskman approach).
-- [ ] Auto-switch modes on AC/battery change.
+- [x] Auto-switch modes on AC/battery change.

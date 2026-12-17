@@ -2,11 +2,11 @@
 
 ### Can SparkHelper set a TDP or GPU power limit?
 
-Firmware sets the N1X package power budget. On the tested HP OmniBook X 14, the NVIDIA driver reports GPU power-limit control as unavailable. `spark tune` shows what your driver exposes. The optional HP sustained-performance controller re-sends the existing firmware profile to recover the budget that profile allowed at the start of the workload. [Sustained performance](SUSTAINED.md)
+Firmware sets the N1X package power budget. On the tested HP OmniBook X 14, the NVIDIA driver reports GPU power-limit control as unavailable. `spark tune` shows what your driver exposes, and a power limit is planned for the day a driver offers one. The optional HP sustained-performance controller re-sends the existing firmware profile to recover the budget that profile allowed at the start of the workload. [Sustained performance](SUSTAINED.md)
 
 ### Can it undervolt?
 
-The tested N1X driver reports a 0 MHz clock-offset range and exposes no writable GPU voltage domain. The Efficient profile caps GPU clocks so the driver can select a lower voltage point. GPU work per watt improved by about 25–30% in the development laptop's AC benchmark. `spark undervolt probe` checks your driver. [GPU voltage capabilities](UNDERVOLT.md)
+The tested N1X driver reports a 0 MHz clock-offset range and exposes no writable GPU voltage domain. The Efficient profile caps GPU clocks so the driver can select a lower voltage point. GPU work per watt improved by about 25–30% in the development laptop's AC benchmark. `spark undervolt probe` checks your driver, and undervolting is planned for the day a driver opens it. [GPU voltage capabilities](UNDERVOLT.md)
 
 ### Can it control the fan?
 

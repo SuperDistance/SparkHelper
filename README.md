@@ -28,6 +28,8 @@
 - **Longer on battery at the same speed.** Efficient was as fast as Performance under every full load we tested and drew 16 W instead of 31 W in light use. Battery Saver goes down to 10 W: an estimated 7.9 hours instead of 2.6.
 - **Every watt on screen.** CPU, GPU and whole-laptop draw, SoC temperature and the limit that holds the GPU back, in the dashboard, a floating ball or `spark.exe`.
 
+**The goal** is a G-Helper for RTX Spark: one native Windows on Arm tray app that manages the laptop without the maker's software stack. Power (TDP) limits and undervolting will be added once NVIDIA's driver supports them; SparkHelper already checks for both and shows what the driver exposes.
+
 Developed and measured on the HP OmniBook X 14-ks000. Profiles and sensors run on any RTX Spark laptop. Sustained performance and fan modes need a provider for the laptop, and the OmniBook is the only one so far. [What runs where](docs/COMPATIBILITY.md) · [Add your laptop](#contribute)
 
 ## Sustained performance
