@@ -191,30 +191,66 @@ internal static class Branding
     /// <summary>GitHub social preview (1280×640): icon + wordmark + tagline.</summary>
     public static Bitmap RenderSocialPreview()
     {
-        var bmp = new Bitmap(1280, 640, PixelFormat.Format32bppArgb);
-        using var g = Hq(bmp);
-        using (var bg = new LinearGradientBrush(new Rectangle(0, 0, 1280, 640), Color.FromArgb(0x15, 0x18, 0x1D), Color.FromArgb(0x0A, 0x0B, 0x0D), 90f)) g.FillRectangle(bg, 0, 0, 1280, 640);
-        using (var glowPath = new GraphicsPath())
+        const int W = 1280, H = 640;
+        var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
+        // Background and glow are computed per pixel and dithered. A brush gradient this dark and this wide has only
+        // a few dozen 8-bit levels to cross hundreds of pixels, which shows as rings.
+        var top = Color.FromArgb(0x15, 0x18, 0x1D); var bottom = Color.FromArgb(0x0A, 0x0B, 0x0D);
+        var px = new byte[W * H * 4];
+        var noise = new Random(20261217);
+        for (int y = 0; y < H; y++)
         {
-            glowPath.AddEllipse(-120, 40, 760, 560);
-            using var glow = new PathGradientBrush(glowPath) { CenterColor = Color.FromArgb(55, Mint), SurroundColors = new[] { Color.FromArgb(0, Mint) } };
-            g.FillPath(glow, glowPath);
+            float t = y / (H - 1f);
+            for (int x = 0; x < W; x++)
+            {
+                // Elliptical glow behind the icon: centre (260, 320), radii 380 × 280, smooth falloff to nothing.
+                float dx = (x - 260) / 380f, dy = (y - 320) / 280f, d = MathF.Min(1, MathF.Sqrt(dx * dx + dy * dy));
+                float glow = 0.22f * (1 - d) * (1 - d) * (3 - 2 * (1 - d));
+                float n = (float)noise.NextDouble() - 0.5f;
+                int i = (y * W + x) * 4;
+                px[i] = Level(bottom.B + (top.B - bottom.B) * (1 - t), Mint.B, glow, n);
+                px[i + 1] = Level(bottom.G + (top.G - bottom.G) * (1 - t), Mint.G, glow, n);
+                px[i + 2] = Level(bottom.R + (top.R - bottom.R) * (1 - t), Mint.R, glow, n);
+                px[i + 3] = 255;
+            }
+        }
+        using var g = Hq(bmp);   // clears the bitmap, so the background goes in through a second one
+        using (var back = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+        {
+            var data = back.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            System.Runtime.InteropServices.Marshal.Copy(px, 0, data.Scan0, px.Length);
+            back.UnlockBits(data);
+            g.DrawImageUnscaled(back, 0, 0);
         }
         using (var icon = RenderAppIcon(300)) g.DrawImage(icon, 110, 170, 300, 300);
         using var title = new Font("Segoe UI Semibold", 92, GraphicsUnit.Pixel);
-        using var tag = new Font("Segoe UI", 34, GraphicsUnit.Pixel);
-        using var small = new Font("Segoe UI", 26, GraphicsUnit.Pixel);
         using var white = new SolidBrush(Color.FromArgb(240, 242, 245));
         using var mint = new SolidBrush(Mint);
         using var dim = new SolidBrush(Color.FromArgb(150, 156, 165));
         var typo = StringFormat.GenericTypographic;   // no GDI+ padding, so the two halves of the wordmark touch
-        g.DrawString("Spark", title, white, 476, 228, typo);
+        g.DrawString("Spark", title, white, 476, 186, typo);
         float w = g.MeasureString("Spark", title, int.MaxValue, typo).Width;
-        g.DrawString("Helper", title, mint, 476 + w + 2, 228, typo);
-        g.DrawString("Lightweight control for RTX Spark laptops", tag, white, 478, 330);
-        g.DrawString("Profiles · GPU caps · auto-switch · unified-memory planner", small, dim, 480, 388);
-        g.DrawString("Windows on Arm · native ARM64 · no drivers · no telemetry", small, dim, 480, 428);
+        g.DrawString("Helper", title, mint, 476 + w + 2, 186, typo);
+        // The lines below start under the wordmark's descender ("p") and never run past the right margin.
+        Line("Your RTX Spark laptop as a 24/7 local AI node", 34, white, 330);
+        Line("Sustained performance · three power profiles · live watts", 26, dim, 390);
+        Line("Windows on Arm · native Arm64 · no driver · no Windows service", 26, dim, 428);
         return bmp;
+
+        static byte Level(float background, byte accent, float glow, float n) =>
+            (byte)Math.Clamp((int)MathF.Round(background + (accent - background) * glow + n), 0, 255);
+
+        void Line(string text, float size, Brush brush, float y)
+        {
+            const float Left = 478, MaxWidth = W - Left - 64;
+            for (; size > 12; size -= 1)
+            {
+                using var probe = new Font("Segoe UI", size, GraphicsUnit.Pixel);
+                if (g.MeasureString(text, probe, int.MaxValue, typo).Width <= MaxWidth) break;
+            }
+            using var font = new Font("Segoe UI", size, GraphicsUnit.Pixel);
+            g.DrawString(text, font, brush, Left, y, typo);
+        }
     }
 
     /// <summary>Writes a multi-resolution .ico with PNG-compressed entries (supported since Windows Vista).</summary>

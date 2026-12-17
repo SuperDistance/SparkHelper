@@ -3,13 +3,14 @@
 <h1 align="center">SparkHelper</h1>
 
 <p align="center">
-  <b>Turn your RTX Spark laptop into a 24/7 local AI node, and make a charge last longer.</b><br>
+  <b>Turn your RTX Spark laptop into a 24/7 local AI node, and make a charge last up to 3× longer.</b><br>
   Plugged in, sustained performance overrides the firmware's power throttling. On battery, three profiles that switch themselves cut light-use draw from 31 W to 10 W.<br>
   What G-Helper is to ASUS and ROG laptops, for NVIDIA N1X laptops on Windows on Arm: one small tray app, no driver, no Windows service.
 </p>
 
 <p align="center">
-  <a href="../../actions/workflows/ci.yml"><img src="https://github.com/SuperDistance/SparkHelper/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/SuperDistance/SparkHelper/actions/workflows/ci.yml"><img src="https://github.com/SuperDistance/SparkHelper/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/SuperDistance/SparkHelper/releases/latest"><img src="https://img.shields.io/github/v/release/SuperDistance/SparkHelper?label=release&color=2ea44f" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Windows%2011-Arm64-0078D4" alt="Windows 11 on Arm64">
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license"></a>
@@ -24,8 +25,9 @@
   <a href="docs/images/screenshot.png"><img src="docs/images/screenshot.png" width="465" alt="SparkHelper dashboard showing the GitHub button, the Always on top switch, three power profiles, live readings, sustained performance on and armed, and unified memory."></a>
 </p>
 
-- **Full power for as long as the job runs.** The OmniBook's firmware halves the GPU's power eight minutes into a load, from 57 W to 28 W. With sustained performance it held about 49 W, and throughput went from 49 to 65–81 TFLOPS.
+- **Full power for as long as the job runs.** The OmniBook's firmware halves the GPU's power eight minutes into a load, from 57 W to 28 W. With sustained performance it held about 49 W, and throughput went from 49 to 65–81 TFLOPS, 33 to 65 % more.
 - **Longer on battery at the same speed.** Efficient was as fast as Performance under every full load we tested and drew 16 W instead of 31 W in light use. Battery Saver goes down to 10 W: an estimated 7.9 hours instead of 2.6.
+- **Made for long unattended runs.** Guards against the two blue screens that hit this chip during long GPU jobs (`0x19C` on screen wake, `0x14F` on standby), alerts for display-driver stalls and for a GPU stuck at its lowest clock, and a switch that moves OneDrive to Efficiency mode, which took about 15 W off the CPU cores here.
 - **Every watt on screen.** CPU, GPU and whole-laptop draw, SoC temperature and the limit that holds the GPU back, in the dashboard, a floating ball or `spark.exe`.
 
 **The goal** is a G-Helper for RTX Spark: one native Windows on Arm tray app that manages the laptop without the maker's software stack. Power (TDP) limits and undervolting will be added once NVIDIA's driver supports them; SparkHelper already checks for both and shows what the driver exposes.
@@ -48,11 +50,14 @@ Sending HP's own thermal-profile command again restarts the full budget. SparkHe
 
 <a href="docs/images/sustained.png"><img src="docs/images/sustained.png" width="760" alt="Sustained performance window in Experimental mode: automatic firmware writes are on and armed, with live readings, recovery activity, the load test buttons and a 30-minute history of GPU and CPU watts."></a>
 
+<sub>The screenshot shows the SoC guard raised to 95 °C; the default pauses re-sends at 92 °C.</sub>
+
 - **LLM engine.** Every LLM number here was measured with [Basalt](https://github.com/SuperDistance/basalt-rtx-spark), the inference engine for RTX Spark laptops developed on the same machine. Its benchmark notes put the cost of the firmware's floor at 20 to 40 % of the later phases of a run. [Basalt: the power state matters](https://github.com/SuperDistance/basalt-rtx-spark/blob/main/benchmarks/README.md#the-power-state-matters)
 - **Where this came from.** The decline and its reset were worked out on Linux in [NVIDIA/open-gpu-kernel-modules issue 1521](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1521), opened by seankd3, with the measurements by lozzamatron and kk1987. SparkHelper reproduced it on Windows and sends the command through HP's own WMI interface. [Full write-up](docs/SUSTAINED.md)
 - **Turn it on.** Install the tuning helper, click the **Sustained performance** row on the dashboard and choose **Experimental**. It starts as a dry run that only logs. **Approve…** and switch **Dry run** off to let it write; **Emergency stop** returns it to monitoring.
 
-> **Experimental, and it can put your laptop at risk.** Holding the full budget keeps the chip in the high 80s and low 90s °C and the fans loud for as long as the load runs, and it relies on an undocumented firmware command. The guards lower the risk and do not remove it: SoC temperature (re-sends pause at 92 °C), battery temperature (45 °C), AC only, a limit on writes per hour, a check after every re-send and an emergency stop. What weeks of this do to a battery or a mainboard is not known. It is off until you approve it, and it exists only where a provider was validated for the exact model and firmware: today the HP OmniBook X 14-ks, board 8F22, BIOS F.06.
+> [!WARNING]
+> **Experimental, and it can put your laptop at risk.** Holding the full budget keeps the chip in the high 80s and low 90s °C and the fans loud for as long as the load runs, and it relies on an undocumented firmware command. The guards lower the risk and do not remove it: SoC temperature (re-sends pause at 92 °C), battery temperature (45 °C), AC only, a limit on writes per hour, a check after every re-send and an emergency stop. What weeks of this do to a battery or a mainboard is not known. Use the laptop's own charger: under this load a 100 W charger runs at its limit. It is off until you approve it, and it exists only where a provider was validated for the exact model and firmware: today the HP OmniBook X 14-ks, board 8F22, BIOS F.06.
 
 ## Three profiles
 
@@ -87,7 +92,7 @@ One run per profile, so treat single numbers as about ±10 %. Runtimes are the 7
 | Efficient | Best performance | 25 / 40 | 3000 / 2600 MHz | 1500 MHz | Active |
 | Battery Saver | Best efficiency | 80 / 100 | 2000 / 1800 MHz | 900 MHz | Passive |
 
-These caps were measured on the OmniBook. Other laptops start with the same three profiles without clock caps; set your own in **Tuning & settings…**, or add profiles with `spark settings new NAME`.
+These caps were measured on the OmniBook. Other laptops start with the same three profiles without clock caps. In **Tuning & settings…**, the GPU clock cap, the cooling policy and the firmware preset are saved to the current profile; the CPU sliders and frequency cap apply at once and last until the next profile switch. To keep a CPU setting in a profile use `spark settings set --profile NAME`, and add profiles with `spark settings new NAME`.
 
 </details>
 
@@ -124,7 +129,9 @@ Every CPU, GPU, cooling and system option is in one window, and each has an **�
 - **Unified memory planner:** how much memory to reserve for the GPU for a game or a local model. [Why it does not change the split itself](docs/FAQ.md#why-doesnt-it-change-the-ramvram-split-itself)
 - **Load test:** every CPU core, the GPU, or both at full load, to compare cooling and tuning. [Load test](docs/SUSTAINED.md#load-test)
 - **Hover ball and Always on top**, to watch a workload from a corner of the screen.
-- **Command line:** `spark.exe` does everything the app does, with JSON output. [CLI reference](docs/CLI.md)
+- **Command line:** `spark.exe` switches profiles, tunes, diagnoses and runs load tests from a terminal, with JSON output for `settings`, `update` and `undervolt probe`. [CLI reference](docs/CLI.md)
+- **Crash guards for GPU jobs:** **Screen on: GPU busy** and **No sleep: GPU busy** keep Windows from the screen-wake and standby transitions that crashed this chip under load. [0x19C](docs/FAQ.md#the-laptop-crashed-blue-screen-0x19c-after-waking-the-screen-during-a-long-gpu-job) · [0x14F](docs/FAQ.md#the-laptop-froze-and-rebooted-0x14f-after-pressing-the-power-button-during-a-gpu-job)
+- **Efficiency mode for background apps:** one switch for OneDrive, `spark efficiency add NAME` for others. [Details](docs/FAQ.md#onedrive-or-another-background-app-keeps-the-cpu-busy)
 - **Firmware fan modes**, CSV logging, battery health, **Lid: keep on**, and alerts for display stalls. [Fan modes](docs/FAN.md)
 - **Updates from inside the app**, checked against the release's SHA-256. [How updates work](docs/FAQ.md#how-do-updates-work)
 
@@ -135,13 +142,17 @@ SparkHelper knows one laptop well. Everything tied to a maker's firmware is a pr
 - **Add your laptop:** firmware thermal presets, tuned profile caps, or a sustained-performance provider. [Provider guide](docs/THERMAL-PROVIDERS.md)
 - **Share your data:** profile comparisons, power logs, and runs with and without sustained performance, including LLM runs. [What to send](CONTRIBUTING.md#share-your-measurements)
 - **Send a device report:** three commands tell us what your laptop exposes. [Device reports](CONTRIBUTING.md#device-reports)
-- **Report a problem** in [Issues](../../issues). Vulnerabilities go through the [security policy](SECURITY.md).
+- **Report a problem** in [Issues](https://github.com/SuperDistance/SparkHelper/issues). Vulnerabilities go through the [security policy](SECURITY.md).
 
 ## Restore, update, remove
 
 - **Restore:** **Restore Windows defaults** puts back the power settings Windows had, removes the GPU clock cap and returns the firmware preset to its default.
-- **Update:** the **Update** button, **Check for updates…** in the tray menu, or `spark update`. Then renew the helper under **Tuning & settings… → GPU → Update helper**.
+- **Update:** the **Update** button or **Check for updates…** in the tray menu downloads, checks and installs; `spark update` only checks. Then renew the helper under **Tuning & settings… → GPU → Update helper**.
 - **Remove:** restore, remove the helper, turn off **Start with Windows**, choose **Exit** from the tray and delete the folder. `%APPDATA%\SparkHelper` holds preferences and logs.
+
+## Documentation
+
+[Compatibility](docs/COMPATIBILITY.md) · [Sustained performance](docs/SUSTAINED.md) · [Fan modes](docs/FAN.md) · [CLI](docs/CLI.md) · [FAQ](docs/FAQ.md) · [Adding a laptop](docs/THERMAL-PROVIDERS.md) · [Architecture](docs/ARCHITECTURE.md) · [Research and measurements](docs/RESEARCH.md) · [Undervolting](docs/UNDERVOLT.md) · [Power budget (design only)](docs/POWER-BUDGET.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Build from source
 
