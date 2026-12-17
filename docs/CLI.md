@@ -47,12 +47,16 @@ Run `.\spark.exe mode` (or `profile`) to list saved profiles and `.\spark.exe se
 .\spark.exe gpu-clock --reset
 .\spark.exe fan mode performance
 .\spark.exe fan policy battery passive
+.\spark.exe lid sleep --ac-only
+.\spark.exe battery-boost on
 .\spark.exe restore
 ```
 
 - `mode NAME` applies a saved profile and remembers it for the current power source. Quote names with spaces. `auto` changes which profiles are selected when the power source changes.
 - `cpu` changes the selected Windows CPU settings directly. `gpu-clock` sets a temporary GPU clock range directly and requests UAC approval if needed. Use `settings set --profile NAME` to save a cap as part of a profile.
 - `fan mode` sets the current profile's compatible HP firmware fan table (`performance`, `balanced`, `cool`, `quiet` or `adaptive`). `fan policy` changes the current profile's Windows cooling policy for `ac` or `battery`.
+- `lid` shows the Windows lid-close action for AC and battery. `lid nothing|sleep|hibernate|shutdown` sets it for both, or only for AC with `--ac-only`.
+- `battery-boost` shows NVIDIA Battery Boost, and `battery-boost on` or `off` changes it. It talks to the NVIDIA app's MCP server, so the NVIDIA app must be running, and it refuses the change when the app reports that the laptop does not support Battery Boost.
 - `service install` and `service uninstall` install and remove the optional privileged scheduled task. `restore` attempts to restore the captured Windows power settings and, via the helper or elevation, the GPU cap and HP fan mode. Check the printed results and any queued helper work. [Restore and removal steps](../README.md#restore-update-remove)
 
 ## Benchmarks
@@ -62,12 +66,44 @@ Run `.\spark.exe mode` (or `profile`) to list saved profiles and `.\spark.exe se
 .\spark.exe perftest --profiles performance,efficient --csv profiles.csv
 .\spark.exe powertest
 .\spark.exe draintest
+.\spark.exe stress --target p --seconds 30
 .\spark.exe sustained bench --label baseline --minutes 30 --gemm
 ```
 
 - `perftest` measures throughput with current settings by default. `--profiles` (or the older `--modes`) applies and compares named profiles. The GPU phases require WSL Ubuntu with CUDA PyTorch available at `/opt/bench/bin/python`. `--no-gpu` measures CPU throughput alone.
 - `powertest` measures whole-system draw for idle, E-core, P-core and all-core load on battery. `draintest` compares idle battery drain and estimated runtime across profiles.
-- `sustained bench` records a long run with checkpoints at 2, 5, 10, 15 and 30 minutes. The `--gemm` workload uses the same WSL CUDA setup. [Sustained benchmark guide](SUSTAINED.md)
+- `stress` loads all CPU cores (`--target all`, the default) or only the P cores (`p`) or E cores (`e`), for `--seconds` (default 30).
+- `sustained bench` records a long run (30 minutes by default) with checkpoints at the start, 2, 5, 10, 15, 20 and 30 minutes and at the end. A checkpoint past the end of the run is left out. The `--gemm` workload uses the same WSL CUDA setup. [Sustained benchmark guide](SUSTAINED.md)
+
+## Sustained performance, GPU voltage and Efficiency mode
+
+`sustained` without a subcommand runs `sustained status`. [Sustained performance](SUSTAINED.md) · [GPU voltage capabilities](UNDERVOLT.md)
+
+| Command | Result |
+|---|---|
+| `sustained status` | Platform, NVPCF health, live telemetry, bottleneck class and controller settings. |
+| `sustained diag [--out file]` | Collect 10 s of telemetry and export diagnostics as a JSON file. |
+| `sustained mode monitor\|oem\|experimental` | Choose the sustained mode. Experimental needs approval first. |
+| `sustained approve --i-understand [--live]` | Approve experimental writes. Without `--live` they stay a dry run that only logs decisions. Without `--i-understand` it prints the approval text and does nothing. |
+| `sustained revoke` | Withdraw the approval and turn the dry run back on. |
+| `sustained stop` | Emergency stop: monitor only, approval withdrawn, dry run on. The tray app stops writing at its next sample. |
+| `sustained guard [--warn C] [--suspend C] [--resume C] [--battery C] [--interval s] [--rate N/h] [--keepalive on\|off] [--charger W]` | Set the thermal guards, write pacing and charger pause, then print what is saved. Values are clamped to these ranges: suspend 85-95 °C, resume 75-90 °C (at least 3 °C under suspend), warning 80 °C to suspend, battery 40-50 °C, interval 30-900 s, charger 5-100 W (0 = off, the default). |
+| `sustained watch [--minutes N]` | Run the controller in this console and record telemetry and events. Without `--minutes` it runs until Ctrl+C. |
+| `sustained resend [--reason text]` | Re-send the thermal preset once now, with the same guards as the controller. |
+| `sustained bench --label NAME [--minutes 30] [--gemm] [--cmd "..."] [--epp 0-100] [--out dir]` | Record a benchmark run. Give a workload with `--gemm`, `--cmd` or both. |
+| `sustained compare summary1.json summary2.json ...` | Compare the summary files of earlier bench runs in one table. |
+| `sustained replay telemetry.csv` | Run the classifier and a dry-run controller over recorded telemetry. |
+| `undervolt probe` | Read-only GPU voltage, voltage-frequency curve and offset capability report. |
+| `undervolt watch [--seconds N]` | Read-only: core voltage against clock and power for N seconds (30 by default), mapped onto the voltage-frequency curve. |
+| `undervolt status` | The undervolt settings and what the driver supports. |
+| `undervolt plan` | The step plan (0 to -50 mV) and what each step needs. It writes nothing. |
+| `undervolt reset` | Reset to stock. On the current driver no offset is ever applied, so it only reports that. |
+| `efficiency [list]` | Apps kept in Efficiency mode, and which of them are running. |
+| `efficiency add NAME... \| remove NAME... \| suggest \| apply \| clear` | Edit the list, apply it now, or end it. `suggest` adds OneDrive and its sync service. |
+
+## JSON output
+
+`settings` commands always print one JSON object (see below). `update --json` and `undervolt probe --json` print JSON in place of text. No other command has a JSON mode.
 
 ## JSON settings for automation
 
