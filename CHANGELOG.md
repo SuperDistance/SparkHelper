@@ -4,6 +4,34 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-17
+
+### Security
+
+- **Native libraries load from System32 only.** `nvml.dll`, `nvapia64.dll`, `powrprof.dll` and the other libraries SparkHelper calls are now loaded by full path from System32. Before, a copy placed next to the executable in a user-writable folder could have been loaded, including by the elevated tuning helper.
+- **Windows tools are started by full path.** `schtasks.exe` (helper install and removal), `wsl.exe` and `cmd.exe` (benchmarks) no longer rely on the search order.
+- **The update window opens only this project's release pages.** A release address is now checked as a parsed URL; the old prefix test would have accepted a look-alike repository name.
+- **Build pipeline:** every GitHub action is pinned to a commit, and a release build fails when the tag and the version in the source differ.
+
+### Fixed
+
+- **A profile switch that changes the cooling policy** re-applied the Windows power scheme up to two extra times. It is now part of the same single update as the other settings.
+- **A `config.json` that cannot be read** was replaced by defaults without a trace. A copy is now kept as `config.json.corrupt` first.
+- **Release ZIPs** were missing three files the README links to (`docs/POWER-BUDGET.md`, the Tuning & settings screenshot and the Linux tool's README). Packaging now fails when a packaged document links to a file that is not in the package.
+- **A hotkey with a digit** (`Ctrl+Alt+1`) registered the wrong key. A single digit now means the key on the top row, and only key names are accepted.
+- `spark sustained replay` on an empty CSV failed with an internal error. It now reports that there are no samples.
+- Release notes in the update window lost the `#` of a line starting with an issue number.
+- `spark perftest` no longer runs its WSL workload as root.
+- An unknown command now also suggests `spark load`.
+- The memory planner no longer leaks a tooltip each time it opens, and a benchmark's log can no longer be closed while its last lines are still arriving.
+
+### Changed
+
+- **Docs brought in line with the app:** the CLI reference covers `lid`, `battery-boost`, `stress` and every `sustained`, `undervolt` and `efficiency` subcommand; setting names in the FAQ match the window; the sustained-performance write-up, architecture notes and research log no longer describe older behaviour; the Linux tool's README warns about the risk of writing to the embedded controller.
+- **README:** names the crash guards and the Efficiency-mode switch, says what Tuning & settings saves to a profile, and lists the documentation.
+- **Social preview and load-test picture** redrawn.
+- **Tests** now also cover the CLI and the app's text and parsing: the `spark settings` JSON contract, CSV replay, hotkeys, release-note text and the tray status lines (546 tests, up from 418).
+
 ## [0.3.4] - 2026-12-16
 
 ### Fixed
