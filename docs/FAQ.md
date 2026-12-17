@@ -10,7 +10,7 @@ The tested N1X driver reports a 0 MHz clock-offset range and exposes no writable
 
 ### Can it control the fan?
 
-On compatible HP firmware, SparkHelper switches the HP thermal profile, which selects one of the firmware's preset fan tables. The Performance profile selects the firmware's Performance table. Efficient and Battery Saver use the Adaptive default. On the tested OmniBook X, the Performance table removed about 13% more heat at the same 98 °C limit. Set it in **Tuning & settings… → Display & fan → Fan mode** or with `spark fan mode`, using the tuning helper or an elevated CLI. Profiles also set Windows cooling policy, whose effect depends on firmware. On the tested OmniBook X, Windows cooling policy changes left fan speed unchanged. [Fan control](FAN.md)
+On compatible HP firmware, SparkHelper switches the HP thermal profile, which selects one of the firmware's preset fan tables. The Performance profile selects the firmware's Performance table. Efficient and Battery Saver use the Adaptive default. On the tested OmniBook X, the Performance table removed about 13% more heat at the same 98 °C limit. Set it in **Tuning & settings… → Display & fan → Saved thermal preset** or with `spark fan mode`, using the tuning helper or an elevated CLI. Profiles also set Windows cooling policy, whose effect depends on firmware. On the tested OmniBook X, Windows cooling policy changes left fan speed unchanged. [Fan control](FAN.md)
 
 ### Why are CPU watts unavailable?
 
@@ -128,7 +128,7 @@ the screen back on and the call never returned. On 2026-11-22 this happened thre
 session turns the display off after 30 s and can enter Modern Standby, and touching the touchpad wakes it. The same wake
 with the GPU lightly loaded did not crash. The Windows dump points to the display driver's monitor power-on call.
 
-**Tuning & settings… → System → Keep screen on while the GPU is busy** is enabled by default. After the GPU reaches 40% utilization for about five seconds, the tray app holds a Windows "display required" request, visible in `powercfg /requests`. It releases the request after utilization stays below that threshold for a minute. Avoid locking the laptop or closing the lid during a long GPU run. For an NVIDIA support report, the dumps are in `C:\Windows\Minidump`.
+**Tuning & settings… → System → Screen on: GPU busy** is enabled by default. After the GPU reaches 40% utilization for about five seconds, the tray app holds a Windows "display required" request, visible in `powercfg /requests`. It releases the request after utilization stays below that threshold for a minute. Avoid locking the laptop or closing the lid during a long GPU run. For an NVIDIA support report, the dumps are in `C:\Windows\Minidump`.
 
 ### The screen freezes / goes black for a moment
 
