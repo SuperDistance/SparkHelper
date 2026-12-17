@@ -340,4 +340,31 @@ public class UpdateTests
         Assert.True(UpdateInstaller.CanWrite(app));
         Assert.False(UpdateInstaller.CanWrite(Path.Combine(temp.Path, "missing")));
     }
+
+    [Theory]
+    [InlineData("https://github.com/SuperDistance/SparkHelper/releases/tag/v0.3.4")]
+    [InlineData("https://github.com/superdistance/sparkhelper/releases/tag/v0.3.4")]   // GitHub ignores case here
+    [InlineData("https://GitHub.com/SuperDistance/SparkHelper/releases/tag/v0.4.0-preview.1")]
+    public void ReleasePage_OpensThisProjectsReleasePages(string url) =>
+        Assert.Equal(new Uri(url).AbsoluteUri, UpdateClient.ReleasePageOrList(url));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not a url")]
+    [InlineData("https://github.com/SuperDistance/SparkHelperX/releases/tag/v9.9.9")]       // look-alike repository
+    [InlineData("https://github.com/SuperDistance/SparkHelper-evil/releases/tag/v9.9.9")]
+    [InlineData("https://github.com/SuperDistance/SparkHelper")]                            // not a release page
+    [InlineData("https://github.com/SuperDistance/SparkHelper/releases/")]
+    [InlineData("https://github.com/SuperDistance/SparkHelper/issues/1")]
+    [InlineData("https://github.com/SuperDistance/SparkHelper/releases/../../Other/repo")]  // dot segments leave the project
+    [InlineData("https://github.com/SuperDistance/SparkHelper/releases/tag/%2e%2e")]
+    [InlineData("http://github.com/SuperDistance/SparkHelper/releases/tag/v0.3.4")]         // not https
+    [InlineData("https://github.com.evil.example/SuperDistance/SparkHelper/releases/tag/v1")]
+    [InlineData("https://evil.example@github.com/SuperDistance/SparkHelper/releases/tag/v1")]
+    [InlineData("https://github.com:8443/SuperDistance/SparkHelper/releases/tag/v1")]
+    [InlineData("https://github.com/SuperDistance/SparkHelper/releases/tag/v1?next=https://evil.example")]
+    [InlineData("file:///C:/SuperDistance/SparkHelper/releases/tag/v1")]
+    public void ReleasePage_FallsBackToTheReleaseList(string? url) =>
+        Assert.Equal(UpdateClient.ReleasesUrl, UpdateClient.ReleasePageOrList(url));
 }

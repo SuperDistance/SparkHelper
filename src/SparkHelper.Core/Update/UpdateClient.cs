@@ -32,6 +32,27 @@ public sealed class UpdateClient : IDisposable
     public static string DownloadPrefix => TestBase is null ? ProjectUrl + "/releases/download/" : TestBase + "/download/";
 
     /// <summary>
+    /// The page to open for a release: <paramref name="pageUrl"/> (GitHub's html_url) when it is a release page of this
+    /// project, otherwise <see cref="ReleasesUrl"/>. A plain prefix test also let through a look-alike repository
+    /// ("SparkHelper-x"), so this checks the parsed URL: https on github.com, the project path followed by
+    /// "/releases/" (owner and repository compared ignoring case, as GitHub does), no user info, port, query or
+    /// fragment, and a tail of plain path characters without "..".
+    /// </summary>
+    public static string ReleasePageOrList(string? pageUrl)
+    {
+        const string releases = "/SuperDistance/SparkHelper/releases/";
+        if (!Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort
+            || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0
+            || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            || !uri.AbsolutePath.StartsWith(releases, StringComparison.OrdinalIgnoreCase))
+            return ReleasesUrl;
+        string tail = uri.AbsolutePath[releases.Length..];
+        bool plain = tail.Length > 0 && !tail.Contains("..", StringComparison.Ordinal)
+            && tail.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '+' or '/');
+        return plain ? uri.AbsoluteUri : ReleasesUrl;
+    }
+
+    /// <summary>
     /// Debug builds only: SPARKHELPER_UPDATE_TEST_BASE=http://127.0.0.1:PORT makes the updater use a test server on
     /// this machine instead of GitHub (CONTRIBUTING.md, "Testing the updater"). Release builds ignore the variable.
     /// </summary>

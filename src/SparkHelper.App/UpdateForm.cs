@@ -78,8 +78,7 @@ internal sealed class UpdateForm : Form
         _daily.AccessibleDescription = "Asks GitHub when SparkHelper starts and once a day whether a newer release exists. Nothing is downloaded or installed until you choose to.";
         _daily.CheckedChanged += (_, _) => { if (!_loading) { bool on = _daily.Checked; _main.Cfg = AppConfig.Update(c => c.CheckForUpdates = on); } };
         _close.Click += (_, _) => Close();
-        _page.Click += (_, _) => MainForm.OpenUrl(_check?.Latest is { PageUrl.Length: > 0 } latest && latest.PageUrl.StartsWith(UpdateClient.ProjectUrl, StringComparison.Ordinal)
-            ? latest.PageUrl : UpdateClient.ReleasesUrl);
+        _page.Click += (_, _) => MainForm.OpenUrl(UpdateClient.ReleasePageOrList(_check?.Latest?.PageUrl));
         _install.Click += async (_, _) => await InstallOrCancelAsync();
         Shown += async (_, _) => { if (_check is null) await CheckAsync(); };
         FormClosing += (_, e) =>
