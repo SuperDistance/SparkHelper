@@ -88,6 +88,12 @@ power stayed at 57–63 W for 16 minutes. In an earlier pass the helper skipped 
 fell from 52 W to 32 W over 12 minutes. The cooldowns also differed (30 s vs 120 s), so this suggests the reset works
 on Windows but does not prove it. §8 lists the direct test.
 
+### 2.4 What this means for "~50 W GPU"
+
+The NVIDIA issue reports PL1 = 80 W with the GPU at ~50–53 W while the CPU uses part of the budget. A steady ~50 W GPU
+reading with reason 0x4 (SwPowerCap) is therefore **normal SoC power sharing at the full budget**, and SparkHelper
+classifies it as such and never acts on it. The problem state is GPU ≈ 23–28 W with reason 0x400 while the SoC cools.
+
 ### 2.5 The controller, live (Experimental mode)
 
 Setup: three runs on 23 Nov 2026, fp16 GEMM, Performance profile (HP Performance fan mode, EPP 0), tray-app
@@ -163,12 +169,6 @@ between writes). Run 1 used dry run for 11 min, then went live. Runs 2 and 3 wer
 - **The AC guard fired once on a real glitch.** One sample read "on battery" during a run; no write was made.
 - **The firmware's thermal trip points**, from DSDT table T105: TZ01 `_HOT` = 104 °C and `_CRT` = 105 °C. SparkHelper's
   guards are application safeguards well below them.
-
-### 2.4 What this means for "~50 W GPU"
-
-The NVIDIA issue reports PL1 = 80 W with the GPU at ~50–53 W while the CPU uses part of the budget. A steady ~50 W GPU
-reading with reason 0x4 (SwPowerCap) is therefore **normal SoC power sharing at the full budget**, and SparkHelper
-classifies it as such and never acts on it. The problem state is GPU ≈ 23–28 W with reason 0x400 while the SoC cools.
 
 ### 2.6 Three weeks of the laptop's own use (23 Nov to 13 Dec 2026)
 
@@ -295,7 +295,7 @@ It writes only when all of these hold:
   90 seconds of a re-send. The optional charger pause (`spark sustained guard --charger 10`, 5 to 100 W, off by default)
   also holds re-sends while the battery charges at that rate or more, or loses charge on AC.
   [What the pause means](FAQ.md#what-does-paused--charger-at-its-limit-mean)
-- Decline or platform-limit signature held for 20 s, judged only on samples after the previous write.
+- Decline or platform-limit signature held for 10 s (the default trigger hold), judged only on samples after the previous write.
 - ≥ 60 s since the last write (configurable 30–900 s) and ≤ 30 writes per hour.
 
 Each write is **verified** in telemetry over 20 s. It counts as a success when GPU power rises by at least 4 W, gets back
@@ -463,14 +463,14 @@ Done (approved 23 Nov 2026):
 1. **Direct reset test.** Verified: 29 → 59 W (§2.5).
 2. **Controller runs, live.** Three runs of 20–25 min: ~49 W and 75–81 TFLOPS sustained, against 28.7 W and 49
    TFLOPS (§2.5).
+3. **Higher thermal guard** (pause 95 °C, resume 90 °C). Tested (run 4, §2.5): GPU 53.3 W against ~49 W, no holds,
+   SoC 93 °C on average. The default is still 92/85.
 
 Still open:
 
-3. **Higher thermal guard** (pause 95 °C, resume 90 °C). Tested (run 4, §2.5): GPU 53.3 W against ~49 W, no holds,
-   SoC 93 °C on average. The default is still 92/85.
 4. **QFN stages A/B/C, 30 min each.** A = original settings, B = OEM Performance, C = Experimental live. Workloads:
    C1 decode 8K/32K, C2/C4 aggregate decode, cold prefill 8K/32K, mixed. Needs a free GPU.
-4. **CPU EPP A/B** (`--epp 80` vs default) on QFN. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
+5. **CPU EPP A/B** (`--epp 80` vs default) on QFN. On MSI, leoank measured +8 W GPU budget at EPP 255 under a pinned
    80 W PL1. Whether it helps CPU-assisted MoE decode has to be measured, not assumed.
 
 Expect the SoC to run near the firmware's limits (~95 °C) and the fans to stay loud while the budget is held. The
