@@ -4,6 +4,10 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- **README.** Shorter, and it leads with what the tool is for: a laptop that runs as an always-on local AI node when plugged in, and lasts longer on battery. The welcome dialog's picture is gone, the per-profile settings table is folded away, and the screenshots are at full resolution.
+
 ## [0.3.3] - 2026-12-16
 
 ### Added
