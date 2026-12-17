@@ -415,4 +415,35 @@ public class ConfigTests
         Assert.Equal("x", root.GetProperty("Modes")[0].GetProperty("FutureKnob").GetString());
         Assert.Equal(99, root.GetProperty("ConfigVersion").GetInt32());
     }
+
+    [Fact]
+    public void UnloadableConfig_IsCopiedAsideBeforeTheDefaultsReplaceIt()
+    {
+        string dir = Directory.CreateTempSubdirectory("SparkHelper-config-").FullName;
+        try
+        {
+            string path = Path.Combine(dir, "config.json");
+            string corrupt = AppConfig.CorruptCopyPath(path);
+            Assert.Equal(path + ".corrupt", corrupt);
+
+            Assert.Null(AppConfig.ReadFile(path));   // no file: nothing to keep
+            Assert.False(File.Exists(corrupt));
+
+            File.WriteAllText(path, """{"CurrentMode":"Mine","Modes":[""");
+            Assert.Null(AppConfig.ReadFile(path));
+            Assert.Equal("""{"CurrentMode":"Mine","Modes":[""", File.ReadAllText(corrupt));
+
+            // One copy, replaced by the next unloadable file instead of piling up.
+            File.WriteAllText(path, "not json");
+            Assert.Null(AppConfig.ReadFile(path));
+            Assert.Equal("not json", File.ReadAllText(corrupt));
+            Assert.Equal(2, Directory.GetFiles(dir).Length);
+
+            // A good file loads and leaves the last copy alone.
+            File.WriteAllText(path, """{"CurrentMode":"Mine"}""");
+            Assert.Equal("Mine", AppConfig.ReadFile(path)!.CurrentMode);
+            Assert.Equal("not json", File.ReadAllText(corrupt));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

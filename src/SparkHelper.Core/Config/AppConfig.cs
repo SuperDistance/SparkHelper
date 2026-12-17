@@ -354,14 +354,9 @@ public sealed class AppConfig
 
     static AppConfig Load(bool locked)
     {
-        AppConfig cfg;
-        bool fresh = false;   // no usable config.json: nothing of the user's to keep
-        try
-        {
-            if (File.Exists(FilePath)) cfg = FromJson(File.ReadAllText(FilePath));
-            else (cfg, fresh) = (new(), true);
-        }
-        catch { (cfg, fresh) = (new(), true); }
+        var read = ReadFile(FilePath);
+        bool fresh = read is null;   // no usable config.json: nothing of the user's to keep
+        var cfg = read ?? new();
         if (Migrate(cfg, OriginalSettings.Capture, identity: () => Core.Sustained.PlatformIdentity.Current, freshConfig: fresh))
         {
             if (locked) cfg.SaveUnlocked();
@@ -371,6 +366,27 @@ public sealed class AppConfig
             }
         }
         return cfg;
+    }
+
+    /// <summary>Where the last config file that could not be loaded is kept: one copy, replaced each time.</summary>
+    internal static string CorruptCopyPath(string path) => path + ".corrupt";
+
+    /// <summary>
+    /// The config in <paramref name="path"/>, or null when there is none or it cannot be loaded. The defaults that
+    /// replace an unloadable file are saved over it, so it is copied to <see cref="CorruptCopyPath"/> first: the user's
+    /// profiles can still be recovered by hand.
+    /// </summary>
+    internal static AppConfig? ReadFile(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return FromJson(File.ReadAllText(path)); }
+        catch (Exception e)
+        {
+            System.Diagnostics.Debug.WriteLine($"config: {path} could not be loaded ({e.Message}); starting from defaults");
+            try { File.Copy(path, CorruptCopyPath(path), overwrite: true); }
+            catch (Exception copy) { System.Diagnostics.Debug.WriteLine($"config: no copy of the unloadable file ({copy.Message})"); }
+            return null;
+        }
     }
 
     public static AppConfig FromJson(string json) => JsonSerializer.Deserialize<AppConfig>(json, Json) ?? new();
