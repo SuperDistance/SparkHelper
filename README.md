@@ -127,7 +127,7 @@ Every CPU, GPU, cooling and system option is in one window, and each has an **�
 ## Also included
 
 - **Unified memory planner:** how much memory to reserve for the GPU for a game or a local model. [Why it does not change the split itself](docs/FAQ.md#why-doesnt-it-change-the-ramvram-split-itself)
-- **Load test:** every CPU core, the GPU, or both at full load, to compare cooling and tuning. [Load test](docs/SUSTAINED.md#load-test)
+- **Load test:** every CPU core, the GPU, GPU memory, or CPU + GPU at full load, to compare cooling and tuning. [Load test](docs/SUSTAINED.md#load-test)
 - **Hover ball and Always on top**, to watch a workload from a corner of the screen.
 - **Command line:** `spark.exe` switches profiles, tunes, diagnoses and runs load tests from a terminal, with JSON output for `settings`, `update` and `undervolt probe`. [CLI reference](docs/CLI.md)
 - **Crash guards for GPU jobs:** **Screen on: GPU busy** and **No sleep: GPU busy** keep Windows from the screen-wake and standby transitions that crashed this chip under load. [0x19C](docs/FAQ.md#the-laptop-crashed-blue-screen-0x19c-after-waking-the-screen-during-a-long-gpu-job) · [0x14F](docs/FAQ.md#the-laptop-froze-and-rebooted-0x14f-after-pressing-the-power-button-during-a-gpu-job)
@@ -161,7 +161,7 @@ dotnet build SparkHelper.slnx -c Release
 dotnet test SparkHelper.slnx -c Release --no-build
 ```
 
-Needs the .NET 10 SDK; builds and tests run on Windows x64 and Arm64. [Development workflow](CONTRIBUTING.md#development) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
+Needs the .NET 10 SDK; builds and tests run on Windows x64 and Arm64. [Development workflow](CONTRIBUTING.md#development)
 
 ## License
 
